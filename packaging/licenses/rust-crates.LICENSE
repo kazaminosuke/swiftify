@@ -1,7 +1,8 @@
 Swiftify's spotify-core has the Rust crates below built into it, each under
 the licence that follows its list. A crate's source is at
-https://crates.io/crates/<name>/<version>, and the patched librespot-core is
-in spotify-core/vendor in Swiftify's source.
+https://crates.io/crates/<name>/<version>. Swiftify's patched sources are
+librespot-core in spotify-core/vendor and symphonia-format-mkv in
+native-audio/vendor.
 
 --------------------------------------------------------------------------------
 

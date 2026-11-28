@@ -34,6 +34,28 @@ fn decodes_and_seeks_in_ogg_opus_webm_opus_and_webm_vorbis() {
 }
 
 #[test]
+fn webm_opus_seeks_to_the_correct_audio_across_clusters() {
+    let file = "seek-across-clusters.webm";
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/audio")
+        .join(file);
+    let mut source = open_file(&path).expect(file);
+
+    source.try_seek(Duration::from_millis(1_375)).unwrap();
+    let after_seek = source.by_ref().take(4_800).collect::<Vec<_>>();
+    assert_tone(&after_seek, 880.0, file);
+    let remaining = after_seek.len() + source.by_ref().count();
+    assert!(
+        (77_760..=78_960).contains(&remaining),
+        "{file}: {remaining} frames remaining after seek to 1.375 s"
+    );
+
+    source.try_seek(Duration::from_millis(80)).unwrap();
+    let after_rewind = source.by_ref().take(4_800).collect::<Vec<_>>();
+    assert_tone(&after_rewind, 440.0, file);
+}
+
+#[test]
 fn webm_uses_the_selected_track_instead_of_the_segment_length() {
     let file = "short-default-track.webm";
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))

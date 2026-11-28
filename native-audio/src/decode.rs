@@ -3,6 +3,7 @@
 use std::{
     io::{self, BufReader, Read, Seek},
     path::Path,
+    sync::LazyLock,
     time::Duration,
 };
 
@@ -13,15 +14,26 @@ use symphonia::core::{
         well_known::{CODEC_ID_OPUS, CODEC_ID_VORBIS},
     },
     errors::Error,
-    formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType, probe::Hint},
+    formats::{
+        FormatOptions, FormatReader, SeekMode, SeekTo, TrackType,
+        probe::{Hint, Probe},
+    },
     io::MediaSourceStream,
     units::{Time, TimeBase},
 };
+use symphonia_format_mkv::MkvReader;
 use symphonia_opus::OpusDecoder;
 
 use crate::media::{MediaInput, ReadFailure, open_regular_file};
 
 pub type FileSource = Box<dyn Source + Send>;
+
+static PROBE: LazyLock<Probe> = LazyLock::new(|| {
+    let mut probe = Probe::default();
+    symphonia::default::register_enabled_formats(&mut probe);
+    probe.register_format::<MkvReader<'_>>();
+    probe
+});
 
 /// Opens a regular file for both Qt's existing DSP path and the native engine.
 pub fn open_file(path: &Path) -> Result<FileSource, DecoderError> {
@@ -107,7 +119,7 @@ struct DemuxedSource {
 
 impl DemuxedSource {
     fn open(stream: MediaSourceStream<'static>, failure: ReadFailure) -> Result<Self, Error> {
-        let format = symphonia::default::get_probe().probe(
+        let format = PROBE.probe(
             &Hint::new(),
             stream,
             FormatOptions::default(),

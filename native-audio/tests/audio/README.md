@@ -17,3 +17,17 @@ ffmpeg -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=0.555' \
   -disposition:a:1 0 -fflags +bitexact -flags:a +bitexact -map_metadata -1 \
   short-default-track.webm
 ```
+
+`seek-across-clusters.webm` is a three-second mono Opus fixture with
+440 Hz from 0 to 1 s, 880 Hz from 1 to 1.5 s, and 440 Hz from 1.5 to 3 s.
+It contains no third-party recording. The 500 ms cluster limit lets the
+test detect a seek that mislabeled one cluster and skipped to the next.
+
+```sh
+ffmpeg -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=1' \
+  -f lavfi -i 'sine=frequency=880:sample_rate=48000:duration=0.5' \
+  -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=1.5' \
+  -filter_complex '[0:a][1:a][2:a]concat=n=3:v=0:a=1[out]' \
+  -map '[out]' -c:a libopus -b:a 16k -vbr off -cluster_time_limit 500 \
+  -fflags +bitexact -flags:a +bitexact -map_metadata -1 seek-across-clusters.webm
+```

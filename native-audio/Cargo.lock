@@ -650,6 +650,7 @@ dependencies = [
  "hound",
  "rodio",
  "symphonia 0.6.1",
+ "symphonia-format-mkv",
  "symphonia-opus",
  "tempfile",
 ]
@@ -683,7 +684,6 @@ dependencies = [
  "lazy_static",
  "symphonia-codec-vorbis 0.6.1",
  "symphonia-core 0.6.1",
- "symphonia-format-mkv",
  "symphonia-format-ogg 0.6.1",
  "symphonia-metadata 0.6.1",
 ]
@@ -819,8 +819,6 @@ dependencies = [
 [[package]]
 name = "symphonia-format-mkv"
 version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d015c5c0558864665894b3f4cbd95e10abb01b9c868e751c72670f326a56360e"
 dependencies = [
  "lazy_static",
  "log",
