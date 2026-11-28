@@ -62,12 +62,18 @@ YouTube Music の配信経路と候補の比較は [CachyOS での検証手順](
 
 ディストリビューションで Qt 6.12.1 以上と下記の開発パッケージを揃えます。
 既に揃っている場合はユーザー権限で構成、ビルド、インストールできます。
+Rustup を利用している環境では既存のツールチェーンを使用します。
+不足している OS パッケージの導入コマンドは以下のとおりです。
+
+```bash
+sudo pacman -S --needed base-devel git cmake ninja pkgconf qcoro \
+  qt6-base qt6-declarative qt6-shadertools qt6-wayland libpulse alsa-lib
+```
+
 フォークのチェックアウトのルートで実行します。
 
 ```bash
-sudo pacman -S --needed base-devel git cmake ninja rust pkgconf qcoro \
-  qt6-base qt6-declarative qt6-shadertools qt6-wayland libpulse alsa-lib
-
+rustup show active-toolchain
 git switch integration
 cmake -S . -B build-cachyos -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DENABLE_SPOTIFY=OFF -DBUILD_TESTING=OFF \
