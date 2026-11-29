@@ -451,8 +451,34 @@ std::optional<Lyrics> Lyrics::fromYoutubeMusic(const QByteArray &json)
             {},
         });
     }
+    if (std::none_of(lyrics.lines.cbegin(), lyrics.lines.cend(), [](const LyricLine &line) { return !line.words.trimmed().isEmpty(); })) {
+        return std::nullopt;
+    }
     if (lyrics.synchronized) {
         sortAndFinish(lyrics.lines);
+    }
+    return lyrics;
+}
+
+std::optional<Lyrics> Lyrics::fromLrclib(const QByteArray &json, int durationMs)
+{
+    const QJsonObject data = QJsonDocument::fromJson(json).object();
+    auto timed = fromLrc(data.value(QStringLiteral("syncedLyrics")).toString());
+    if (timed && timed->synchronized
+        && std::any_of(timed->lines.cbegin(), timed->lines.cend(), [](const LyricLine &line) { return !line.words.isEmpty(); })
+        && timed->lines.last().startTimeMs <= qint64(durationMs) + 2000) {
+        timed->provider = QStringLiteral("LRCLIB");
+        return timed;
+    }
+
+    const QString plain = data.value(QStringLiteral("plainLyrics")).toString().trimmed();
+    if (plain.isEmpty()) {
+        return std::nullopt;
+    }
+    Lyrics lyrics;
+    lyrics.provider = QStringLiteral("LRCLIB");
+    for (const QString &line : plain.split(u'\n')) {
+        lyrics.lines.append({0, 0, line.trimmed(), {}});
     }
     return lyrics;
 }

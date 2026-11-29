@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 mod catalogue;
+mod lrclib;
 mod resolver;
 mod transport;
 

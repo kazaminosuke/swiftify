@@ -43,15 +43,21 @@ ApplicationWindow {
     height: 780
     minimumWidth: Math.ceil(526 * zoom)
     minimumHeight: Math.ceil(410 * zoom)
-    readonly property bool rightPanelFits: layoutWidth - effectiveSidebarWidth - Appearance.sizes.sideSheetWidth - 32 >= 404
+    readonly property int availableInspectorWidth: Math.max(0, Math.floor(layoutWidth - effectiveSidebarWidth - 32 - 404))
+    readonly property bool lyricsPanelFits: availableInspectorWidth >= Settings.minimumLyricsPanelWidth
+    readonly property bool queuePanelFits: availableInspectorWidth >= Appearance.sizes.sideSheetWidth
+    readonly property int effectiveLyricsPanelWidth: Math.min(Settings.lyricsPanelWidth, availableInspectorWidth)
 
     function closeCrowdedPanels() {
-        if (!rightPanelFits) {
+        if (!lyricsPanelFits && Player.showingLyrics) {
             Player.showingLyrics = false
+        }
+        if (!queuePanelFits && Player.showingQueue) {
             Player.showingQueue = false
         }
     }
-    onRightPanelFitsChanged: closeCrowdedPanels()
+    onLyricsPanelFitsChanged: closeCrowdedPanels()
+    onQueuePanelFitsChanged: closeCrowdedPanels()
     Connections {
         target: Player
         function onPanelsChanged() { window.closeCrowdedPanels() }
@@ -374,28 +380,30 @@ ApplicationWindow {
         Item {
             id: inspector
             objectName: "mainInspector"
-            readonly property bool shown: (Player.showingLyrics || Player.showingQueue) && !UiState.immersiveOpen
-                                          && window.rightPanelFits
+            readonly property bool shown: !UiState.immersiveOpen && ((Player.showingLyrics && window.lyricsPanelFits)
+                                          || (Player.showingQueue && window.queuePanelFits))
+            readonly property int panelWidth: Player.showingLyrics ? window.effectiveLyricsPanelWidth : Appearance.sizes.sideSheetWidth
+            property real animatedWidth: shown ? panelWidth : 0
             anchors.right: parent.right
             anchors.rightMargin: shown ? 8 : 0
             anchors.top: parent.top
             anchors.topMargin: 8 + (window.inAppWindowControls && Settings.windowControlsOnRight ? 36 : 0)
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 8
-            width: shown ? Appearance.sizes.sideSheetWidth : 0
+            width: Math.max(0, Math.min(animatedWidth, window.availableInspectorWidth))
             clip: true
             // shut, it is hidden rather than only cut to nothing: the lyrics
             // in it went on following the song, unseen
             visible: width > 0.5
 
             // opens and shuts on a spring, so the page beside it bounces too
-            Behavior on width {
-                enabled: !Appearance.performanceMode && window.rightPanelFits
+            Behavior on animatedWidth {
+                enabled: !Appearance.performanceMode && !lyricsDrag.pressed
                 SpringAnimation { spring: 4; damping: 0.32; epsilon: 0.5 }
             }
 
             Rectangle {
-                width: Appearance.sizes.sideSheetWidth
+                width: Math.max(inspector.width, inspector.panelWidth)
                 height: parent.height
                 radius: Appearance.rounding.large
                 color: Appearance.colors.layer1
@@ -409,6 +417,84 @@ ApplicationWindow {
                 QueuePanel {
                     anchors.fill: parent
                     Reveal.shown: Player.showingQueue
+                }
+            }
+        }
+
+        Item {
+            id: lyricsDivider
+            objectName: "lyricsWidthDivider"
+            anchors.right: inspector.left
+            anchors.top: inspector.top
+            anchors.bottom: inspector.bottom
+            width: 8
+            visible: inspector.shown && Player.showingLyrics
+            enabled: maximumValue > minimumValue
+            activeFocusOnTab: true
+
+            readonly property int minimumValue: Settings.minimumLyricsPanelWidth
+            readonly property int maximumValue: Math.max(minimumValue, Math.min(Settings.maximumLyricsPanelWidth,
+                                                                                 window.availableInspectorWidth))
+            readonly property int stepSize: 16
+            property int value: 0
+
+            Accessible.role: Accessible.Slider
+            Accessible.name: qsTr("Lyrics panel width")
+            Accessible.focusable: true
+
+            // Qt's accessibility value interface writes the value property.
+            // Keep it in sync with the visible width without saving temporary window clamps.
+            Component.onCompleted: value = window.effectiveLyricsPanelWidth
+            Connections {
+                target: window
+                function onEffectiveLyricsPanelWidthChanged() {
+                    lyricsDivider.value = window.effectiveLyricsPanelWidth
+                }
+            }
+            onValueChanged: {
+                if (value !== window.effectiveLyricsPanelWidth) {
+                    setPreferredWidth(value)
+                }
+            }
+
+            function setPreferredWidth(proposed: real) {
+                const adjusted = Math.max(minimumValue, Math.min(maximumValue, Math.round(proposed)))
+                if (adjusted !== window.effectiveLyricsPanelWidth) {
+                    Settings.lyricsPanelWidth = adjusted
+                }
+                value = window.effectiveLyricsPanelWidth
+            }
+
+            Keys.onLeftPressed: setPreferredWidth(value + stepSize)
+            Keys.onRightPressed: setPreferredWidth(value - stepSize)
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: 3
+                height: 40
+                radius: width / 2
+                color: lyricsDivider.activeFocus || lyricsDrag.containsMouse || lyricsDrag.pressed
+                    ? Appearance.colors.primary : Appearance.colors.outlineVariant
+            }
+
+            MouseArea {
+                id: lyricsDrag
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.SizeHorCursor
+                property real startX
+                property int startWidth
+
+                onPressed: mouse => {
+                    lyricsDivider.forceActiveFocus(Qt.MouseFocusReason)
+                    startX = mapToItem(shell, mouse.x, mouse.y).x
+                    startWidth = lyricsDivider.value
+                }
+                onPositionChanged: mouse => {
+                    if (pressed) {
+                        const offset = mapToItem(shell, mouse.x, mouse.y).x - startX
+                        lyricsDivider.setPreferredWidth(startWidth - offset)
+                    }
                 }
             }
         }

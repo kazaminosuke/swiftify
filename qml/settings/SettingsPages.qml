@@ -284,6 +284,21 @@ Item {
                     text: qsTr("both cache and quality apply the next time playback connects")
                 }
             }
+
+            ContentSection {
+                visible: Library.youtubeMusic
+                title: qsTr("Lyrics")
+                symbol: "lyrics"
+
+                ConfigSwitch {
+                    text: qsTr("Find alternate lyrics with LRCLIB")
+                    checked: Settings.externalLyricsEnabled
+                    onToggledTo: (checked) => Settings.externalLyricsEnabled = checked
+                }
+                NoteText {
+                    text: qsTr("If YouTube Music has no synced lyrics, LRCLIB receives the song title, artist, album, and duration.")
+                }
+            }
         }
 
         Page {

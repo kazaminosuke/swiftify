@@ -970,12 +970,14 @@ impl Session {
         let next = self.catalogue_response(&query, None).await?;
         let tabs = next.pointer("/contents/singleColumnMusicWatchNextResultsRenderer/tabbedRenderer/watchNextTabbedResultsRenderer/tabs")
             .and_then(Value::as_array).ok_or(YoutubeError::Response)?;
-        let lyrics_id = tabs
+        let Some(lyrics_id) = tabs
             .iter()
             .filter_map(|tab| tab.pointer("/tabRenderer/endpoint/browseEndpoint/browseId"))
             .filter_map(Value::as_str)
             .find(|id| id.starts_with("MPLYt") && valid_id(id))
-            .ok_or(YoutubeError::Unavailable)?;
+        else {
+            return Ok(json!({ "lines": [], "timed": false }));
+        };
         let timed = self.timed_lyrics(lyrics_id).await?;
         if let Some(result) = parse_timed_lyrics(&timed) {
             return Ok(result);
@@ -1165,6 +1167,7 @@ impl Session {
                     .filter_map(history_song);
                 Ok(rows(items, None))
             }
+            "fallback_lyrics" => self.fallback_lyrics(&request).await,
             "track" | "radio" | "lyrics" | "like" | "dislike" | "unlike" | "save" | "unsave" => {
                 let id = request_id(&request, "id", "track")?;
                 if !is_video_id(id) {

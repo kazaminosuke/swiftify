@@ -38,6 +38,7 @@
 #include "theme/PlayerStyle.h"
 #include "theme/Theme.h"
 
+#include <QAccessible>
 #include <QDesktopServices>
 #include <QElapsedTimer>
 #include <QFile>
@@ -3354,22 +3355,25 @@ private slots:
         QCOMPARE(window->minimumHeight(), 410);
         window->setWidth(1000);
         QTRY_COMPARE(window->width(), 1000);
-        QTRY_VERIFY(window->property("rightPanelFits").toBool());
-        rig.player.setShowingLyrics(true);
-        QVERIFY(rig.player.isShowingLyrics());
-        // 980 - 232 sidebar - 320 inspector - 32 gutters = 396 points.
+        QTRY_VERIFY(window->property("lyricsPanelFits").toBool());
+        QTRY_VERIFY(window->property("queuePanelFits").toBool());
+        rig.player.setShowingQueue(true);
+        QVERIFY(rig.player.isShowingQueue());
+        // At this width the fixed queue needs more room than the resizable lyrics.
         window->setWidth(980);
         QTRY_COMPARE(window->width(), 980);
-        QTRY_VERIFY(!window->property("rightPanelFits").toBool());
-        QTRY_VERIFY(!rig.player.isShowingLyrics());
-        QVERIFY(!rig.player.isShowingQueue());
+        QTRY_VERIFY(!rig.player.isShowingQueue());
+        rig.player.setShowingLyrics(true);
+        QVERIFY(rig.player.isShowingLyrics());
         window->setWidth(526);
         QTRY_COMPARE(window->width(), 526);
+        QTRY_VERIFY(!rig.player.isShowingLyrics());
         rig.player.setShowingQueue(true);
         QTRY_VERIFY(!rig.player.isShowingQueue());
         window->setWidth(1000);
         QTRY_COMPARE(window->width(), 1000);
-        QTRY_VERIFY(window->property("rightPanelFits").toBool());
+        QTRY_VERIFY(window->property("lyricsPanelFits").toBool());
+        QTRY_VERIFY(window->property("queuePanelFits").toBool());
         QVERIFY(!rig.player.isShowingLyrics());
         QVERIFY(!rig.player.isShowingQueue());
     }
@@ -3479,6 +3483,64 @@ private slots:
             }
             QCOMPARE(actions, 3);
         }
+    }
+
+    void lyricsDividerResizesOnlyTheSideLyricsPanel()
+    {
+        Rig rig;
+        rig.settings.setPerformanceMode(true);
+        QQmlComponent component(&rig.engine, QUrl(QStringLiteral("qrc:/qt/qml/Swiftify/qml/Main.qml")));
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(object.get());
+        QVERIFY(window);
+        window->resize(1400, 780);
+        auto *inspector = window->findChild<QQuickItem *>(QStringLiteral("mainInspector"));
+        auto *divider = window->findChild<QQuickItem *>(QStringLiteral("lyricsWidthDivider"));
+        auto *sheet = window->findChild<QQuickItem *>(QStringLiteral("mainSheet"));
+        QVERIFY(inspector && divider && sheet);
+        rig.player.setShowingLyrics(true);
+        Rig::settle();
+        QCOMPARE(inspector->width(), 320.0);
+        QVERIFY(divider->isVisible());
+
+        const QPoint grab = divider->mapToScene({divider->width() / 2, divider->height() / 2}).toPoint();
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, grab);
+        QTest::mouseMove(window, grab - QPoint(96, 0));
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, grab - QPoint(96, 0));
+        QCOMPARE(rig.settings.lyricsPanelWidth(), 416);
+        QCOMPARE(inspector->width(), 416.0);
+
+        divider->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Left);
+        QCOMPARE(rig.settings.lyricsPanelWidth(), 432);
+
+        auto *accessible = QAccessible::queryAccessibleInterface(divider);
+        QVERIFY(accessible);
+        QCOMPARE(accessible->role(), QAccessible::Slider);
+        auto *value = accessible->valueInterface();
+        QVERIFY(value);
+        QCOMPARE(value->currentValue().toInt(), 432);
+        value->setCurrentValue(540);
+        QCOMPARE(rig.settings.lyricsPanelWidth(), 540);
+
+        window->setWidth(945);
+        QTRY_COMPARE(inspector->width(), 277.0);
+        QVERIFY(sheet->width() >= 404.0);
+        QCOMPARE(value->currentValue().toInt(), 277);
+        QCOMPARE(rig.settings.lyricsPanelWidth(), 540);
+
+        window->setWidth(1400);
+        QTRY_COMPARE(inspector->width(), 540.0);
+        rig.player.setShowingQueue(true);
+        QCOMPARE(inspector->width(), 320.0);
+        QVERIFY(!divider->isVisible());
+
+        rig.player.setShowingLyrics(true);
+        window->setWidth(800);
+        QTRY_COMPARE(inspector->width(), 0.0);
+        QVERIFY(!divider->isVisible());
+        QCOMPARE(rig.settings.lyricsPanelWidth(), 540);
     }
 
     void windowControlsOnRightMovesControlsAndInspector()

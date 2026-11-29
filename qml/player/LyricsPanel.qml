@@ -51,10 +51,12 @@ Item {
         description: Player.lyricsMessage.length > 0 ? qsTranslate("Errors", Player.lyricsMessage) : qsTr("i guess bro")
     }
 
-    Row {
+    Flow {
         id: timingControls
         anchors.left: parent.left
         anchors.leftMargin: 24
+        anchors.right: parent.right
+        anchors.rightMargin: 24
         anchors.top: parent.top
         visible: Player.hasLyrics && Player.lyricsSynchronized && !Player.loadingLyrics
         spacing: 4
@@ -71,7 +73,7 @@ Item {
             onClicked: Player.lyricsDelayMs -= 25
         }
         StyledText {
-            anchors.verticalCenter: parent.verticalCenter
+            height: 32
             text: qsTr("Lyrics delay %1 ms").arg(Player.lyricsDelayMs)
             font.pixelSize: Appearance.fontSize.smaller
             color: root.scheme.onSurfaceVariant
@@ -305,6 +307,8 @@ Item {
         footer: StyledText {
             topPadding: 18
             text: qsTr("Lyrics provided by ") + qsTranslate("LyricsProvider", Player.lyricsProvider)
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
             font.pixelSize: Appearance.fontSize.smaller
             color: root.scheme.outline
         }

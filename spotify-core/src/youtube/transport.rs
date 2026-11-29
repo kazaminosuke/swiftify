@@ -131,6 +131,7 @@ fn sensitive_header(value: &str) -> Result<HeaderValue, YoutubeError> {
 
 pub(super) struct Transport {
     pub(super) client: Client,
+    pub(super) lrclib_retry_after: Mutex<Option<Instant>>,
     bundle: Mutex<Option<(Url, Arc<Bundle>)>>,
     timestamp: regex::Regex,
 }
@@ -164,6 +165,7 @@ impl Transport {
                 .map_err(|_| YoutubeError::Player)?;
         Ok(Self {
             client,
+            lrclib_retry_after: Mutex::new(None),
             timestamp,
             bundle: Mutex::new(None),
         })
@@ -229,6 +231,10 @@ impl Session {
 
     pub(super) fn is_authenticated(&self) -> bool {
         self.auth.is_some()
+    }
+
+    pub(super) async fn fallback_lyrics(&self, request: &Value) -> Result<Value, YoutubeError> {
+        super::lrclib::lookup(&self.transport, request).await
     }
 
     pub(super) async fn bootstrap(
@@ -579,7 +585,7 @@ async fn send(request: RequestBuilder) -> Result<reqwest::Response, YoutubeError
     }
 }
 
-async fn read_bounded(
+pub(super) async fn read_bounded(
     mut response: reqwest::Response,
     cap: usize,
 ) -> Result<Vec<u8>, YoutubeError> {

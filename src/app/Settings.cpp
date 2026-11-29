@@ -151,6 +151,7 @@ void Settings::load()
         m_songCacheMegabytes = cache == 500 || cache == 2000 ? cache : 1000;
     }
     m_normalizeVolume = stored<bool>(m_store, "normalizeVolume", m_normalizeVolume);
+    m_externalLyricsEnabled = stored<bool>(m_store, "externalLyricsEnabled", m_externalLyricsEnabled);
     m_crossfadeEnabled = stored<bool>(m_store, "crossfadeEnabled", m_crossfadeEnabled);
     m_crossfadeDurationSeconds = std::clamp(
         stored<int>(m_store, "crossfadeDurationSeconds", m_crossfadeDurationSeconds), 1, 12);
@@ -195,6 +196,8 @@ void Settings::load()
     }
     m_showWindowControls = stored<bool>(m_store, "showWindowControls", m_showWindowControls);
     m_windowControlsOnRight = stored<bool>(m_store, "windowControlsOnRight", m_windowControlsOnRight);
+    m_lyricsPanelWidth = std::clamp(stored<int>(m_store, "lyricsPanelWidth", m_lyricsPanelWidth),
+                                  minimumLyricsPanelWidth(), maximumLyricsPanelWidth());
     if (const QString source = stored<QString>(m_store, "statsSource", m_statsSource);
         source == QLatin1StringView("statsfm") || source == QLatin1StringView("local")) {
         m_statsSource = source;
@@ -335,6 +338,16 @@ void Settings::setNormalizeVolume(bool value)
     m_normalizeVolume = value;
     m_store.setValue(QStringLiteral("normalizeVolume"), value);
     emit normalizeVolumeChanged();
+}
+
+void Settings::setExternalLyricsEnabled(bool value)
+{
+    if (m_externalLyricsEnabled == value) {
+        return;
+    }
+    m_externalLyricsEnabled = value;
+    m_store.setValue(QStringLiteral("externalLyricsEnabled"), value);
+    emit externalLyricsEnabledChanged();
 }
 
 void Settings::setSongCacheMegabytes(int megabytes)
@@ -596,6 +609,17 @@ void Settings::setZoom(double raw)
     m_zoom = value;
     m_store.setValue(QStringLiteral("zoom"), value);
     emit zoomChanged();
+}
+
+void Settings::setLyricsPanelWidth(int raw)
+{
+    const int width = std::clamp(raw, minimumLyricsPanelWidth(), maximumLyricsPanelWidth());
+    if (m_lyricsPanelWidth == width) {
+        return;
+    }
+    m_lyricsPanelWidth = width;
+    m_store.setValue(QStringLiteral("lyricsPanelWidth"), width);
+    emit lyricsPanelWidthChanged();
 }
 
 

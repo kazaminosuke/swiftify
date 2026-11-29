@@ -109,6 +109,12 @@ PlaybackController::PlaybackController(PlaybackCore *core, SpotifySession *sessi
     connect(m_settings, &Settings::playerBarVisualizerChanged, this, updateVisualizers);
     connect(m_settings, &Settings::trackListVisualizerChanged, this, updateVisualizers);
     connect(m_settings, &Settings::immersiveVisualizerChanged, this, updateVisualizers);
+    connect(m_settings, &Settings::externalLyricsEnabledChanged, this, [this] {
+        if (m_currentSong && m_currentSong->isYoutubeMusic() && !m_restoredPlayback
+            && (!m_lyrics || !m_lyrics->synchronized || m_lyrics->provider == QLatin1StringView("LRCLIB"))) {
+            loadLyrics(*m_currentSong);
+        }
+    });
     connect(m_session, &SpotifySession::playbackConnected, this, [this] {
         try {
             m_core->setVolume(float(m_volume));
@@ -1548,7 +1554,23 @@ QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
                                         {QStringLiteral("id"), song.spotifyId()}};
                 const QString response = co_await m_core->youtubeRequest(
                     QString::fromUtf8(QJsonDocument(query).toJson(QJsonDocument::Compact)));
+                if (isCancelled(token) || !isCurrent(song)) co_return;
                 lyrics = Lyrics::fromYoutubeMusic(response.toUtf8());
+                if (m_settings->externalLyricsEnabled() && (!lyrics || !lyrics->synchronized)
+                    && song.durationMs > 0 && !song.name.trimmed().isEmpty() && !song.artists.trimmed().isEmpty()) {
+                    const QJsonObject fallback{{QStringLiteral("operation"), QStringLiteral("fallback_lyrics")},
+                                               {QStringLiteral("title"), song.name},
+                                               {QStringLiteral("artist"), song.artists},
+                                               {QStringLiteral("album"), song.albumName},
+                                               {QStringLiteral("durationMs"), song.durationMs}};
+                    const QString alternate = co_await m_core->youtubeRequest(
+                        QString::fromUtf8(QJsonDocument(fallback).toJson(QJsonDocument::Compact)));
+                    if (isCancelled(token) || !isCurrent(song)) co_return;
+                    if (auto parsed = Lyrics::fromLrclib(alternate.toUtf8(), song.durationMs);
+                        parsed && (!lyrics || parsed->synchronized)) {
+                        lyrics = std::move(parsed);
+                    }
+                }
             } else {
                 lyrics = Lyrics::fromJson((co_await m_core->lyricsJson(song.uri)).toUtf8());
             }

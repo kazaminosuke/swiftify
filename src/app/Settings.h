@@ -50,6 +50,7 @@ class Settings : public QObject {
     Q_PROPERTY(double visualizerSensitivity READ visualizerSensitivity WRITE setVisualizerSensitivity NOTIFY visualizerSensitivityChanged FINAL)
     Q_PROPERTY(int streamingQuality READ streamingQuality WRITE setStreamingQuality NOTIFY streamingQualityChanged FINAL)
     Q_PROPERTY(bool normalizeVolume READ normalizeVolume WRITE setNormalizeVolume NOTIFY normalizeVolumeChanged FINAL)
+    Q_PROPERTY(bool externalLyricsEnabled READ externalLyricsEnabled WRITE setExternalLyricsEnabled NOTIFY externalLyricsEnabledChanged FINAL)
     Q_PROPERTY(bool crossfadeEnabled READ crossfadeEnabled WRITE setCrossfadeEnabled NOTIFY crossfadeEnabledChanged FINAL)
     Q_PROPERTY(int crossfadeDurationSeconds READ crossfadeDurationSeconds WRITE setCrossfadeDurationSeconds NOTIFY crossfadeDurationSecondsChanged FINAL)
     /// how much of the songs streamed is kept, so playing one again needs no
@@ -75,6 +76,9 @@ class Settings : public QObject {
     Q_PROPERTY(QString matugenColorsPath READ matugenColorsPath WRITE setMatugenColorsPath NOTIFY matugenColorsPathChanged FINAL)
     Q_PROPERTY(bool showWindowControls READ showWindowControls WRITE setShowWindowControls NOTIFY showWindowControlsChanged FINAL)
     Q_PROPERTY(bool windowControlsOnRight READ windowControlsOnRight WRITE setWindowControlsOnRight NOTIFY windowControlsOnRightChanged FINAL)
+    Q_PROPERTY(int lyricsPanelWidth READ lyricsPanelWidth WRITE setLyricsPanelWidth NOTIFY lyricsPanelWidthChanged FINAL)
+    Q_PROPERTY(int minimumLyricsPanelWidth READ minimumLyricsPanelWidth CONSTANT FINAL)
+    Q_PROPERTY(int maximumLyricsPanelWidth READ maximumLyricsPanelWidth CONSTANT FINAL)
     /// where the stats page reads from: "statsfm" or "local"
     Q_PROPERTY(QString statsSource READ statsSource WRITE setStatsSource NOTIFY statsSourceChanged FINAL)
     Q_PROPERTY(QString statsFmUsername READ statsFmUsername WRITE setStatsFmUsername NOTIFY statsFmUsernameChanged FINAL)
@@ -146,6 +150,8 @@ public:
     void setStreamingQuality(int value);
     bool normalizeVolume() const { return m_normalizeVolume; }
     void setNormalizeVolume(bool value);
+    bool externalLyricsEnabled() const { return m_externalLyricsEnabled; }
+    void setExternalLyricsEnabled(bool value);
     bool crossfadeEnabled() const { return m_crossfadeEnabled; }
     void setCrossfadeEnabled(bool value);
     int crossfadeDurationSeconds() const { return m_crossfadeDurationSeconds; }
@@ -196,6 +202,10 @@ public:
     bool trackListening() const { return m_trackListening; }
     void setTrackListening(bool value);
     void setWindowControlsOnRight(bool value);
+    int lyricsPanelWidth() const { return m_lyricsPanelWidth; }
+    void setLyricsPanelWidth(int value);
+    constexpr int minimumLyricsPanelWidth() const { return 256; }
+    constexpr int maximumLyricsPanelWidth() const { return 640; }
     bool nativeTitleBar() const { return m_nativeTitleBar; }
     void setNativeTitleBar(bool value);
     /// linux only
@@ -235,6 +245,7 @@ signals:
     void visualizerSensitivityChanged();
     void streamingQualityChanged();
     void normalizeVolumeChanged();
+    void externalLyricsEnabledChanged();
     void crossfadeEnabledChanged();
     void crossfadeDurationSecondsChanged();
     void songCacheMegabytesChanged();
@@ -254,6 +265,7 @@ signals:
     void matugenColorsPathChanged();
     void showWindowControlsChanged();
     void windowControlsOnRightChanged();
+    void lyricsPanelWidthChanged();
     void statsSourceChanged();
     void statsFmUsernameChanged();
     void trackListeningChanged();
@@ -282,6 +294,7 @@ private:
     double m_visualizerSensitivity = 1.0;
     int m_streamingQuality = 160;
     bool m_normalizeVolume = false;
+    bool m_externalLyricsEnabled = false;
     bool m_crossfadeEnabled = false;
     int m_crossfadeDurationSeconds = 5;
     int m_songCacheMegabytes = 1000;
@@ -300,6 +313,7 @@ private:
     QString m_themeMode = QStringLiteral("system");
     QString m_matugenColorsPath = QString();
     bool m_showWindowControls = true;
+    int m_lyricsPanelWidth = 320;
     bool m_windowControlsOnRight = false;
     QString m_statsSource = QStringLiteral("local");
     QString m_statsFmUsername;

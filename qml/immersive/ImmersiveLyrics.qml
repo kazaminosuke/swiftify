@@ -264,6 +264,8 @@ Item {
             leftPadding: 18
             topPadding: 46
             text: qsTr("Lyrics provided by ") + qsTranslate("LyricsProvider", Player.lyricsProvider)
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
             font.pixelSize: Appearance.fontSize.smaller
             color: Qt.rgba(1, 1, 1, 0.4)
         }

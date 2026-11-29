@@ -29,6 +29,39 @@ class SettingsTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void lyricsFallbackOptInPersists()
+    {
+        QTemporaryDir directory;
+        const QString path = directory.filePath(QStringLiteral("swiftify.conf"));
+        {
+            Settings settings(path);
+            QVERIFY(!settings.externalLyricsEnabled());
+            settings.setExternalLyricsEnabled(true);
+        }
+        Settings reopened(path);
+        QVERIFY(reopened.externalLyricsEnabled());
+    }
+
+    void lyricsPanelWidthPersistsWithinBounds()
+    {
+        QTemporaryDir directory;
+        const QString path = directory.filePath(QStringLiteral("swiftify.conf"));
+        {
+            Settings settings(path);
+            QCOMPARE(settings.lyricsPanelWidth(), 320);
+            QSignalSpy changed(&settings, &Settings::lyricsPanelWidthChanged);
+            settings.setLyricsPanelWidth(100);
+            QCOMPARE(settings.lyricsPanelWidth(), settings.minimumLyricsPanelWidth());
+            settings.setLyricsPanelWidth(1000);
+            QCOMPARE(settings.lyricsPanelWidth(), settings.maximumLyricsPanelWidth());
+            settings.setLyricsPanelWidth(1000);
+            QCOMPARE(changed.count(), 2);
+            settings.setLyricsPanelWidth(460);
+        }
+        Settings reopened(path);
+        QCOMPARE(reopened.lyricsPanelWidth(), 460);
+    }
+
     void discordPreferencesPersist()
     {
         QTemporaryDir directory;

@@ -49,6 +49,7 @@ struct Lyrics {
 
     static std::optional<Lyrics> fromJson(const QByteArray &json);
     static std::optional<Lyrics> fromYoutubeMusic(const QByteArray &json);
+    static std::optional<Lyrics> fromLrclib(const QByteArray &json, int durationMs);
     /// an .lrc file's lines: "[01:02.50]words", timed when they carry times
     static std::optional<Lyrics> fromLrc(const QString &text);
     static std::optional<Lyrics> fromTtml(const QString &text);
