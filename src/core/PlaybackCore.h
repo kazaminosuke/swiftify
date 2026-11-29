@@ -35,6 +35,7 @@ struct PlaybackClock {
     quint32 durationMs;
     quint64 revision = 0;
     bool local = false;
+    bool inputError = false;
 };
 
 /// what the player asks of the audio core: the rust core in the app, a fake in
@@ -60,11 +61,13 @@ public:
     virtual quint64 generation() const = 0;
 
     virtual QCoro::Task<> playTrack(QString spotifyUri) = 0;
+    virtual void preloadYoutubeTrack(const QString &) {}
     virtual void preloadTrack(const QString &spotifyUri, bool preloadStandby) = 0;
     virtual QCoro::Task<> crossfadeTrack(QString spotifyUri, quint32 durationMs) = 0;
     /// a music file of the person's own, from anywhere on disk
     virtual QCoro::Task<> playFile(QString path) = 0;
     virtual QCoro::Task<> restartAudioOutput() = 0;
+    virtual QCoro::Task<QString> youtubeRequest(QString) { co_return QString{}; }
     virtual QCoro::Task<QString> lyricsJson(QString spotifyUri) = 0;
     /// a playlist's songs read through the session, shaped like the web api's
     /// items page. the web api only gives the songs of the person's own and

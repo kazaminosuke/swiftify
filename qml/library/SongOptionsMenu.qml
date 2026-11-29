@@ -42,7 +42,7 @@ StyledMenu {
 
     StyledMenuItem {
         id: saveItem
-        visible: !root.local
+        visible: !root.local && (!root.song.youtubeMusic || Library.youtubeSignedIn)
         height: visible ? implicitHeight : 0
         text: root.saved ? qsTr("Remove from Songs") : qsTr("Save to Songs")
         symbol: root.saved ? "star" : "star"
@@ -52,6 +52,14 @@ StyledMenu {
             }
             Library.toggleSaved(root.song)
         }
+    }
+    StyledMenuItem {
+        readonly property bool liked: Library.savedRevision >= 0 && Library.isLiked(root.song.uri)
+        visible: root.song.youtubeMusic && Library.youtubeSignedIn
+        height: visible ? implicitHeight : 0
+        text: liked ? qsTr("Remove Like") : qsTr("Like Song")
+        symbol: "thumb_up"
+        onTriggered: Library.toggleLiked(root.song)
     }
     StyledMenuItem {
         visible: root.local
@@ -94,6 +102,13 @@ StyledMenu {
             App.copyToClipboard(root.song.shareUrl)
             UiState.toastRequested(qsTr("Song link copied"))
         }
+    }
+    StyledMenuItem {
+        visible: root.song.youtubeMusic
+        height: visible ? implicitHeight : 0
+        text: qsTr("Start Radio")
+        symbol: "radio"
+        onTriggered: Library.startRadio(root.song)
     }
     StyledMenuSeparator {}
     StyledMenuItem {

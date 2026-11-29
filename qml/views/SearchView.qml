@@ -169,7 +169,7 @@ Flickable {
                 spacing: 12
                 LoadingSpinner { anchors.horizontalCenter: parent.horizontalCenter }
                 StyledText {
-                    text: qsTr("Searching Spotify…")
+                    text: Library.youtubeMusic ? qsTr("Searching YouTube Music…") : qsTr("Searching Spotify…")
                     color: Appearance.colors.onSurfaceVariant
                 }
             }

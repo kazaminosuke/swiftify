@@ -366,6 +366,46 @@ Flickable {
             width: root.width
             onScreen: root.reaches(column.y + y, height, 0)
             nearScreen: root.reaches(column.y + y, height, root.height / 2)
+            Reveal.shown: Library.youtubeMusic && Library.recommendedSongs.count > 0
+            title: qsTr("Recommended Songs")
+            symbol: "music_note"
+            iconShape: "clamShell"
+            model: Library.recommendedSongs
+            delegate: MediaCard {
+                required property int index
+                required property song song
+                artworkUrl: song.artworkUrl
+                title: song.name
+                subtitle: song.artists
+                fallbackKey: song.uri
+                onClicked: Player.playFromModel(Library.recommendedSongs, index, false)
+            }
+        }
+
+        Shelf {
+            width: root.width
+            onScreen: root.reaches(column.y + y, height, 0)
+            nearScreen: root.reaches(column.y + y, height, root.height / 2)
+            Reveal.shown: Library.youtubeMusic && Library.recommendedPlaylists.count > 0
+            title: qsTr("Recommended Playlists")
+            symbol: "queue_music"
+            iconShape: "bun"
+            model: Math.min(12, Library.recommendedPlaylists.count)
+            delegate: MediaCard {
+                required property int index
+                readonly property playlist playlist: Library.recommendedPlaylists.at(index)
+                artworkUrl: playlist.artworkUrl
+                title: playlist.name
+                subtitle: playlist.ownerDisplayName
+                fallbackKey: playlist.id
+                onClicked: Library.selectPlaylist(playlist)
+            }
+        }
+
+        Shelf {
+            width: root.width
+            onScreen: root.reaches(column.y + y, height, 0)
+            nearScreen: root.reaches(column.y + y, height, root.height / 2)
             Reveal.shown: Library.pinnedPlaylists.count > 0
             title: qsTr("Pinned Playlists")
             symbol: "push_pin"

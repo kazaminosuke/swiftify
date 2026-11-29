@@ -1,0 +1,10 @@
+{
+  "description": { "message": "Share the open YouTube Music session once with Swiftify on this device." },
+  "label": { "message": "Swiftify connection code" },
+  "send": { "message": "Share session" },
+  "invalid": { "message": "Enter the connection code shown in Swiftify." },
+  "tab": { "message": "Open the signed-in YouTube Music tab." },
+  "login": { "message": "Sign in to YouTube Music before sharing." },
+  "sent": { "message": "The session was sent. Check the connection status in Swiftify." },
+  "failed": { "message": "Could not send the session. Check that Swiftify is waiting to connect." }
+}

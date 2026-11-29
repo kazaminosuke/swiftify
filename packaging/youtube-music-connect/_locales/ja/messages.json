@@ -1,0 +1,10 @@
+{
+  "description": { "message": "開いている YouTube Music のログイン情報を、この端末の Swiftify に一度だけ共有します。" },
+  "label": { "message": "Swiftify の接続コード" },
+  "send": { "message": "ログイン情報を共有" },
+  "invalid": { "message": "Swiftify に表示された接続コードを入力してください。" },
+  "tab": { "message": "ログイン済みの YouTube Music タブを開いてください。" },
+  "login": { "message": "YouTube Music にログインしてから共有してください。" },
+  "sent": { "message": "Swiftify に引き渡しました。接続状態は Swiftify で確認できます。" },
+  "failed": { "message": "引き渡しに失敗しました。Swiftify が接続を待機しているか確認してください。" }
+}

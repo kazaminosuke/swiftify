@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Swiftify YouTube Music Connect</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { box-sizing: border-box; font: 14px system-ui, sans-serif; margin: 16px; width: 300px; }
+    input, button { box-sizing: border-box; font: inherit; margin-top: 8px; padding: 6px; width: 100%; }
+  </style>
+</head>
+<body>
+  <p id="description"></p>
+  <form>
+    <label id="label" for="code"></label>
+    <input id="code" type="password" maxlength="80" autocomplete="off" required spellcheck="false">
+    <button type="submit"></button>
+  </form>
+  <p id="status" role="status"></p>
+  <script src="popup.js"></script>
+</body>
+</html>

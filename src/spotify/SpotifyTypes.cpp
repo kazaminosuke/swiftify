@@ -74,7 +74,8 @@ QString Song::shareUrl() const
     if (id.isEmpty()) {
         return {};
     }
-    return QStringLiteral("https://open.spotify.com/track/") + id;
+    return isYoutubeMusic() ? QStringLiteral("https://music.youtube.com/watch?v=") + id
+                            : QStringLiteral("https://open.spotify.com/track/") + id;
 }
 
 Album Song::albumDestination() const

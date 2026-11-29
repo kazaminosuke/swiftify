@@ -26,6 +26,8 @@
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLoggingCategory>
 #include <QPointer>
 #include <QQmlEngine>
@@ -67,12 +69,13 @@ constexpr quint32 kRestartThresholdMs = 3'000;
 } // namespace
 
 PlaybackController::PlaybackController(PlaybackCore *core, SpotifySession *session, Settings *settings,
-                                       ErrorCenter *errors, QObject *parent)
+                                       ErrorCenter *errors, QObject *parent, bool youtubeMusic)
     : QObject(parent)
     , m_core(core)
     , m_session(session)
     , m_settings(settings)
     , m_errors(errors)
+    , m_youtubeMusic(youtubeMusic)
     , m_upNext(new SongListModel(this))
     , m_previouslyPlayed(new SongListModel(this))
     , m_lyricsModel(new LyricsModel(this))
@@ -148,26 +151,29 @@ PlaybackController::~PlaybackController()
 
 QString PlaybackController::playbackStateKey() const
 {
+    if (m_youtubeMusic) return QStringLiteral("youtubePlaybackStateV1");
     return m_session->isEnabled() ? kPlaybackStateKey : QStringLiteral("localPlaybackStateV1");
 }
 
 void PlaybackController::restorePlaybackState()
 {
     auto serialized = m_settings->value(playbackStateKey());
+    if (!serialized.isValid() && m_youtubeMusic) serialized = m_settings->value(QStringLiteral("localPlaybackStateV1"));
     if (!serialized.isValid() && !m_session->isEnabled()) serialized = m_settings->value(kPlaybackStateKey);
     const auto state = playbackstate::decode(serialized.toByteArray());
     if (!state) return;
     const Song &current = state->queue.at(state->currentIndex);
-    if (!m_session->isEnabled() && !current.isLocalFile()) return;
+    const auto supported = [this](const Song &song) {
+        return song.isLocalFile() || (song.isYoutubeMusic() ? m_youtubeMusic : m_session->isEnabled());
+    };
+    if (!supported(current)) return;
     m_queue = state->queue;
     m_shuffledQueue = state->shuffled;
     m_history = state->history;
-    if (!m_session->isEnabled()) {
-        const auto remote = [](const Song &song) { return !song.isLocalFile(); };
-        m_queue.removeIf(remote);
-        m_shuffledQueue.removeIf(remote);
-        m_history.removeIf(remote);
-    }
+    const auto unsupported = [&](const Song &song) { return !supported(song); };
+    m_queue.removeIf(unsupported);
+    m_shuffledQueue.removeIf(unsupported);
+    m_history.removeIf(unsupported);
     m_shuffle = state->shuffle;
     m_repeatMode = RepeatMode(state->repeat);
     m_currentSong = current;
@@ -518,11 +524,18 @@ void PlaybackController::queueDidChange()
 
 void PlaybackController::preloadNextTrack()
 {
-    if (!m_playing || !m_currentSong || m_currentSong->isLocalFile()) {
+    const std::optional<Song> next = m_repeatMode == RepeatMode::One ? m_currentSong : upcomingSong();
+    if (m_youtubeMusic) {
+        if (!m_playing) return;
+        const QString uri = next && next->isYoutubeMusic() ? next->uri : QString{};
+        if (uri != m_youtubePreload) {
+            m_youtubePreload = uri;
+            m_core->preloadYoutubeTrack(uri);
+        }
         return;
     }
-    const std::optional<Song> next = m_repeatMode == RepeatMode::One ? m_currentSong : upcomingSong();
-    if (!next || next->isLocalFile()) {
+    if (!m_playing || !m_currentSong || m_currentSong->isLocalFile()
+        || !next || next->isLocalFile()) {
         return;
     }
     try {
@@ -769,6 +782,9 @@ QCoro::Task<> PlaybackController::runStartPlayback(Song song, CancelToken token,
                 throwIfCancelled(token);
                 co_await m_core->playFile(song.localPath());
             }
+        } else if (song.isYoutubeMusic()) {
+            m_youtubePreload.clear();
+            co_await m_core->playTrack(song.uri);
         } else {
             co_await m_session->ensureFreshPlaybackConnection();
             // another song may have been chosen while the connection was
@@ -881,6 +897,10 @@ void PlaybackController::pause()
         setStatus(QStringLiteral("Paused"));
     }
     setPlaying(false);
+    if (m_youtubeMusic && !m_youtubePreload.isEmpty()) {
+        m_youtubePreload.clear();
+        m_core->preloadYoutubeTrack({});
+    }
     syncMediaSession();
     try {
         m_core->pause();
@@ -990,6 +1010,8 @@ QCoro::Task<> PlaybackController::restartAudioOutput(CancelToken token)
 
         if (song.isLocalFile()) {
             co_await m_core->playFile(song.localPath());
+        } else if (song.isYoutubeMusic()) {
+            co_await m_core->playTrack(song.uri);
         } else {
             // reconnect now instead of waiting for a dead session to time out
             co_await m_session->ensureFreshPlaybackConnection(true);
@@ -1294,9 +1316,17 @@ void PlaybackController::pollPlayback()
         m_pollTimer.stop();
         return;
     }
-    syncPositionAndDuration();
+    const auto clock = m_core->playbackClock();
+    syncPositionAndDuration(clock);
+    if (m_playing && clock.inputError) {
+        m_playbackNeedsLoad = true;
+        m_resumePositionMs = m_livePositionMs;
+        pause();
+        reportError(tr("Playing music"), tr("The audio input stopped responding."));
+        return;
+    }
     if (m_playing && !m_crossfadeStarted && m_settings->crossfadeEnabled() && m_currentSong
-        && !m_currentSong->isLocalFile() && m_durationMs > 0) {
+        && !m_currentSong->isLocalFile() && !m_currentSong->isYoutubeMusic() && m_durationMs > 0) {
         std::optional<Song> next;
         bool recordHistory = true;
         if (m_repeatMode == RepeatMode::One) {
@@ -1305,7 +1335,7 @@ void PlaybackController::pollPlayback()
         } else {
             next = upcomingSong();
         }
-        if (next && !next->isLocalFile()) {
+        if (next && !next->isLocalFile() && !next->isYoutubeMusic()) {
             quint32 duration = quint32(m_settings->crossfadeDurationSeconds() * 1000);
             duration = std::min(duration, m_durationMs / 2);
             if (next->durationMs > 0) {
@@ -1323,9 +1353,8 @@ void PlaybackController::pollPlayback()
     stopIfAudioOutputStalled();
 }
 
-void PlaybackController::syncPositionAndDuration()
+void PlaybackController::syncPositionAndDuration(const PlaybackClock &clock)
 {
-    const auto clock = m_core->playbackClock();
     const quint32 position = clock.positionMs;
     const bool changedClock = m_localClock != clock.local || m_clockRevision != clock.revision;
     if (m_localClock != clock.local) {
@@ -1423,7 +1452,15 @@ QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
         lyrics = Lyrics::besideFile(song.localPath());
     } else {
         try {
-            lyrics = Lyrics::fromJson((co_await m_core->lyricsJson(song.uri)).toUtf8());
+            if (song.isYoutubeMusic()) {
+                const QJsonObject query{{QStringLiteral("operation"), QStringLiteral("lyrics")},
+                                        {QStringLiteral("id"), song.spotifyId()}};
+                const QString response = co_await m_core->youtubeRequest(
+                    QString::fromUtf8(QJsonDocument(query).toJson(QJsonDocument::Compact)));
+                lyrics = Lyrics::fromYoutubeMusic(response.toUtf8());
+            } else {
+                lyrics = Lyrics::fromJson((co_await m_core->lyricsJson(song.uri)).toUtf8());
+            }
         } catch (const Cancelled &) {
             co_return;
         } catch (const SpotifyError &) {
@@ -1648,6 +1685,16 @@ void PlaybackController::cancelSleepTimer()
 }
 
 // --- logout ------------------------------------------------------------------------
+
+void PlaybackController::youtubeSessionChanged()
+{
+    if (m_currentSong && m_currentSong->isYoutubeMusic() && !m_restoredPlayback) {
+        m_youtubePreload.clear();
+        m_playbackNeedsLoad = true;
+        m_resumePositionMs = m_livePositionMs;
+        pause();
+    }
+}
 
 void PlaybackController::reset()
 {

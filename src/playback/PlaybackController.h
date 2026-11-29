@@ -40,6 +40,7 @@ namespace swiftify {
 
 class ErrorCenter;
 class PlaybackCore;
+struct PlaybackClock;
 class Settings;
 class SpotifySession;
 
@@ -103,8 +104,9 @@ public:
     Q_ENUM(RepeatMode)
 
     PlaybackController(PlaybackCore *core, SpotifySession *session, Settings *settings, ErrorCenter *errors,
-                       QObject *parent = nullptr);
+                       QObject *parent = nullptr, bool youtubeMusic = false);
     ~PlaybackController() override;
+    void youtubeSessionChanged();
 
     static PlaybackController *instance();
     static PlaybackController *create(QQmlEngine *, QJSEngine *);
@@ -256,7 +258,7 @@ private:
     void silenceWithdrawnPlayback();
     void handleEndOfTrack();
     void pollPlayback();
-    void syncPositionAndDuration();
+    void syncPositionAndDuration(const PlaybackClock &clock);
     void stopIfAudioOutputStalled();
     bool isPlaybackAtEnd() const;
     void loadLyrics(const Song &song);
@@ -304,6 +306,8 @@ private:
     SpotifySession *m_session;
     Settings *m_settings;
     ErrorCenter *m_errors;
+    const bool m_youtubeMusic;
+    QString m_youtubePreload;
 
     QList<Song> m_queue;
     QList<Song> m_shuffledQueue;

@@ -54,7 +54,7 @@ Item {
 
             NavigationItem {
                 width: parent.width
-                visible: Session.enabled
+                visible: Session.enabled || Library.youtubeMusic
                 text: qsTr("Home")
                 iconShape: "cookie9"
                 symbol: "home"
@@ -63,7 +63,7 @@ Item {
             }
             NavigationItem {
                 width: parent.width
-                visible: Session.enabled
+                visible: Session.enabled || Library.youtubeMusic
                 text: qsTr("Search")
                 iconShape: "clover4"
                 symbol: "search"
@@ -77,13 +77,22 @@ Item {
             }
             NavigationItem {
                 width: parent.width
-                visible: Session.enabled
+                visible: Session.enabled || Library.youtubeMusic
                 text: qsTr("Songs")
                 iconShape: "heart"
                 keepsShape: true
                 symbol: "music_note"
-                selected: root.isSelected(Library.Page.Songs)
+                selected: root.isSelected(Library.Page.Songs) && !Library.likedView
                 onClicked: Library.showSavedSongs()
+            }
+            NavigationItem {
+                width: parent.width
+                visible: Library.youtubeMusic && Library.youtubeSignedIn
+                text: qsTr("Liked Songs")
+                iconShape: "heart"
+                symbol: "thumb_up"
+                selected: root.isSelected(Library.Page.Songs) && Library.likedView
+                onClicked: Library.showLikedSongs()
             }
             NavigationItem {
                 width: parent.width

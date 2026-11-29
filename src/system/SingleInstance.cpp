@@ -73,10 +73,10 @@ bool knownCommand(const QByteArray &command)
 
 } // namespace
 
-SingleInstance::SingleInstance(bool spotifyEnabled, QObject *parent)
+SingleInstance::SingleInstance(bool spotifyEnabled, QObject *parent, bool youtubeMusic)
     : QObject(parent)
     , m_serverName(serverName())
-    , m_mode(spotifyEnabled ? "spotify" : "local")
+    , m_mode(spotifyEnabled ? "spotify" : youtubeMusic ? "youtube-music" : "local")
     , m_lock(QDir(runtimeDirectory()).filePath(m_serverName + QStringLiteral(".lock")))
 {
     m_lock.setStaleLockTime(0);

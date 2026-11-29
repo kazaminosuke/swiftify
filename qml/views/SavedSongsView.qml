@@ -24,17 +24,17 @@ import Swiftify
 SongListPage {
     id: root
 
-    songs: Library.savedSongs
-    loading: Library.loadingSavedSongs && Library.savedSongs.count === 0
-    showsEmpty: Library.savedSongs.count === 0
+    songs: Library.likedView ? Library.likedSongs : Library.savedSongs
+    loading: Library.loadingSavedSongs && root.songs.count === 0
+    showsEmpty: root.songs.count === 0
     emptySymbol: "star"
     emptyTitle: qsTr("No Saved Songs")
     emptyDescription: qsTr("Save tracks from Search or a playlist.")
 
     hero: CollectionHero {
         kind: "PLAYLIST"
-        title: qsTr("Favourite Songs")
-        facts: Format.joined([Format.songCount(Library.savedSongs.count), Format.totalDuration(Library.savedSongs.totalDurationMs)], "  •  ")
+        title: Library.likedView ? qsTr("Liked Songs") : qsTr("Favourite Songs")
+        facts: Format.joined([Format.songCount(root.songs.count), Format.totalDuration(root.songs.totalDurationMs)], "  •  ")
 
         artwork: Rectangle {
             anchors.fill: parent
@@ -69,8 +69,8 @@ SongListPage {
                 symbol: "play_arrow"
                 burst: "play"
                 text: qsTr("Play")
-                enabled: Library.savedSongs.count > 0
-                onClicked: Player.playFromModel(Library.savedSongs, 0)
+                enabled: root.songs.count > 0
+                onClicked: Player.playFromModel(root.songs, 0)
             }
         ]
     }

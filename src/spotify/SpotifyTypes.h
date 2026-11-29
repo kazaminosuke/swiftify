@@ -95,6 +95,7 @@ struct Song {
     /// nothing spotify knows can be done with it
     Q_PROPERTY(bool isLocalFile READ isLocalFile FINAL)
     Q_PROPERTY(QString shareUrl READ shareUrl FINAL)
+    Q_PROPERTY(bool youtubeMusic READ isYoutubeMusic FINAL)
 
 public:
     Song();
@@ -118,6 +119,7 @@ public:
     bool isValid() const { return !uri.isEmpty(); }
     /// its uri is the file's own url, file:///...
     bool isLocalFile() const { return uri.startsWith(QLatin1StringView("file:")); }
+    bool isYoutubeMusic() const { return uri.startsWith(QLatin1StringView("youtube:track:")); }
     QString localPath() const { return isLocalFile() ? QUrl(uri).toLocalFile() : QString(); }
     /// the same occurrence, not merely the same track
     bool isSameInstance(const Song &other) const { return instanceId == other.instanceId; }

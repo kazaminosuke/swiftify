@@ -75,6 +75,10 @@ if(SWIFTIFY_IS_LINUX)
 else()
     find_package(Qt6 6.12.1 OPTIONAL_COMPONENTS DBus)
 endif()
+if(SWIFTIFY_IS_LINUX)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(SWIFTIFY_YOUTUBE_SECRETS REQUIRED IMPORTED_TARGET libsecret-1)
+endif()
 if(SWIFTIFY_DESKTOP_INTEGRATION)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse)
@@ -224,6 +228,18 @@ set(SWIFTIFY_THIRD_PARTY_LICENSES
     ${SWIFTIFY_LICENSE_DIRECTORY}/rounded-polygon-qmljs.LICENSE
     # the rust crates', made with cargo about (spotify-core/about.toml)
     ${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/rust-crates.LICENSE)
+set(SWIFTIFY_YOUTUBE_RESOLVER_ASSETS ${SWIFTIFY_CORE_DIR}/src/youtube/resolver_assets)
+configure_file(${SWIFTIFY_YOUTUBE_RESOLVER_ASSETS}/NOTICE.md
+    ${SWIFTIFY_LICENSE_DIRECTORY}/youtube-resolver.NOTICE COPYONLY)
+list(APPEND SWIFTIFY_THIRD_PARTY_LICENSES
+    ${SWIFTIFY_LICENSE_DIRECTORY}/youtube-resolver.NOTICE
+    ${SWIFTIFY_CORE_DIR}/src/youtube/catalogue-NOTICES.txt
+    ${SWIFTIFY_YOUTUBE_RESOLVER_ASSETS}/CAYA-LICENSE.txt
+    ${SWIFTIFY_YOUTUBE_RESOLVER_ASSETS}/EJS-LICENSE.txt
+    ${SWIFTIFY_YOUTUBE_RESOLVER_ASSETS}/EJS-DEPENDENCIES.txt
+    ${SWIFTIFY_YOUTUBE_RESOLVER_ASSETS}/QUICKJS-LICENSE.txt
+    ${SWIFTIFY_YOUTUBE_RESOLVER_ASSETS}/RQUICKJS-LICENSE.txt
+    ${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/ytmapi-rs.LICENSE)
 include(cmake/BuildProvenance.cmake)
 swiftify_record_provenance()
 list(APPEND SWIFTIFY_THIRD_PARTY_LICENSES "${SWIFTIFY_BUILD_PROVENANCE}")
@@ -306,6 +322,14 @@ qt_add_qml_module(swiftify_app
     QML_FILES ${SWIFTIFY_QML}
     RESOURCES ${SWIFTIFY_QML_RESOURCES}
     DEPENDENCIES QtQuick)
+qt_add_resources(swiftify_app swiftify_youtube_connect
+    PREFIX "/swiftify/youtube-connect"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/packaging/youtube-music-connect"
+    FILES packaging/youtube-music-connect/manifest.json
+          packaging/youtube-music-connect/popup.html
+          packaging/youtube-music-connect/popup.js
+          packaging/youtube-music-connect/_locales/en/messages.json
+          packaging/youtube-music-connect/_locales/ja/messages.json)
 # BATCHABLE: the spectrum's material can be merged into the scene graph's
 # batches, which needs the extra vertex input qsb adds for it.
 qt_add_shaders(swiftify_app "swiftify_shaders"
@@ -368,6 +392,10 @@ target_compile_definitions(swiftify_app PRIVATE
     SWIFTIFY_BUILD_FONT_DIRECTORY="${SWIFTIFY_FONT_DIRECTORY}")
 # main.cpp picks the core, and is built outside swiftify_app
 target_compile_definitions(swiftify_app PUBLIC $<$<BOOL:${SWIFTIFY_SOLOIST}>:SWIFTIFY_HAS_SOLOIST>)
+if(SWIFTIFY_IS_LINUX)
+    target_link_libraries(swiftify_app PRIVATE PkgConfig::SWIFTIFY_YOUTUBE_SECRETS)
+    target_compile_definitions(swiftify_app PRIVATE SWIFTIFY_YOUTUBE_HAS_SECRET_STORE)
+endif()
 if(TARGET Qt6::DBus)
     target_link_libraries(swiftify_app PUBLIC Qt6::DBus)
 endif()

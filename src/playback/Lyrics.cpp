@@ -432,6 +432,31 @@ std::optional<Lyrics> Lyrics::fromJson(const QByteArray &json)
     return lyrics;
 }
 
+std::optional<Lyrics> Lyrics::fromYoutubeMusic(const QByteArray &json)
+{
+    const QJsonObject data = QJsonDocument::fromJson(json).object();
+    const auto lines = data.value(QStringLiteral("lines")).toArray();
+    if (lines.isEmpty()) {
+        return std::nullopt;
+    }
+    Lyrics lyrics;
+    lyrics.provider = data.value(QStringLiteral("source")).toString();
+    lyrics.synchronized = data.value(QStringLiteral("timed")).toBool();
+    for (const auto &value : lines) {
+        const QJsonObject line = value.toObject();
+        lyrics.lines.append({
+            boundedTime(line.value(QStringLiteral("startMs")).toInteger()),
+            boundedTime(line.value(QStringLiteral("endMs")).toInteger()),
+            line.value(QStringLiteral("text")).toString(),
+            {},
+        });
+    }
+    if (lyrics.synchronized) {
+        sortAndFinish(lyrics.lines);
+    }
+    return lyrics;
+}
+
 int Lyrics::lineIndex(qint64 positionMs) const
 {
     if (!synchronized || lines.isEmpty()) {

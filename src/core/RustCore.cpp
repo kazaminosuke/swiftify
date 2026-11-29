@@ -213,6 +213,12 @@ QCoro::Task<> RustCore::playTrack(QString spotifyUri)
     co_await request([&](quint64 id) { swiftify_core_play_track(m_core, id, uri.constData()); });
 }
 
+void RustCore::preloadYoutubeTrack(const QString &uri)
+{
+    const QByteArray encoded = uri.toUtf8();
+    swiftify_core_youtube_preload(m_core, encoded.isEmpty() ? nullptr : encoded.constData());
+}
+
 void RustCore::preloadTrack(const QString &spotifyUri, bool preloadStandby)
 {
     const QByteArray uri = spotifyUri.toUtf8();
@@ -236,6 +242,20 @@ QCoro::Task<> RustCore::playFile(QString path)
 QCoro::Task<> RustCore::restartAudioOutput()
 {
     co_await request([&](quint64 id) { swiftify_core_restart_audio_output(m_core, id); });
+}
+
+QCoro::Task<QString> RustCore::youtubeRequest(QString json)
+{
+    const QByteArray payload = json.toUtf8();
+    co_return co_await request([&](quint64 id) { swiftify_core_youtube_request(m_core, id, payload.constData()); });
+}
+
+QCoro::Task<> RustCore::setYoutubeSession(QByteArray payload)
+{
+    co_await request([&](quint64 id) {
+        swiftify_core_youtube_set_session(m_core, id, payload.constData());
+        payload.fill('\0');
+    });
 }
 
 QCoro::Task<QString> RustCore::lyricsJson(QString spotifyUri)
@@ -310,7 +330,8 @@ PlaybackClock RustCore::playbackClock() const
 {
     SwiftifyPlaybackClock clock{};
     swiftify_core_playback_clock(m_core, &clock);
-    return {clock.position_ms, clock.duration_ms, clock.revision, bool(clock.flags & SWIFTIFY_CLOCK_LOCAL)};
+    return {clock.position_ms, clock.duration_ms, clock.revision,
+            bool(clock.flags & SWIFTIFY_CLOCK_LOCAL), bool(clock.flags & SWIFTIFY_CLOCK_INPUT_ERROR)};
 }
 
 bool RustCore::takeEndOfTrack() { return swiftify_core_take_end_of_track(m_core); }

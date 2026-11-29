@@ -59,7 +59,7 @@ Platform.MenuBar {
         Platform.MenuItem {
             text: qsTr("New Playlist…")
             shortcut: StandardKey.New
-            enabled: Session.libraryConnected
+            enabled: Session.libraryConnected || Library.youtubeMusic
             onTriggered: UiState.beginCreatePlaylist()
         }
         Platform.MenuSeparator {}
@@ -88,7 +88,7 @@ Platform.MenuBar {
             shortcut: "Ctrl+1"
             checkable: true
             checked: Library.page === Library.Page.Home
-            visible: Session.enabled
+            visible: Session.enabled || Library.youtubeMusic
             onTriggered: Library.showHome()
         }
         Platform.MenuItem {
@@ -96,7 +96,7 @@ Platform.MenuBar {
             shortcut: "Ctrl+2"
             checkable: true
             checked: Library.page === Library.Page.Search
-            visible: Session.enabled
+            visible: Session.enabled || Library.youtubeMusic
             onTriggered: Library.showSearch()
         }
         Platform.MenuItem {
@@ -104,7 +104,7 @@ Platform.MenuBar {
             shortcut: "Ctrl+3"
             checkable: true
             checked: Library.page === Library.Page.Songs
-            visible: Session.enabled
+            visible: Session.enabled || Library.youtubeMusic
             onTriggered: Library.showSavedSongs()
         }
         Platform.MenuItem {
@@ -112,7 +112,7 @@ Platform.MenuBar {
             shortcut: "Ctrl+4"
             checkable: true
             checked: Library.page === Library.Page.Playlists
-            visible: Session.enabled
+            visible: Session.enabled || Library.youtubeMusic
             onTriggered: Library.showPlaylists()
         }
         Platform.MenuItem {

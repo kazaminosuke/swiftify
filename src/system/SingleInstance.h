@@ -33,7 +33,7 @@ class SingleInstance : public QObject {
 
 public:
     enum class Start { Primary, Forwarded, Failed };
-    explicit SingleInstance(bool spotifyEnabled, QObject *parent = nullptr);
+    explicit SingleInstance(bool spotifyEnabled, QObject *parent = nullptr, bool youtubeMusic = false);
 
     Start start(const QStringList &arguments, bool requirePlaybackMode = false);
     /// the command a launch's arguments ask for; "raise" without one

@@ -38,10 +38,10 @@ constexpr qint64 kConnectionPlayGraceMs = 3000;
 
 QDBusObjectPath trackPath(const Song &song)
 {
-    // a path holds only letters, digits and underscores: a file of the
-    // person's own goes by a hash of where it is
+    // D-Bus paths exclude hyphens. Hash the URI for sources whose IDs allow them.
     const QString id = song.isLocalFile() ? QStringLiteral("local_") + QString::number(qHash(song.uri), 16)
-                                          : song.spotifyId();
+        : song.isYoutubeMusic() ? QStringLiteral("youtube_") + QString::number(qHash(song.uri), 16)
+                                : song.spotifyId();
     return QDBusObjectPath(QStringLiteral("/dev/addenator/swiftify/track/") + id);
 }
 
@@ -132,12 +132,14 @@ qlonglong Mpris::positionMicroseconds() const
 
 double Mpris::playbackRate() const
 {
-    return m_sound && hasSong() && m_player->currentSong().isLocalFile() ? m_sound->tempo() : 1.0;
+    const auto song = m_player->currentSong();
+    return m_sound && (song.isLocalFile() || song.isYoutubeMusic()) ? m_sound->tempo() : 1.0;
 }
 
 void Mpris::setPlaybackRate(double rate)
 {
-    if (m_sound && hasSong() && m_player->currentSong().isLocalFile() && rate >= 0.5 && rate <= 2.0) {
+    const auto song = m_player->currentSong();
+    if (m_sound && (song.isLocalFile() || song.isYoutubeMusic()) && rate >= 0.5 && rate <= 2.0) {
         m_sound->setTempo(rate);
     }
 }

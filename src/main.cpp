@@ -35,6 +35,7 @@
 #include "stats/PlayHistory.h"
 #include "stats/StatsStore.h"
 #include "spotify/CredentialStore.h"
+#include "youtube/YouTubeMusicSession.h"
 #include "spotify/SpotifySession.h"
 #include "system/SingleInstance.h"
 #include "theme/PlayerStyle.h"
@@ -288,13 +289,15 @@ int main(int argc, char *argv[])
         || arguments.contains(QStringLiteral("--spotify"))
         || qEnvironmentVariableIntValue("SWIFTIFY_ENABLE_SPOTIFY") == 1;
     const bool spotifyDisabled = arguments.contains(QStringLiteral("--disable-spotify"));
+    const bool localOnly = arguments.contains(QStringLiteral("--local-only"));
 #ifdef SWIFTIFY_HAS_SPOTIFY
-    const bool spotifyEnabled = spotifyRequested && !spotifyDisabled;
+    const bool spotifyEnabled = spotifyRequested && !spotifyDisabled && !localOnly;
 #else
     const bool spotifyEnabled = false;
 #endif
-    SingleInstance instance(spotifyEnabled);
-    const auto startup = instance.start(arguments, spotifyRequested || spotifyDisabled);
+    const bool youtubeMusic = !spotifyEnabled && !localOnly;
+    SingleInstance instance(spotifyEnabled, nullptr, youtubeMusic);
+    const auto startup = instance.start(arguments, spotifyRequested || spotifyDisabled || localOnly);
     if (startup == SingleInstance::Start::Forwarded) return EXIT_SUCCESS;
     if (startup == SingleInstance::Start::Failed) {
         qWarning("Could not contact the running Swiftify instance or start this mode.");
@@ -317,6 +320,7 @@ int main(int argc, char *argv[])
     ErrorCenter errors(nullptr);
     QNetworkAccessManager network;
     RustCore rustCore;
+    YouTubeMusicSession youtubeSession(rustCore);
 #ifdef SWIFTIFY_HAS_SOLOIST
     // spotify's songs through soloist when it is installed and has a key, with
     // the rust core keeping the login, lyrics and local files
@@ -350,20 +354,29 @@ int main(int argc, char *argv[])
     if (spotifyEnabled) credentials = std::make_unique<KeychainCredentialStore>();
 #endif
     SpotifySession session(&core, credentials.get(), &network, &errors, nullptr, spotifyEnabled);
-    PlaybackController player(&core, &session, &settings, &errors);
+    PlaybackController player(&core, &session, &settings, &errors, nullptr, youtubeMusic);
     DiscordPresence discord(&player, &settings);
-    LibraryStore library(&session, &settings, &errors);
+    LibraryStore library(&session, &settings, &errors, nullptr, youtubeMusic);
     library.attachPlayer(&player);
+    if (youtubeMusic) {
+        QObject::connect(&youtubeSession, &YouTubeMusicSession::changed, &library, [&] {
+            library.setYoutubeSignedIn(youtubeSession.connected());
+        });
+        QObject::connect(&youtubeSession, &YouTubeMusicSession::sessionReplaced,
+                         &player, &PlaybackController::youtubeSessionChanged);
+    }
     AudioShaping sound(&core, &settings, &session);
     LocalLibrary localFiles(&settings);
     library.attachLocalFiles(&localFiles);
-    if (!spotifyEnabled) library.showLocalFiles();
+    if (youtubeMusic) library.showHome();
+    else if (!spotifyEnabled) library.showLocalFiles();
     // a song whose tags were edited shows as it is now wherever it is queued
     QObject::connect(&localFiles, &LocalLibrary::scanned, &player,
                      [&] { player.refreshSongDetails(localFiles.allSongs()); });
     AppController app(nullptr);
-    ArtworkCache artwork(&network, nullptr, spotifyEnabled ? ArtworkCache::Remote::Playback
-                                                           : ArtworkCache::Remote::Disabled);
+    const auto remoteArtwork = spotifyEnabled ? ArtworkCache::Remote::Playback
+        : youtubeMusic ? ArtworkCache::Remote::YouTube : ArtworkCache::Remote::Disabled;
+    ArtworkCache artwork(&network, nullptr, remoteArtwork);
     PlayerStyle playerStyle(&player, &theme, &artwork);
     SpectrumSource spectrum(&core, &player);
     PlayHistory listeningHistory(PlayHistory::defaultPath());
@@ -412,5 +425,6 @@ int main(int argc, char *argv[])
     }
 
     session.restoreSavedSessions();
+    if (youtubeMusic) youtubeSession.restore();
     return application.exec();
 }

@@ -574,6 +574,82 @@ Item {
             }
         }
 
+        Loader {
+            visible: root.page === 6 && Library.youtubeMusic
+            width: parent.width
+            active: visible
+            sourceComponent: Page {
+                ContentSection {
+                    title: qsTr("YouTube Music")
+                    symbol: "account_circle"
+
+                    StatusRow {
+                        label: qsTr("Account")
+                        value: YouTubeMusic.connected ? qsTr("Connected") : qsTr("Not signed in")
+                        good: YouTubeMusic.connected
+                    }
+
+                    NoteText {
+                        text: qsTr("Connect your account for Premium playback and your YouTube Music library.")
+                    }
+
+                    NoteText {
+                        visible: !YouTubeMusic.available
+                        text: qsTr("Account connection requires Firefox and a desktop keyring.")
+                    }
+
+                    Row {
+                        x: 8
+                        spacing: 8
+
+                        TextButton {
+                            text: YouTubeMusic.connected ? qsTr("Reconnect") : qsTr("Connect with Firefox")
+                            enabled: YouTubeMusic.available && !YouTubeMusic.busy && !YouTubeMusic.connecting
+                            onClicked: YouTubeMusic.connectAccount()
+                        }
+                        TextButton {
+                            text: qsTr("Disconnect")
+                            enabled: !YouTubeMusic.busy && !YouTubeMusic.connecting
+                            visible: YouTubeMusic.canDisconnect
+                            onClicked: YouTubeMusic.disconnectAccount()
+                        }
+                    }
+
+                    NoteText {
+                        visible: YouTubeMusic.extensionManifestPath.length > 0
+                        text: qsTr("In the Firefox window opened for Swiftify, sign in to YouTube Music. In about:debugging, choose This Firefox and Load Temporary Add-on. Copy the manifest path and select it in Firefox. Open the Swiftify add-on and paste the pairing code to approve the connection.")
+                    }
+
+                    Row {
+                        x: 8
+                        spacing: 8
+                        visible: YouTubeMusic.extensionManifestPath.length > 0
+
+                        TextButton {
+                            text: qsTr("Copy manifest path")
+                            onClicked: YouTubeMusic.copyExtensionManifestPath()
+                        }
+                        TextButton {
+                            text: qsTr("Copy pairing code")
+                            onClicked: YouTubeMusic.copyPairingCode()
+                        }
+                    }
+
+                    TextButton {
+                        x: 8
+                        text: qsTr("Cancel connection")
+                        visible: YouTubeMusic.extensionManifestPath.length > 0
+                        onClicked: YouTubeMusic.cancelConnection()
+                    }
+
+                    NoteText {
+                        visible: YouTubeMusic.error.length > 0
+                        text: YouTubeMusic.error
+                    }
+                }
+            }
+        }
+
         // the logins: who is signed in, the library's and playback's state,
         // connecting them again, and logging out
         Page {
