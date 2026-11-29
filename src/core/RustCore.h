@@ -49,6 +49,8 @@ public:
 
     QCoro::Task<> playTrack(QString spotifyUri) override;
     void preloadYoutubeTrack(const QString &uri) override;
+    void setYoutubeAudioQuality(int quality) override { m_youtubeQuality = quality; }
+    QJsonObject youtubeStreamFormat() const override { return m_streamFormat; }
     void preloadTrack(const QString &spotifyUri, bool preloadStandby) override;
     QCoro::Task<> crossfadeTrack(QString spotifyUri, quint32 durationMs) override;
     QCoro::Task<> playFile(QString path) override;
@@ -96,6 +98,8 @@ private:
     QCoro::Task<QString> request(Start start);
 
     SwiftifyCore *m_core = nullptr;
+    int m_youtubeQuality = 0;
+    QJsonObject m_streamFormat;
     std::unique_ptr<QSocketNotifier> m_notifier;
     QHash<quint64, std::shared_ptr<CoreRequest>> m_pending;
     quint64 m_nextRequestId = 0;

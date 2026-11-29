@@ -19,6 +19,7 @@
 #include "playback/PlaybackController.h"
 
 #include "app/ErrorCenter.h"
+#include "app/Paths.h"
 #include "app/Settings.h"
 #include "core/PlaybackCore.h"
 #include "spotify/SpotifySession.h"
@@ -27,7 +28,13 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QJsonDocument>
+#include <QUrl>
+#include <QJsonArray>
+#include <QFileInfo>
+#include <QFile>
+#include <QDir>
 #include <QJsonObject>
+#include <QLocale>
 #include <QLoggingCategory>
 #include <QPointer>
 #include <QQmlEngine>
@@ -87,6 +94,17 @@ PlaybackController::PlaybackController(PlaybackCore *core, SpotifySession *sessi
 
     m_pollTimer.setInterval(250);
     connect(&m_pollTimer, &QTimer::timeout, this, &PlaybackController::pollPlayback);
+    m_networkRetryTimer.setSingleShot(true);
+    connect(&m_networkRetryTimer, &QTimer::timeout, this, [this] {
+        emit streamFormatChanged();
+        if (m_currentSong && m_currentSong->isYoutubeMusic() && !m_playing) resume();
+    });
+    const auto applyQuality = [this] {
+        const QString quality = m_settings->youtubeAudioQuality();
+        m_core->setYoutubeAudioQuality(quality == QLatin1StringView("aac") ? 1 : quality == QLatin1StringView("low") ? 2 : 0);
+    };
+    applyQuality();
+    connect(m_settings, &Settings::youtubeAudioQualityChanged, this, applyQuality);
     m_sleepTimer.setInterval(250);
     connect(&m_sleepTimer, &QTimer::timeout, this, &PlaybackController::sleepTimerTick);
 
@@ -792,6 +810,12 @@ void PlaybackController::startPlayback(const Song &song, bool recordHistory, boo
                                        quint32 crossfadeDurationMs, quint32 initialPositionMs)
 {
     m_resumeQueueAtTail = false;
+    if (!m_currentSong || !m_currentSong->isSameInstance(song)) {
+        // another song: a retry pending for the last one no longer applies
+        m_networkRetryTimer.stop();
+        m_networkRetries = 0;
+        setStreamFormat({});
+    }
     // playing a song here takes over from whatever started one elsewhere
     m_remote = false;
     if (recordHistory && m_currentSong && !m_currentSong->isSameInstance(song)) {
@@ -805,12 +829,15 @@ void PlaybackController::startPlayback(const Song &song, bool recordHistory, boo
     m_playbackNeedsLoad = true;
     m_restoredPlayback = false;
     m_resumePositionMs = initialPositionMs;
+    // the same occurrence loaded again (a retry, a reload after a lost device)
+    // keeps the lyrics it already has
+    const bool sameOccurrence = m_currentSong && m_currentSong->isSameInstance(song) && (m_lyrics || m_loadingLyrics);
     setCurrentSong(song, crossfadeDurationMs);
     setPlaying(false);
     setLoading(true);
     setLivePosition(initialPositionMs);
     setDuration(initialPositionMs > 0 ? quint32(std::max(0, song.durationMs)) : 0);
-    loadLyrics(song);
+    if (!sameOccurrence) loadLyrics(song);
     queueDidChange();
     syncMediaSession();
 
@@ -951,8 +978,18 @@ QCoro::Task<> PlaybackController::runStartPlayback(Song song, CancelToken token,
         setLoading(false);
         setPlaying(false);
         syncMediaSession();
-        reportError(QStringLiteral("Playing %1").arg(song.uri), failure);
+        const bool transient = song.isYoutubeMusic()
+            && (failure.contains(QLatin1StringView("Could not communicate with YouTube Music"))
+                || failure.contains(QLatin1StringView("returned HTTP 5")));
+        if (transient) {
+            m_playbackNeedsLoad = true;
+            m_resumePositionMs = initialPositionMs;
+        }
+        if (!transient || !scheduleNetworkRetry(tr("Could not reach YouTube Music. Retrying…"))) {
+            reportError(QStringLiteral("Playing %1").arg(song.uri), failure);
+        }
     } else {
+        updateStreamFormat(song);
         setStatus(QStringLiteral("Playing"));
         m_playbackNeedsLoad = false;
         m_resumePositionMs = 0;
@@ -981,6 +1018,10 @@ void PlaybackController::togglePlayback()
 void PlaybackController::pause()
 {
     m_resumeQueueAtTail = false;
+    if (m_networkRetryTimer.isActive()) {
+        m_networkRetryTimer.stop();
+        emit streamFormatChanged();
+    }
     emit pauseRequested();
     // a play request may still be loading. withdrawing it stops its
     // completion from undoing this pause.
@@ -1415,11 +1456,18 @@ void PlaybackController::pollPlayback()
     const auto clock = m_core->playbackClock();
     syncPositionAndDuration(clock);
     if (m_playing && clock.inputError) {
-        m_playbackNeedsLoad = true;
-        m_resumePositionMs = m_livePositionMs;
+        const quint32 position = m_livePositionMs;
         pause();
-        reportError(tr("Playing music"), tr("The audio input stopped responding."));
+        m_playbackNeedsLoad = true;
+        m_resumePositionMs = position;
+        if (!scheduleNetworkRetry(tr("The connection to YouTube Music dropped. Reconnecting…"))) {
+            reportError(tr("Playing music"), tr("The audio input stopped responding."));
+        }
         return;
+    }
+    if (m_networkRetries > 0 && m_playing && m_livePositionMs > m_networkRetryPositionMs + 15'000) {
+        // played on well past the point it dropped: the next drop starts over
+        m_networkRetries = 0;
     }
     if (m_playing && !m_crossfadeStarted && m_settings->crossfadeEnabled() && m_currentSong
         && !m_currentSong->isLocalFile() && !m_currentSong->isYoutubeMusic() && m_durationMs > 0) {
@@ -1487,6 +1535,50 @@ bool PlaybackController::isPlaybackAtEnd() const
     return m_durationMs == 0 || qint64(m_livePositionMs) + 2000 >= qint64(m_durationMs);
 }
 
+void PlaybackController::setStreamFormat(const QString &format)
+{
+    if (m_streamFormat == format) return;
+    m_streamFormat = format;
+    emit streamFormatChanged();
+}
+
+void PlaybackController::updateStreamFormat(const Song &song)
+{
+    if (!song.isYoutubeMusic()) {
+        setStreamFormat({});
+        return;
+    }
+    const QJsonObject format = m_core->youtubeStreamFormat();
+    const QString codec = format.value(QStringLiteral("codec")).toString();
+    if (codec.isEmpty()) {
+        setStreamFormat({});
+        return;
+    }
+    QStringList parts {codec};
+    const qint64 bitrate = format.value(QStringLiteral("bitrate")).toInteger();
+    if (bitrate > 0) parts.append(tr("%1 kbps").arg((bitrate + 500) / 1000));
+    const qint64 rate = format.value(QStringLiteral("sampleRate")).toInteger();
+    if (rate > 0) parts.append(tr("%1 kHz").arg(QLocale().toString(double(rate) / 1000.0, 'g', 3)));
+    const qint64 itag = format.value(QStringLiteral("itag")).toInteger();
+    if (itag > 0) parts.append(QStringLiteral("itag %1").arg(itag));
+    setStreamFormat(parts.join(QStringLiteral(" · ")));
+}
+
+bool PlaybackController::scheduleNetworkRetry(const QString &reason)
+{
+    if (!m_currentSong || !m_currentSong->isYoutubeMusic() || m_networkRetries >= 4) {
+        m_networkRetries = 0;
+        return false;
+    }
+    if (m_networkRetries == 0) m_errors->show(reason);
+    m_networkRetryPositionMs = m_resumePositionMs;
+    m_networkRetryTimer.start(2000 << m_networkRetries);
+    ++m_networkRetries;
+    setStatus(QStringLiteral("Reconnecting"));
+    emit streamFormatChanged();
+    return true;
+}
+
 void PlaybackController::handleEndOfTrack()
 {
     if (!m_currentSong) {
@@ -1547,6 +1639,8 @@ QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
         // spotify has nothing for a file of the person's own; a .lrc kept
         // beside it does
         lyrics = Lyrics::besideFile(song.localPath());
+    } else if (song.isYoutubeMusic() && (lyrics = Lyrics::besideFile(youtubeLyricsBase(song)))) {
+        // the person's own file for this song comes before every provider
     } else {
         try {
             if (song.isYoutubeMusic()) {
@@ -1558,11 +1652,14 @@ QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
                 lyrics = Lyrics::fromYoutubeMusic(response.toUtf8());
                 if (m_settings->externalLyricsEnabled() && (!lyrics || !lyrics->synchronized)
                     && song.durationMs > 0 && !song.name.trimmed().isEmpty() && !song.artists.trimmed().isEmpty()) {
+                    QJsonArray providers {QStringLiteral("lrclib")};
+                    if (m_settings->externalLyricsSecondary()) providers.append(QStringLiteral("kugou"));
                     const QJsonObject fallback{{QStringLiteral("operation"), QStringLiteral("fallback_lyrics")},
                                                {QStringLiteral("title"), song.name},
                                                {QStringLiteral("artist"), song.artists},
                                                {QStringLiteral("album"), song.albumName},
-                                               {QStringLiteral("durationMs"), song.durationMs}};
+                                               {QStringLiteral("durationMs"), song.durationMs},
+                                               {QStringLiteral("providers"), providers}};
                     const QString alternate = co_await m_core->youtubeRequest(
                         QString::fromUtf8(QJsonDocument(fallback).toJson(QJsonDocument::Compact)));
                     if (isCancelled(token) || !isCurrent(song)) co_return;
@@ -1639,8 +1736,86 @@ void PlaybackController::updateActiveLyricLine()
 
 bool PlaybackController::canEditLyrics() const
 {
-    return m_currentSong && m_currentSong->isLocalFile()
+    return m_currentSong && (m_currentSong->isLocalFile() || m_currentSong->isYoutubeMusic())
         && m_lyrics && m_lyrics->synchronized && !m_lyrics->lines.isEmpty() && !m_loadingLyrics;
+}
+
+QString PlaybackController::youtubeLyricsBase(const Song &song)
+{
+    const QString id = song.spotifyId();
+    if (!song.isYoutubeMusic() || id.isEmpty()
+        || !std::all_of(id.cbegin(), id.cend(), [](QChar ch) {
+               return ch.isLetterOrNumber() || ch == u'-' || ch == u'_';
+           })) {
+        return {};
+    }
+    const QString directory = paths::dataDirectory() + QStringLiteral("/lyrics");
+    QDir().mkpath(directory);
+    return directory + u'/' + id + QStringLiteral(".track");
+}
+
+bool PlaybackController::canAttachLyrics() const
+{
+    return m_currentSong && m_currentSong->isYoutubeMusic() && !m_loadingLyrics;
+}
+
+bool PlaybackController::hasLocalLyrics() const
+{
+    if (!m_currentSong || !m_currentSong->isYoutubeMusic()) return false;
+    const QString base = youtubeLyricsBase(*m_currentSong);
+    if (base.isEmpty()) return false;
+    const QFileInfo info(base);
+    for (const char *suffix : {".swiftify.ttml", ".lrc", ".ttml"}) {
+        if (QFileInfo::exists(info.dir().filePath(info.completeBaseName() + QLatin1StringView(suffix)))) return true;
+    }
+    return false;
+}
+
+bool PlaybackController::attachLyricsFile(const QUrl &file)
+{
+    if (!canAttachLyrics()) return false;
+    const QString source = file.toLocalFile();
+    QFile input(source);
+    constexpr qint64 limit = 512 * 1024;
+    if (source.isEmpty() || !QFileInfo(source).isFile() || QFileInfo(source).size() > limit
+        || !input.open(QIODevice::ReadOnly)) {
+        reportError(QStringLiteral("Attaching lyrics"), tr("The lyrics file could not be read."));
+        return false;
+    }
+    const QByteArray data = input.read(limit + 1);
+    const bool ttml = source.endsWith(QLatin1StringView(".ttml"), Qt::CaseInsensitive)
+        || source.endsWith(QLatin1StringView(".xml"), Qt::CaseInsensitive);
+    const QString text = QString::fromUtf8(data);
+    const auto parsed = ttml ? Lyrics::fromTtml(text) : Lyrics::fromLrc(text);
+    if (!parsed || parsed->lines.isEmpty()) {
+        reportError(QStringLiteral("Attaching lyrics"), tr("That file has no lyrics Swiftify can read (LRC or TTML)."));
+        return false;
+    }
+    const QString base = youtubeLyricsBase(*m_currentSong);
+    const QFileInfo info(base);
+    // one file per song: the new one replaces any earlier file or edit
+    for (const char *suffix : {".swiftify.ttml", ".lrc", ".ttml"}) {
+        QFile::remove(info.dir().filePath(info.completeBaseName() + QLatin1StringView(suffix)));
+    }
+    QSaveFile output(info.dir().filePath(info.completeBaseName() + (ttml ? QStringLiteral(".ttml") : QStringLiteral(".lrc"))));
+    if (!output.open(QIODevice::WriteOnly) || output.write(data) != data.size() || !output.commit()) {
+        reportError(QStringLiteral("Attaching lyrics"), tr("The lyrics file could not be saved."));
+        return false;
+    }
+    loadLyrics(*m_currentSong);
+    return true;
+}
+
+void PlaybackController::detachLocalLyrics()
+{
+    if (!m_currentSong || !m_currentSong->isYoutubeMusic()) return;
+    const QString base = youtubeLyricsBase(*m_currentSong);
+    if (base.isEmpty()) return;
+    const QFileInfo info(base);
+    for (const char *suffix : {".swiftify.ttml", ".lrc", ".ttml"}) {
+        QFile::remove(info.dir().filePath(info.completeBaseName() + QLatin1StringView(suffix)));
+    }
+    loadLyrics(*m_currentSong);
 }
 
 QVariantMap PlaybackController::lyricLineForEditing(int index) const
@@ -1667,7 +1842,10 @@ bool PlaybackController::saveLyricLine(int index, QString timeMs, QString text)
     }
 
     const QByteArray document = edited.toTtml();
-    QSaveFile file(Lyrics::editedPath(m_currentSong->localPath()));
+    const QString musicPath = m_currentSong->isYoutubeMusic() ? youtubeLyricsBase(*m_currentSong)
+                                                              : m_currentSong->localPath();
+    if (musicPath.isEmpty()) return false;
+    QSaveFile file(Lyrics::editedPath(musicPath));
     if (document.isEmpty() || !file.open(QIODevice::WriteOnly)
         || file.write(document) != document.size() || !file.commit()) {
         reportError(QStringLiteral("Saving lyrics"), QStringLiteral("The local lyrics file could not be written."));

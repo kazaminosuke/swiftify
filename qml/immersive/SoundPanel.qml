@@ -128,6 +128,20 @@ Item {
         width: Math.min(parent.width, 460)
         spacing: 14
 
+        // the format the service actually delivers for this song
+        Card {
+            visible: Player.streamFormat.length > 0 || Player.reconnecting
+            StyledText {
+                width: parent.width
+                text: Player.reconnecting ? qsTr("Reconnecting to YouTube Music…")
+                                          : qsTr("Streaming %1").arg(Player.streamFormat)
+                wrapMode: Text.Wrap
+                font.pixelSize: Appearance.fontSize.small
+                font.weight: Font.DemiBold
+                color: "white"
+            }
+        }
+
         Card {
             Item {
                 width: parent.width

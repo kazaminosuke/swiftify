@@ -467,7 +467,8 @@ std::optional<Lyrics> Lyrics::fromLrclib(const QByteArray &json, int durationMs)
     if (timed && timed->synchronized
         && std::any_of(timed->lines.cbegin(), timed->lines.cend(), [](const LyricLine &line) { return !line.words.isEmpty(); })
         && timed->lines.last().startTimeMs <= qint64(durationMs) + 2000) {
-        timed->provider = QStringLiteral("LRCLIB");
+        const QString provider = data.value(QStringLiteral("provider")).toString();
+        timed->provider = provider.isEmpty() ? QStringLiteral("LRCLIB") : provider;
         return timed;
     }
 
@@ -476,7 +477,8 @@ std::optional<Lyrics> Lyrics::fromLrclib(const QByteArray &json, int durationMs)
         return std::nullopt;
     }
     Lyrics lyrics;
-    lyrics.provider = QStringLiteral("LRCLIB");
+    const QString provider = data.value(QStringLiteral("provider")).toString();
+    lyrics.provider = provider.isEmpty() ? QStringLiteral("LRCLIB") : provider;
     for (const QString &line : plain.split(u'\n')) {
         lyrics.lines.append({0, 0, line.trimmed(), {}});
     }

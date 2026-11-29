@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <QJsonObject>
 #include <QList>
 #include <QObject>
 #include <QStringList>
@@ -62,6 +63,11 @@ public:
 
     virtual QCoro::Task<> playTrack(QString spotifyUri) = 0;
     virtual void preloadYoutubeTrack(const QString &) {}
+    /// 0 automatic (highest offered, Opus first), 1 AAC first, 2 smallest stream
+    virtual void setYoutubeAudioQuality(int) {}
+    /// the last YouTube Music track's streamed format (itag, codec, container,
+    /// bitrate, sampleRate, channels), empty for other sources
+    virtual QJsonObject youtubeStreamFormat() const { return {}; }
     virtual void preloadTrack(const QString &spotifyUri, bool preloadStandby) = 0;
     virtual QCoro::Task<> crossfadeTrack(QString spotifyUri, quint32 durationMs) = 0;
     /// a music file of the person's own, from anywhere on disk

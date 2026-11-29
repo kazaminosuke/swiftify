@@ -18,8 +18,10 @@
 
 #include "core/RustCore.h"
 
+
 #include "spotify/SpotifyError.h"
 
+#include <QJsonDocument>
 #include <QScopedValueRollback>
 #include <swiftify_core.h>
 
@@ -210,6 +212,15 @@ void RustCore::disconnectSession()
 QCoro::Task<> RustCore::playTrack(QString spotifyUri)
 {
     const QByteArray uri = spotifyUri.toUtf8();
+    m_streamFormat = {};
+    if (spotifyUri.startsWith(QLatin1StringView("youtube:track:"))) {
+        const quint32 quality = quint32(std::clamp(m_youtubeQuality, 0, 2));
+        const QString format = co_await request([&](quint64 id) {
+            swiftify_core_youtube_play(m_core, id, uri.constData(), quality);
+        });
+        m_streamFormat = QJsonDocument::fromJson(format.toUtf8()).object();
+        co_return;
+    }
     co_await request([&](quint64 id) { swiftify_core_play_track(m_core, id, uri.constData()); });
 }
 

@@ -123,6 +123,10 @@ public:
         sounding = true;
     }
     void preloadTrack(const QString &, bool) override {}
+    void setYoutubeAudioQuality(int quality) override { youtubeQuality = quality; }
+    QJsonObject youtubeStreamFormat() const override { return streamFormat; }
+    int youtubeQuality = -1;
+    QJsonObject streamFormat;
     QCoro::Task<> crossfadeTrack(QString uri, quint32) override
     {
         co_await await(QStringLiteral("crossfadeTrack"), uri);

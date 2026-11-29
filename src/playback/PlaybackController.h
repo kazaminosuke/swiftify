@@ -60,6 +60,11 @@ class PlaybackController : public QObject {
     Q_PROPERTY(int crossfadeMs READ crossfadeMs NOTIFY currentSongChanged FINAL)
     Q_PROPERTY(bool playing READ isPlaying NOTIFY playingChanged FINAL)
     Q_PROPERTY(bool loading READ isLoading NOTIFY loadingChanged FINAL)
+    /// the format the current YouTube Music track streams in, as delivered
+    /// ("Opus · 135 kbps · 48 kHz"), empty for other sources
+    Q_PROPERTY(QString streamFormat READ streamFormat NOTIFY streamFormatChanged FINAL)
+    /// a dropped connection is being retried for the current song
+    Q_PROPERTY(bool reconnecting READ isReconnecting NOTIFY streamFormatChanged FINAL)
     /// whole seconds' worth of change only, or a jump back
     Q_PROPERTY(int positionMs READ positionMs NOTIFY positionChanged FINAL)
     Q_PROPERTY(quint32 livePositionMs READ livePositionMs NOTIFY livePositionChanged FINAL)
@@ -81,6 +86,10 @@ class PlaybackController : public QObject {
     Q_PROPERTY(int activeLyricIndex READ activeLyricIndex NOTIFY activeLyricIndexChanged FINAL)
     Q_PROPERTY(int activeLyricWord READ activeLyricWord NOTIFY activeLyricWordChanged FINAL)
     Q_PROPERTY(bool canEditLyrics READ canEditLyrics NOTIFY lyricsChanged FINAL)
+    /// a YouTube Music song can take a lyrics file of the person's own
+    Q_PROPERTY(bool canAttachLyrics READ canAttachLyrics NOTIFY lyricsChanged FINAL)
+    /// the current YouTube Music song shows a lyrics file kept on this computer
+    Q_PROPERTY(bool hasLocalLyrics READ hasLocalLyrics NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(int lyricsDelayMs READ lyricsDelayMs WRITE setLyricsDelayMs NOTIFY lyricsDelayChanged FINAL)
 
     Q_PROPERTY(bool showingLyrics READ isShowingLyrics WRITE setShowingLyrics NOTIFY panelsChanged FINAL)
@@ -218,6 +227,16 @@ public:
     Q_INVOKABLE void seekToLyricLine(int index);
     Q_INVOKABLE QVariantMap lyricLineForEditing(int index) const;
     Q_INVOKABLE bool saveLyricLine(int index, QString timeMs, QString text);
+    /// copies an .lrc or .ttml file to this computer's lyrics for the current
+    /// YouTube Music song, where it takes priority over every provider
+    Q_INVOKABLE bool attachLyricsFile(const QUrl &file);
+    /// forgets the current song's own lyrics file and asks the providers again
+    Q_INVOKABLE void detachLocalLyrics();
+    bool canAttachLyrics() const;
+    bool hasLocalLyrics() const;
+    /// where a YouTube Music song's own lyrics are kept, as a stand-in music
+    /// path whose sidecars (.lrc, .ttml, .swiftify.ttml) Lyrics reads
+    static QString youtubeLyricsBase(const Song &song);
     Q_INVOKABLE void startSleepTimer(int seconds, const QString &fade);
     Q_INVOKABLE void cancelSleepTimer();
 
@@ -227,7 +246,11 @@ public:
     /// the machine is about to suspend
     void prepareForSleep();
 
+    QString streamFormat() const { return m_streamFormat; }
+    bool isReconnecting() const { return m_networkRetryTimer.isActive(); }
+
 signals:
+    void streamFormatChanged();
     void currentSongChanged();
     void playingChanged();
     void pauseRequested();
@@ -352,6 +375,15 @@ private:
     bool m_crossfadeStarted = false;
     quint32 m_crossfadeMs = 0;
     QDeadlineTimer m_crossfadeDeadline;
+    void setStreamFormat(const QString &format);
+    void updateStreamFormat(const Song &song);
+    /// a YouTube Music track whose connection dropped is loaded again from where
+    /// it stopped, after 2, 4, 8 and 16 seconds, unless the person pauses
+    bool scheduleNetworkRetry(const QString &reason);
+    QString m_streamFormat;
+    QTimer m_networkRetryTimer;
+    int m_networkRetries = 0;
+    quint32 m_networkRetryPositionMs = 0;
     QTimer m_pollTimer;
     QTimer m_checkpointTimer;
     QTimer m_saveTimer;

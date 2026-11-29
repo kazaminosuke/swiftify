@@ -1090,20 +1090,25 @@ private slots:
         QTest::addColumn<QString>("fallback");
         QTest::addColumn<QString>("provider");
         QTest::addColumn<bool>("timed");
+        QTest::addColumn<bool>("secondary");
         const auto absent = QStringLiteral(R"({"lines":[],"timed":false})");
         const auto plain = QStringLiteral(R"({"lines":[{"text":"primary lyric"}],"timed":false,"source":"Primary"})");
         const auto synced = QStringLiteral(R"({"lines":[{"text":"primary lyric","startMs":500}],"timed":true,"source":"Primary"})");
         const auto alternate = QStringLiteral(R"({"syncedLyrics":"[00:01.00]alternate lyric"})");
-        QTest::newRow("disabled") << false << absent << QString{} << QString{} << false;
-        QTest::newRow("primary denied") << true << QString{} << QString{} << QString{} << false;
-        QTest::newRow("primary timed") << true << synced << QString{} << QStringLiteral("Primary") << true;
-        QTest::newRow("alternate timed") << true << plain << alternate << QStringLiteral("LRCLIB") << true;
+        QTest::newRow("disabled") << false << absent << QString{} << QString{} << false << true;
+        QTest::newRow("primary denied") << true << QString{} << QString{} << QString{} << false << true;
+        QTest::newRow("primary timed") << true << synced << QString{} << QStringLiteral("Primary") << true << true;
+        QTest::newRow("alternate timed") << true << plain << alternate << QStringLiteral("LRCLIB") << true << true;
         QTest::newRow("alternate plaintext") << true << absent << QStringLiteral(R"({"plainLyrics":"alternate lyric"})")
-            << QStringLiteral("LRCLIB") << false;
+            << QStringLiteral("LRCLIB") << false << true;
         QTest::newRow("alternate timing for a different length") << true << plain
             << QStringLiteral(R"({"syncedLyrics":"[09:00.00]unusable lyric","plainLyrics":"alternate lyric"})")
-            << QStringLiteral("Primary") << false;
-        QTest::newRow("alternate unavailable") << true << plain << QStringLiteral("{}") << QStringLiteral("Primary") << false;
+            << QStringLiteral("Primary") << false << true;
+        QTest::newRow("alternate unavailable") << true << plain << QStringLiteral("{}") << QStringLiteral("Primary") << false << true;
+        QTest::newRow("secondary provider answers") << true << plain
+            << QStringLiteral(R"({"syncedLyrics":"[00:01.00]alternate lyric","provider":"Kugou"})")
+            << QStringLiteral("Kugou") << true << true;
+        QTest::newRow("secondary provider off") << true << plain << alternate << QStringLiteral("LRCLIB") << true << false;
     }
 
     void youtubeLyricsFallback()
@@ -1113,9 +1118,11 @@ private slots:
         QFETCH(QString, fallback);
         QFETCH(QString, provider);
         QFETCH(bool, timed);
+        QFETCH(bool, secondary);
 
         RadioRig rig;
         rig.settings.setExternalLyricsEnabled(enabled);
+        rig.settings.setExternalLyricsSecondary(secondary);
         Song song = youtubeSong(1);
         song.albumName = QStringLiteral("The album");
         rig.player.play(song, {song});
@@ -1135,7 +1142,10 @@ private slots:
                                        {QStringLiteral("title"), song.name},
                                        {QStringLiteral("artist"), song.artists},
                                        {QStringLiteral("album"), song.albumName},
-                                       {QStringLiteral("durationMs"), song.durationMs}};
+                                       {QStringLiteral("durationMs"), song.durationMs},
+                                       {QStringLiteral("providers"), secondary
+                                            ? QJsonArray {QStringLiteral("lrclib"), QStringLiteral("kugou")}
+                                            : QJsonArray {QStringLiteral("lrclib")}}};
             QCOMPARE(payload, expected);
             request->succeed(fallback);
         }
@@ -1143,6 +1153,64 @@ private slots:
         QCOMPARE(rig.player.hasLyrics(), !provider.isEmpty());
         QCOMPARE(rig.player.lyricsProvider(), provider);
         QCOMPARE(rig.player.lyricsSynchronized(), timed);
+    }
+
+    void youtubeQualityAndStreamedFormatAreShown()
+    {
+        RadioRig rig;
+        QCOMPARE(rig.core.youtubeQuality, 0);
+        rig.settings.setYoutubeAudioQuality(QStringLiteral("aac"));
+        QCOMPARE(rig.core.youtubeQuality, 1);
+        rig.settings.setYoutubeAudioQuality(QStringLiteral("low"));
+        QCOMPARE(rig.core.youtubeQuality, 2);
+        rig.core.streamFormat = QJsonObject {{QStringLiteral("itag"), 251}, {QStringLiteral("codec"), QStringLiteral("Opus")},
+                                             {QStringLiteral("bitrate"), 135'400}, {QStringLiteral("sampleRate"), 48'000}};
+        const Song song = youtubeSong(1);
+        rig.player.play(song, {song});
+        Rig::settle();
+        const auto load = rig.core.take(QStringLiteral("playTrack"));
+        QVERIFY(load);
+        QVERIFY(rig.player.streamFormat().isEmpty());
+        load->succeed();
+        QTRY_VERIFY(rig.player.isPlaying());
+        QCOMPARE(rig.player.streamFormat(), QStringLiteral("Opus · 135 kbps · 48 kHz · itag 251"));
+    }
+
+    void aDroppedYoutubeConnectionIsRetriedUntilPaused()
+    {
+        RadioRig rig;
+        const Song song = youtubeSong(1);
+        rig.player.play(song, {song});
+        Rig::settle();
+        auto load = rig.core.take(QStringLiteral("playTrack"));
+        QVERIFY(load);
+        load->fail(QStringLiteral("Could not communicate with YouTube Music."));
+        Rig::settle();
+        QVERIFY(!rig.player.isPlaying());
+        QVERIFY(rig.player.isReconnecting());
+        // the first retry asks for the same song again, from where it was
+        std::shared_ptr<PendingCall> again;
+        QTRY_VERIFY_WITH_TIMEOUT(again || (again = rig.core.take(QStringLiteral("playTrack"))), 4000);
+        QCOMPARE(again->argument, song.uri);
+        again->fail(QStringLiteral("Could not communicate with YouTube Music."));
+        Rig::settle();
+        QVERIFY(rig.player.isReconnecting());
+        // a pause stops trying
+        rig.player.pause();
+        QVERIFY(!rig.player.isReconnecting());
+        QTest::qWait(4500);
+        QVERIFY(!rig.core.take(QStringLiteral("playTrack")));
+
+        // a refusal is not a dropped connection: it is shown, not retried
+        const Song other = youtubeSong(2);
+        rig.player.play(other, {other});
+        Rig::settle();
+        load = rig.core.take(QStringLiteral("playTrack"));
+        QVERIFY(load);
+        load->fail(QStringLiteral("YouTube Music refused this request."));
+        Rig::settle();
+        QVERIFY(!rig.player.isReconnecting());
+        QCOMPARE(rig.errors.message(), QStringLiteral("YouTube Music refused this request."));
     }
 
     void lateYoutubeLyricsFallbackDoesNotReplaceTheNextTrack()

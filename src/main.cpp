@@ -400,6 +400,9 @@ int main(int argc, char *argv[])
     AudioDeviceMonitor devices;
     QObject::connect(&devices, &AudioDeviceMonitor::outputLost, &player, &PlaybackController::invalidateAudioOutput);
     QObject::connect(&devices, &AudioDeviceMonitor::outputArrived, &mpris, &Mpris::noteOutputArrived);
+    devices.setPreferredSink(settings.audioOutputDevice());
+    QObject::connect(&settings, &Settings::audioOutputDeviceChanged, &devices,
+                     [&] { devices.setPreferredSink(settings.audioOutputDevice()); });
 #endif
 
     QQmlApplicationEngine engine;

@@ -32,6 +32,7 @@ Item {
     readonly property list<string> fades: ["none", "finalSeconds", "entire"]
     readonly property list<int> qualities: [96, 160, 320]
     readonly property list<int> cacheSizes: [500, 1000, 2000]
+    readonly property list<string> youtubeQualities: ["auto", "aac", "low"]
 
     component Page: Column {
         width: parent ? parent.width : 0
@@ -274,6 +275,28 @@ Item {
                     ]
                     onActivated: (index) => Settings.songCacheMegabytes = root.cacheSizes[index]
                 }
+                ConfigSelection {
+                    visible: Library.youtubeMusic
+                    text: qsTr("YouTube Music")
+                    stackWhenNarrow: true
+                    currentIndex: Math.max(0, root.youtubeQualities.indexOf(Settings.youtubeAudioQuality))
+                    segments: [
+                        Segment { text: qsTr("Highest") },
+                        Segment { text: qsTr("AAC") },
+                        Segment { text: qsTr("Data Saver") }
+                    ]
+                    onActivated: (index) => Settings.youtubeAudioQuality = root.youtubeQualities[index]
+                }
+                NoteText {
+                    visible: Library.youtubeMusic
+                    text: qsTr("Highest prefers Opus 774 (Premium) when offered, AAC prefers AAC 256/128 kbps, and Data Saver picks the smallest stream. The choice applies from the next song; the format actually streamed shows in the sound panel.")
+                }
+                StatusRow {
+                    visible: Library.youtubeMusic && Player.hasSong
+                    label: qsTr("Now streaming")
+                    value: Player.streamFormat.length > 0 ? Player.streamFormat : qsTr("Not a YouTube Music stream")
+                    good: Player.streamFormat.length > 0
+                }
                 ConfigSwitch {
                     text: qsTr("Normalize volume")
                     checked: Settings.normalizeVolume
@@ -282,6 +305,66 @@ Item {
                 NoteText {
                     visible: Session.enabled
                     text: qsTr("both cache and quality apply the next time playback connects")
+                }
+            }
+
+            ContentSection {
+                visible: AudioDevices !== null && AudioDevices.available
+                title: qsTr("Output Device")
+                symbol: "speaker"
+
+                Item {
+                    width: parent.width
+                    height: 52
+
+                    StyledText {
+                        x: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Play through")
+                    }
+                    TextButton {
+                        id: deviceButton
+                        anchors.right: parent.right
+                        anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(implicitWidth, parent.width * 0.62)
+                        variant: TextButton.Tonal
+                        symbol: "speaker_group"
+                        text: {
+                            if (Settings.audioOutputDevice.length === 0)
+                                return qsTr("System default")
+                            const devices = AudioDevices ? AudioDevices.outputDevices : []
+                            for (const device of devices) {
+                                if (device.name === Settings.audioOutputDevice)
+                                    return device.description
+                            }
+                            return qsTr("%1 (not connected)").arg(Settings.audioOutputDevice)
+                        }
+                        onClicked: deviceMenu.popup(deviceButton, 0, deviceButton.height)
+                    }
+                    StyledMenu {
+                        id: deviceMenu
+                        StyledMenuItem {
+                            text: qsTr("System default")
+                            symbol: Settings.audioOutputDevice.length === 0 ? "check" : "speaker"
+                            onTriggered: Settings.audioOutputDevice = ""
+                        }
+                        StyledMenuSeparator {}
+                        Instantiator {
+                            model: AudioDevices ? AudioDevices.outputDevices : []
+                            StyledMenuItem {
+                                required property var modelData
+                                text: modelData.isDefault ? qsTr("%1 (default)").arg(modelData.description) : modelData.description
+                                symbol: modelData.name === Settings.audioOutputDevice ? "check" : "speaker"
+                                onTriggered: Settings.audioOutputDevice = modelData.name
+                            }
+                            onObjectAdded: (index, object) => deviceMenu.insertItem(index + 2, object as StyledMenuItem)
+                            onObjectRemoved: (index, object) => deviceMenu.removeItem(object as StyledMenuItem)
+                        }
+                    }
+                }
+                NoteText {
+                    text: qsTr("Swiftify moves its own playback to the chosen device, and back to it whenever it reconnects. Other apps are not affected.")
                 }
             }
 
@@ -295,8 +378,30 @@ Item {
                     checked: Settings.externalLyricsEnabled
                     onToggledTo: (checked) => Settings.externalLyricsEnabled = checked
                 }
+                ConfigSwitch {
+                    text: qsTr("Also ask Kugou when LRCLIB has none")
+                    enabled: Settings.externalLyricsEnabled
+                    checked: Settings.externalLyricsSecondary
+                    onToggledTo: (checked) => Settings.externalLyricsSecondary = checked
+                }
                 NoteText {
                     text: qsTr("If YouTube Music has no synced lyrics, LRCLIB receives the song title, artist, album, and duration.")
+                        + " " + qsTr("Kugou is asked only when LRCLIB has no synced match, and receives the title, the first artist and the duration. Each result must match the title, an artist and the length within 3 seconds.")
+                }
+            }
+
+            ContentSection {
+                visible: Library.youtubeMusic
+                title: qsTr("Search History")
+                symbol: "manage_search"
+
+                ConfigSwitch {
+                    text: qsTr("Remember searches")
+                    checked: Settings.saveSearchHistory
+                    onToggledTo: (checked) => Settings.saveSearchHistory = checked
+                }
+                NoteText {
+                    text: qsTr("Searches you confirm with Enter, or play a result from, are kept on this computer only. Turning this off forgets them.")
                 }
             }
         }
@@ -597,6 +702,44 @@ Item {
                 ContentSection {
                     title: qsTr("YouTube Music")
                     symbol: "account_circle"
+
+                    Item {
+                        width: parent.width
+                        height: 64
+                        visible: YouTubeMusic.connected && Library.profileName.length > 0
+
+                        ArtworkImage {
+                            id: youtubeAvatar
+                            x: 12
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 44
+                            height: 44
+                            circular: true
+                            source: Library.profileArtworkUrl
+                            placeholderSymbol: "person"
+                        }
+                        Column {
+                            anchors.left: youtubeAvatar.right
+                            anchors.leftMargin: 16
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 2
+                            StyledText {
+                                width: parent.width
+                                text: Library.profileName
+                                elide: Text.ElideRight
+                                font.pixelSize: Appearance.fontSize.larger
+                                font.weight: Font.DemiBold
+                            }
+                            StyledText {
+                                width: parent.width
+                                visible: Library.accountHandle.length > 0
+                                text: Library.accountHandle
+                                elide: Text.ElideRight
+                                color: Appearance.colors.onSurfaceVariant
+                            }
+                        }
+                    }
 
                     StatusRow {
                         label: qsTr("Account")

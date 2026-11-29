@@ -18,6 +18,7 @@
 
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Dialogs
 import QtQuick.Controls.Basic
 import Swiftify
 
@@ -109,7 +110,57 @@ Item {
             visible: Player.canEditLyrics
             onClicked: editLyrics.openFor(Math.max(0, Player.activeLyricIndex))
         }
+        IconButton {
+            scheme: root.scheme
+            size: 32
+            iconSize: 18
+            symbol: "upload_file"
+            text: qsTr("Use a lyrics file for this song…")
+            Accessible.name: text
+            visible: Player.canAttachLyrics
+            onClicked: lyricsFileDialog.open()
+        }
+        IconButton {
+            scheme: root.scheme
+            size: 32
+            iconSize: 18
+            symbol: "link_off"
+            text: qsTr("Stop using this song's lyrics file")
+            Accessible.name: text
+            visible: Player.hasLocalLyrics
+            onClicked: Player.detachLocalLyrics()
+        }
 
+    }
+
+    // songs without lyrics, or with the wrong ones, can take a file of the person's own
+    Row {
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 24
+        spacing: 8
+        visible: Player.canAttachLyrics && !Player.loadingLyrics && (!Player.hasLyrics || !Player.lyricsSynchronized)
+        TextButton {
+            variant: TextButton.Tonal
+            symbol: "upload_file"
+            text: qsTr("Use Lyrics File…")
+            onClicked: lyricsFileDialog.open()
+        }
+        TextButton {
+            visible: Player.hasLocalLyrics
+            variant: TextButton.Text
+            symbol: "link_off"
+            text: qsTr("Remove File")
+            onClicked: Player.detachLocalLyrics()
+        }
+    }
+
+    FileDialog {
+        id: lyricsFileDialog
+        title: qsTr("Choose a Lyrics File")
+        fileMode: FileDialog.OpenFile
+        nameFilters: [qsTr("Lyrics (%1)").arg("*.lrc *.ttml *.xml"), qsTr("All files (*)")]
+        onAccepted: Player.attachLyricsFile(selectedFile)
     }
 
     Dialog {
