@@ -93,6 +93,9 @@ the session in the desktop keyring and uses Firefox only to sign in. Playback
 and catalogue access are native. See the [CachyOS integration notes](docs/youtube-music-integration.md)
 for the pairing requirements, development commands and verification status.
 
+See the [feature audit](docs/feature-audit.md) and [development roadmap](docs/development-roadmap.md)
+for the current functionality and planned verification.
+
 ### Optional Spotify
 
 Build with `-DENABLE_SPOTIFY=ON` to include the Spotify integration.
