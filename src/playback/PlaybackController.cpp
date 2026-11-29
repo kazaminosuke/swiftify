@@ -19,7 +19,6 @@
 #include "playback/PlaybackController.h"
 
 #include "app/ErrorCenter.h"
-#include "app/Paths.h"
 #include "app/Settings.h"
 #include "core/PlaybackCore.h"
 #include "spotify/SpotifySession.h"
@@ -41,6 +40,7 @@
 #include <QRandomGenerator>
 #include <QSaveFile>
 #include <QSet>
+#include <QStandardPaths>
 
 #include <QCoroTimer>
 
@@ -1749,9 +1749,9 @@ QString PlaybackController::youtubeLyricsBase(const Song &song)
            })) {
         return {};
     }
-    const QString directory = paths::dataDirectory() + QStringLiteral("/lyrics");
-    QDir().mkpath(directory);
-    return directory + u'/' + id + QStringLiteral(".track");
+    // nothing is created here: the folder is made when a file is first saved
+    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+        + QStringLiteral("/Swiftify/lyrics/") + id + QStringLiteral(".track");
 }
 
 bool PlaybackController::canAttachLyrics() const
@@ -1793,6 +1793,7 @@ bool PlaybackController::attachLyricsFile(const QUrl &file)
     }
     const QString base = youtubeLyricsBase(*m_currentSong);
     const QFileInfo info(base);
+    QDir().mkpath(info.absolutePath());
     // one file per song: the new one replaces any earlier file or edit
     for (const char *suffix : {".swiftify.ttml", ".lrc", ".ttml"}) {
         QFile::remove(info.dir().filePath(info.completeBaseName() + QLatin1StringView(suffix)));
@@ -1845,6 +1846,7 @@ bool PlaybackController::saveLyricLine(int index, QString timeMs, QString text)
     const QString musicPath = m_currentSong->isYoutubeMusic() ? youtubeLyricsBase(*m_currentSong)
                                                               : m_currentSong->localPath();
     if (musicPath.isEmpty()) return false;
+    QDir().mkpath(QFileInfo(musicPath).absolutePath());
     QSaveFile file(Lyrics::editedPath(musicPath));
     if (document.isEmpty() || !file.open(QIODevice::WriteOnly)
         || file.write(document) != document.size() || !file.commit()) {
