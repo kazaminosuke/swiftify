@@ -1,5 +1,6 @@
 Music Home response adaptation: Caya innertube-rs, commit 8c212db.
 Timed lyrics response adaptation: ytmusicapi, commit 28e00dd.
+Playlist edit actions and occurrence identifiers: ytmusicapi, commit 28e00dd.
 
 MIT License
 

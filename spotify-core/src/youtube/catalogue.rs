@@ -6,6 +6,7 @@
 // Copyright (c) 2026 sigma67 (MIT).
 
 use super::{Session, YoutubeError, is_video_id};
+mod playlist;
 use serde::Serialize;
 use serde_json::{Value, json};
 use ytmapi_rs::{
@@ -13,20 +14,20 @@ use ytmapi_rs::{
     auth::BrowserToken,
     common::{
         AlbumID, ApiOutcome, ArtistChannelID, Explicit, LibraryStatus, LikeStatus, LyricsID,
-        PlaylistID, Thumbnail, VideoID, YoutubeID,
+        PlaylistID, SearchSuggestion, Thumbnail, VideoID, YoutubeID,
     },
     continuations::ParseFromContinuable,
     parse::{
         AlbumSong, ArtistSong, BasicSearchResultCommunityPlaylist, HistoryItem, ParseFrom,
-        ParsedSongAlbum, ParsedSongArtist, PlaylistItem, SearchResultSong, TableListSong,
-        WatchPlaylistTrack,
+        ParsedSongAlbum, ParsedSongArtist, PlaylistItem, SearchResultAlbum, SearchResultArtist,
+        SearchResultPlaylist, SearchResultSong, TableListSong, WatchPlaylistTrack,
     },
     query::{
         EditSongLibraryStatusQuery, GetAlbumQuery, GetArtistQuery, GetContinuationsQuery,
         GetHistoryQuery, GetLibraryPlaylistsQuery, GetLibrarySongsQuery, GetLyricsIDQuery,
-        GetLyricsQuery, GetPlaylistDetailsQuery, GetPlaylistTracksQuery, GetWatchPlaylistQuery,
-        PostQuery, Query, RateSongQuery, SearchQuery,
-        search::{BasicSearch, SongsFilter},
+        GetLyricsQuery, GetPlaylistDetailsQuery, GetPlaylistTracksQuery, GetSearchSuggestionsQuery,
+        GetWatchPlaylistQuery, PostQuery, Query, RateSongQuery, SearchQuery,
+        search::{AlbumsFilter, ArtistsFilter, BasicSearch, PlaylistsFilter, SongsFilter},
     },
 };
 
@@ -177,7 +178,11 @@ struct Song {
     #[serde(skip_serializing_if = "Option::is_none")]
     liked: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    disliked: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     saved: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    playlist_item_id: Option<String>,
 }
 
 impl Song {
@@ -196,8 +201,15 @@ impl Song {
             is_playable: true,
             is_explicit: false,
             liked: None,
+            disliked: None,
             saved: None,
+            playlist_item_id: None,
         })
+    }
+
+    fn set_rating(&mut self, status: LikeStatus) {
+        self.liked = Some(status == LikeStatus::Liked);
+        self.disliked = Some(status == LikeStatus::Disliked);
     }
 
     fn set_album(&mut self, album: &ParsedSongAlbum) {
@@ -247,7 +259,7 @@ fn album_song(
     song.duration_ms = duration_millis(&row.duration);
     song.artwork_url = cover.map(str::to_owned);
     song.is_explicit = row.explicit == Explicit::IsExplicit;
-    song.liked = Some(row.like_status == LikeStatus::Liked);
+    song.set_rating(row.like_status);
     song.saved = row
         .library_management
         .map(|item| item.status == LibraryStatus::InLibrary);
@@ -259,7 +271,7 @@ fn artist_song(row: ArtistSong) -> Option<Song> {
     song.set_album(&row.album);
     song.set_artists(&row.artists);
     song.is_explicit = row.explicit == Explicit::IsExplicit;
-    song.liked = Some(row.like_status == LikeStatus::Liked);
+    song.set_rating(row.like_status);
     song.saved = row
         .library_management
         .map(|item| item.status == LibraryStatus::InLibrary);
@@ -463,7 +475,7 @@ fn library_song(row: TableListSong) -> Option<Song> {
     song.artwork_url = thumbnail(&row.thumbnails);
     song.is_playable = row.is_available;
     song.is_explicit = row.explicit == Explicit::IsExplicit;
-    song.liked = Some(row.like_status == LikeStatus::Liked);
+    song.set_rating(row.like_status);
     song.saved = row
         .library_management
         .map(|item| item.status == LibraryStatus::InLibrary);
@@ -480,7 +492,7 @@ fn playlist_song(row: PlaylistItem) -> Option<Song> {
             song.artwork_url = thumbnail(&row.thumbnails);
             song.is_playable = row.is_available;
             song.is_explicit = row.explicit == Explicit::IsExplicit;
-            song.liked = Some(row.like_status == LikeStatus::Liked);
+            song.set_rating(row.like_status);
             song.saved = row
                 .library_management
                 .map(|item| item.status == LibraryStatus::InLibrary);
@@ -492,7 +504,7 @@ fn playlist_song(row: PlaylistItem) -> Option<Song> {
             song.duration_ms = duration_millis(&row.duration);
             song.artwork_url = thumbnail(&row.thumbnails);
             song.is_playable = row.is_available;
-            song.liked = Some(row.like_status == LikeStatus::Liked);
+            song.set_rating(row.like_status);
             Some(song)
         }
         PlaylistItem::UploadSong(row) => {
@@ -505,7 +517,7 @@ fn playlist_song(row: PlaylistItem) -> Option<Song> {
                 .join(", ");
             song.duration_ms = duration_millis(&row.duration);
             song.artwork_url = thumbnail(&row.thumbnails);
-            song.liked = Some(row.like_status == LikeStatus::Liked);
+            song.set_rating(row.like_status);
             Some(song)
         }
         PlaylistItem::Episode(_) => None,
@@ -522,7 +534,7 @@ fn history_song(row: HistoryItem) -> Option<Song> {
             song.artwork_url = thumbnail(&row.thumbnails);
             song.is_playable = row.is_available;
             song.is_explicit = row.explicit == Explicit::IsExplicit;
-            song.liked = Some(row.like_status == LikeStatus::Liked);
+            song.set_rating(row.like_status);
             song.saved = row
                 .library_management
                 .map(|item| item.status == LibraryStatus::InLibrary);
@@ -534,7 +546,7 @@ fn history_song(row: HistoryItem) -> Option<Song> {
             song.duration_ms = duration_millis(&row.duration);
             song.artwork_url = thumbnail(&row.thumbnails);
             song.is_playable = row.is_available;
-            song.liked = Some(row.like_status == LikeStatus::Liked);
+            song.set_rating(row.like_status);
             Some(song)
         }
         HistoryItem::UploadSong(row) => {
@@ -547,11 +559,27 @@ fn history_song(row: HistoryItem) -> Option<Song> {
                 .join(", ");
             song.duration_ms = duration_millis(&row.duration);
             song.artwork_url = thumbnail(&row.thumbnails);
-            song.liked = Some(row.like_status == LikeStatus::Liked);
+            song.set_rating(row.like_status);
             Some(song)
         }
         HistoryItem::Episode(_) => None,
     }
+}
+
+fn rating_acknowledged(operation: &str, response: &Value) -> bool {
+    if operation == "unlike" {
+        return response
+            .get("responseContext")
+            .is_some_and(Value::is_object);
+    }
+    response
+        .get("actions")
+        .and_then(Value::as_array)
+        .is_some_and(|actions| {
+            actions
+                .iter()
+                .any(|action| action.get("addToToastAction").is_some_and(Value::is_object))
+        })
 }
 
 fn radio_song(row: WatchPlaylistTrack) -> Option<Song> {
@@ -573,6 +601,73 @@ fn playlist_card(id: &str, title: String, author: String, pictures: &[Thumbnail]
             "name": title, "ownerName": author, "artworkURL": thumbnail(pictures),
         })
     })
+}
+
+fn search_album(row: SearchResultAlbum) -> Option<Value> {
+    let id = row.album_id.get_raw();
+    valid_id(id).then(|| {
+        json!({
+            "kind": "album", "id": id, "uri": format!("youtube:album:{id}"),
+            "name": row.title, "artists": row.artist, "artworkURL": thumbnail(&row.thumbnails),
+            "releaseDate": row.year,
+        })
+    })
+}
+
+fn search_artist(row: SearchResultArtist) -> Option<Value> {
+    let id = row.browse_id.get_raw();
+    valid_id(id).then(|| {
+        json!({
+            "kind": "artist", "id": id, "uri": format!("youtube:artist:{id}"),
+            "name": row.artist, "artworkURL": thumbnail(&row.thumbnails),
+        })
+    })
+}
+
+fn search_playlist(row: SearchResultPlaylist) -> Option<Value> {
+    match row {
+        SearchResultPlaylist::Featured(row) => playlist_card(
+            row.playlist_id.get_raw(),
+            row.title,
+            row.author,
+            &row.thumbnails,
+        ),
+        SearchResultPlaylist::Community(row) => playlist_card(
+            row.playlist_id.get_raw(),
+            row.title,
+            row.author,
+            &row.thumbnails,
+        ),
+        _ => None,
+    }
+}
+
+fn search_term(request: &Value) -> Result<&str, YoutubeError> {
+    request
+        .get("query")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|term| !term.is_empty() && term.len() <= 2048)
+        .ok_or(YoutubeError::InvalidRequest)
+}
+
+fn search_predictions(items: Vec<SearchSuggestion>) -> Vec<String> {
+    let mut suggestions = Vec::new();
+    for item in items {
+        let text = item.get_text();
+        let clean = text.trim();
+        if !clean.is_empty()
+            && clean.len() <= 256
+            && !clean.chars().any(char::is_control)
+            && !suggestions.iter().any(|existing| existing == clean)
+        {
+            suggestions.push(clean.to_owned());
+            if suggestions.len() == 6 {
+                break;
+            }
+        }
+    }
+    suggestions
 }
 
 fn request_id<'a>(value: &'a Value, key: &str, kind: &str) -> Result<&'a str, YoutubeError> {
@@ -657,23 +752,8 @@ impl Session {
         let mut playlists = Vec::new();
         // Reuse the pinned mixed-search parser for the Music shelves it recognizes.
         if let Ok(found) = parse_query(&all_query, raw.clone()) {
-            albums.extend(found.albums.into_iter().filter_map(|row| {
-                let id = row.album_id.get_raw();
-                valid_id(id).then(|| json!({
-                    "kind": "album", "id": id, "uri": format!("youtube:album:{id}"),
-                    "name": row.title, "artists": row.artist, "artworkURL": thumbnail(&row.thumbnails),
-                    "releaseDate": row.year,
-                }))
-            }));
-            artists.extend(found.artists.into_iter().filter_map(|row| {
-                let id = row.browse_id.get_raw();
-                valid_id(id).then(|| {
-                    json!({
-                        "kind": "artist", "id": id, "uri": format!("youtube:artist:{id}"),
-                        "name": row.artist, "artworkURL": thumbnail(&row.thumbnails),
-                    })
-                })
-            }));
+            albums.extend(found.albums.into_iter().filter_map(search_album));
+            artists.extend(found.artists.into_iter().filter_map(search_artist));
             playlists.extend(found.featured_playlists.into_iter().filter_map(|row| {
                 playlist_card(
                     row.playlist_id.get_raw(),
@@ -728,6 +808,21 @@ impl Session {
             json!({ "items": songs, "albums": albums, "artists": artists,
                   "playlists": playlists, "continuation": next }),
         )
+    }
+
+    async fn catalogue_search_cards<Q, T>(
+        &self,
+        query: &Q,
+        continuation: Option<&str>,
+        convert: impl FnMut(T) -> Option<Value>,
+    ) -> Result<Value, YoutubeError>
+    where
+        Q: Query<BrowserToken, Output = Vec<T>> + PostQuery,
+        Vec<T>: ParseFromContinuable<Q>,
+    {
+        let (items, next) = self.catalogue_page(query, continuation).await?;
+        let items: Vec<_> = items.into_iter().filter_map(convert).collect();
+        Ok(json!({ "items": items, "continuation": next }))
     }
 
     async fn catalogue_album(&self, id: &str) -> Result<Value, YoutubeError> {
@@ -792,6 +887,32 @@ impl Session {
         let id = PlaylistID::from_raw(browse_id.as_str());
         let query = GetPlaylistTracksQuery::new(id.clone());
         let raw = self.catalogue_response(&query, continuation).await?;
+        let editable = continuation.is_none() && self.is_authenticated();
+        let owned_header = editable
+            .then(|| playlist::detail_header(&raw, browse_id.as_str()))
+            .flatten();
+        let privacy = owned_header
+            .and_then(|header| header.get("privacy"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let owned = owned_header.is_some();
+        let source_items = playlist::page_items(&raw, continuation.is_some()).unwrap_or_default();
+        let row_count = source_items
+            .iter()
+            .filter(|row| row.get("continuationItemRenderer").is_none())
+            .count();
+        let occurrences = if self.is_authenticated() {
+            source_items.iter().map(|row| {
+                let renderer = row.get("musicResponsiveListItemRenderer")?;
+                let video = renderer.pointer("/playlistItemData/videoId")
+                    .or_else(|| renderer.pointer("/overlay/musicItemThumbnailOverlayRenderer/content/musicPlayButtonRenderer/playNavigationEndpoint/watchEndpoint/videoId"))
+                    .and_then(Value::as_str)?;
+                let occurrence = playlist::occurrence(row, browse_id.as_str(), video)?;
+                Some((video.to_owned(), occurrence))
+            }).collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
         let details = if continuation.is_none() {
             parse_query(&GetPlaylistDetailsQuery::new(id), raw.clone()).ok()
         } else {
@@ -799,8 +920,43 @@ impl Session {
         };
         let (items, next) =
             parse_page(&query, raw, continuation.is_some()).map_err(|_| YoutubeError::Response)?;
-        let mut result = rows(items.into_iter().filter_map(playlist_song), next);
+        let items = items
+            .into_iter()
+            .filter_map(|row| {
+                let position = match &row {
+                    PlaylistItem::Song(item) => item.track_no,
+                    PlaylistItem::Video(item) => item.track_no,
+                    PlaylistItem::UploadSong(item) => item.track_no,
+                    PlaylistItem::Episode(_) => return None,
+                };
+                let mut song = playlist_song(row)?;
+                if let Some(Some((video, occurrence))) = position
+                    .checked_sub(1)
+                    .and_then(|index| occurrences.get(index))
+                    && video == &song.id
+                {
+                    song.playlist_item_id = Some(occurrence.clone());
+                }
+                Some(song)
+            })
+            .collect::<Vec<_>>();
+        let complete =
+            items.len() == row_count && items.iter().all(|song| song.playlist_item_id.is_some());
+        let mut result = rows(items.into_iter(), next);
+        result["completePlaylistOrder"] = Value::Bool(complete);
+        if continuation.is_none() {
+            result["owned"] = Value::Bool(owned);
+            if let Some(privacy) = privacy
+                .filter(|privacy| matches!(privacy.as_str(), "PRIVATE" | "PUBLIC" | "UNLISTED"))
+            {
+                result["privacy"] = privacy.into();
+            }
+        }
         if let Some(details) = details {
+            let playlist_id = details.id.get_raw();
+            if valid_id(playlist_id) {
+                result["id"] = playlist_id.into();
+            }
             result["title"] = details.title.into();
             result["description"] =
                 serde_json::to_value(details.description).map_err(|_| YoutubeError::Response)?;
@@ -880,6 +1036,12 @@ impl Session {
             .and_then(Value::as_str)
             .ok_or(YoutubeError::InvalidRequest)?;
         let continuation = request_cursor(&request)?;
+        if playlist::write_operation(operation) {
+            if continuation.is_some() {
+                return Err(YoutubeError::InvalidRequest);
+            }
+            return self.catalogue_playlist_write(operation, &request).await;
+        }
         if continuation.is_some()
             && !matches!(
                 operation,
@@ -890,28 +1052,77 @@ impl Session {
         }
         if matches!(
             operation,
-            "liked" | "library" | "playlists" | "history" | "like" | "unlike" | "save" | "unsave"
+            "liked"
+                | "library"
+                | "playlists"
+                | "history"
+                | "like"
+                | "dislike"
+                | "unlike"
+                | "save"
+                | "unsave"
         ) && !self.is_authenticated()
         {
             return Err(YoutubeError::Unavailable);
         }
         match operation {
             "search" => {
-                let term = request
-                    .get("query")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|term| !term.is_empty() && term.len() <= 2048)
-                    .ok_or(YoutubeError::InvalidRequest)?;
-                if request["all"] == Value::Bool(true) {
-                    if continuation.is_some() {
-                        return Err(YoutubeError::InvalidRequest);
+                let term = search_term(&request)?;
+                let filter = request.get("filter").map(Value::as_str);
+                match filter {
+                    Some(Some("all")) if continuation.is_none() => {
+                        self.catalogue_search_all(term).await
                     }
-                    return self.catalogue_search_all(term).await;
+                    None if request["all"] == Value::Bool(true) && continuation.is_none() => {
+                        self.catalogue_search_all(term).await
+                    }
+                    None if request["all"] == Value::Bool(true) => {
+                        Err(YoutubeError::InvalidRequest)
+                    }
+                    None | Some(Some("songs")) => {
+                        let query = SearchQuery::new_filtered(term, SongsFilter);
+                        let (items, next) = self.catalogue_page(&query, continuation).await?;
+                        Ok(rows(items.into_iter().filter_map(search_song), next))
+                    }
+                    Some(Some("albums")) => {
+                        self.catalogue_search_cards(
+                            &SearchQuery::new_filtered(term, AlbumsFilter),
+                            continuation,
+                            search_album,
+                        )
+                        .await
+                    }
+                    Some(Some("artists")) => {
+                        self.catalogue_search_cards(
+                            &SearchQuery::new_filtered(term, ArtistsFilter),
+                            continuation,
+                            search_artist,
+                        )
+                        .await
+                    }
+                    Some(Some("playlists")) => {
+                        self.catalogue_search_cards(
+                            &SearchQuery::new_filtered(term, PlaylistsFilter),
+                            continuation,
+                            search_playlist,
+                        )
+                        .await
+                    }
+                    _ => Err(YoutubeError::InvalidRequest),
                 }
-                let query = SearchQuery::new_filtered(term, SongsFilter);
-                let (items, next) = self.catalogue_page(&query, continuation).await?;
-                Ok(rows(items.into_iter().filter_map(search_song), next))
+            }
+            "searchSuggestions" => {
+                let query = GetSearchSuggestionsQuery::new(search_term(&request)?);
+                let raw = self.catalogue_response(&query, None).await?;
+                let items = if raw
+                    .get("contents")
+                    .is_none_or(|items| items.as_array().is_some_and(Vec::is_empty))
+                {
+                    Vec::new()
+                } else {
+                    parse_query(&query, raw).map_err(|_| YoutubeError::Response)?
+                };
+                Ok(json!({ "items": search_predictions(items) }))
             }
             "home" => {
                 let params = continuation
@@ -942,21 +1153,10 @@ impl Session {
                 Ok(rows(items.into_iter().filter_map(library_song), next))
             }
             "playlists" => {
-                let (items, next) = self
-                    .catalogue_page(&GetLibraryPlaylistsQuery, continuation)
+                let raw = self
+                    .catalogue_response(&GetLibraryPlaylistsQuery, continuation)
                     .await?;
-                let items: Vec<_> = items
-                    .into_iter()
-                    .filter_map(|row| {
-                        playlist_card(
-                            row.playlist_id.get_raw(),
-                            row.title,
-                            row.author,
-                            &row.thumbnails,
-                        )
-                    })
-                    .collect();
-                Ok(json!({ "items": items, "continuation": next }))
+                playlist::library_page(&raw, continuation.is_some())
             }
             "history" => {
                 let periods = self.catalogue_query(&GetHistoryQuery).await?;
@@ -966,28 +1166,42 @@ impl Session {
                     .filter_map(history_song);
                 Ok(rows(items, None))
             }
-            "radio" | "lyrics" | "like" | "unlike" | "save" | "unsave" => {
+            "track" | "radio" | "lyrics" | "like" | "dislike" | "unlike" | "save" | "unsave" => {
                 let id = request_id(&request, "id", "track")?;
                 if !is_video_id(id) {
                     return Err(YoutubeError::InvalidRequest);
                 }
                 match operation {
+                    "track" => {
+                        let query = GetWatchPlaylistQuery::new_from_video_id(VideoID::from_raw(id));
+                        let (items, _) = self.catalogue_page(&query, None).await?;
+                        let song = items
+                            .into_iter()
+                            .filter_map(radio_song)
+                            .find(|item| item.id == id)
+                            .ok_or(YoutubeError::Unavailable)?;
+                        Ok(rows(std::iter::once(song), None))
+                    }
                     "radio" => {
                         let query = GetWatchPlaylistQuery::new_from_video_id(VideoID::from_raw(id));
                         let (items, next) = self.catalogue_page(&query, continuation).await?;
                         Ok(rows(items.into_iter().filter_map(radio_song), next))
                     }
                     "lyrics" => self.catalogue_lyrics(id).await,
-                    "like" | "unlike" => {
-                        let liked = operation == "like";
-                        let rating = if liked {
-                            LikeStatus::Liked
-                        } else {
-                            LikeStatus::Indifferent
+                    "like" | "dislike" | "unlike" => {
+                        let rating = match operation {
+                            "like" => LikeStatus::Liked,
+                            "dislike" => LikeStatus::Disliked,
+                            _ => LikeStatus::Indifferent,
                         };
-                        self.catalogue_query(&RateSongQuery::new(VideoID::from_raw(id), rating))
-                            .await?;
-                        Ok(json!({ "liked": liked }))
+                        let query = RateSongQuery::new(VideoID::from_raw(id), rating);
+                        let raw = self.catalogue_response(&query, None).await?;
+                        if !rating_acknowledged(operation, &raw) {
+                            return Err(YoutubeError::Response);
+                        }
+                        Ok(
+                            json!({ "liked": operation == "like", "disliked": operation == "dislike" }),
+                        )
                     }
                     "save" | "unsave" => {
                         let album_id = request_id(&request, "albumID", "album")?;
@@ -1004,6 +1218,54 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepts_only_rating_response_shapes_with_an_acknowledgement() {
+        let toast = json!({"actions":[{"addToToastAction":{}}]});
+        assert!(rating_acknowledged("like", &toast));
+        assert!(rating_acknowledged("dislike", &toast));
+        assert!(!rating_acknowledged(
+            "dislike",
+            &json!({"actions":[{"runAttestationCommand":{}}]})
+        ));
+        assert!(rating_acknowledged(
+            "unlike",
+            &json!({"responseContext": {}})
+        ));
+        assert!(!rating_acknowledged("unlike", &json!({})));
+    }
+
+    #[test]
+    fn caps_predictions_and_keeps_plain_japanese_text_in_service_order() {
+        let query = GetSearchSuggestionsQuery::new("初音");
+        let suggestions: Vec<_> = [
+            "初音ミク",
+            " 初音ミク ",
+            "初音ミク\nライブ",
+            "初音ミク ライブ",
+            "初音ミク 夜",
+            "初音ミク 新曲",
+            "初音ミク 人気",
+            "初音ミク カバー",
+            "初音ミク 海外",
+        ]
+        .into_iter()
+        .map(|text| {
+            json!({ "searchSuggestionRenderer": {
+                "suggestion": { "runs": [{ "text": text }] }
+            }})
+        })
+        .collect();
+        let raw = json!({ "contents": [{
+            "searchSuggestionsSectionRenderer": { "contents": suggestions }
+        }] });
+        let parsed = parse_query(&query, raw).unwrap();
+        let result = search_predictions(parsed);
+        assert_eq!(result.len(), 6);
+        assert_eq!(result[0], "初音ミク");
+        assert_eq!(result[1], "初音ミク ライブ");
+        assert_eq!(result[5], "初音ミク カバー");
+    }
 
     #[test]
     fn preserves_valid_mixed_timing_without_inventing_intervals() {

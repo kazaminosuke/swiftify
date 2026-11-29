@@ -387,16 +387,34 @@ impl Session {
         video_id: Option<&str>,
         anonymous_mobile_lyrics: bool,
     ) -> Result<Value, YoutubeError> {
+        if matches!(
+            endpoint,
+            "playlist/create"
+                | "playlist/delete"
+                | "browse/edit_playlist"
+                | "like/like"
+                | "like/dislike"
+                | "like/removelike"
+                | "feedback"
+        ) && (self.auth.is_none() || anonymous_mobile_lyrics)
+        {
+            return Err(YoutubeError::Unavailable);
+        }
         if !matches!(
             endpoint,
             "player"
                 | "search"
+                | "music/get_search_suggestions"
                 | "browse"
                 | "next"
                 | "like/like"
+                | "like/dislike"
                 | "like/removelike"
                 | "feedback"
                 | "account/account_menu"
+                | "playlist/create"
+                | "playlist/delete"
+                | "browse/edit_playlist"
         ) || params.len() > 12
             || params.iter().any(|(key, val)| {
                 !matches!(*key, "continuation" | "ctoken" | "type" | "itct") || val.len() > 16_384
