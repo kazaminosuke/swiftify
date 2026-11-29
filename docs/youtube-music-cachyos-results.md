@@ -1,5 +1,8 @@
 # CachyOS での YouTube Music バックエンド実測
 
+高音質の実再生、Rust プレーヤー処理、SABR、同期歌詞を含む次の比較は
+[CachyOS 追加検証](youtube-music-cachyos-followup.md) に記録した。
+
 2026年11月29日、`integration` の `469d23f` で検証した。匿名カタログは4構成で計80回の検索に成功した。YouTube Music が案内した Opus を既存の Rust 音声処理でデコードして PipeWire に出力した。匿名配信では途中で CDN が HTTP 403 を返した。本人の同意を受けた認証済み試験では曲末まで再生し、アカウントとライブラリを読み取れた。製品の採用は承認待ち。 [クラウドでの比較と候補へのリンク](youtube-music-backend.md)
 
 ## 環境と再現
