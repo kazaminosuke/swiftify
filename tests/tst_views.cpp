@@ -1603,6 +1603,27 @@ private slots:
         QCOMPARE(QQmlListReference(menuBar.get(), "menus").count(), 5);
     }
 
+    void theLibraryCollectionPagesBuild()
+    {
+        // albums, artists and history build without an account and show why
+        // they are empty, with no QML warnings (which fail the test)
+        Rig rig;
+        const auto host = rig.show(QStringLiteral("PageHost"));
+        QVERIFY(host);
+        const auto page = [&] { return host->property("currentPage").value<QQuickItem *>(); };
+        for (const auto show : {&LibraryStore::showLibraryAlbums, &LibraryStore::showLibraryArtists,
+                                &LibraryStore::showPlayHistory}) {
+            QPointer<QQuickItem> before = page();
+            (rig.library.*show)();
+            QTRY_VERIFY(page() && page() != before.data());
+            QVERIFY(page()->isVisible());
+        }
+        rig.library.goBack();
+        QCOMPARE(rig.library.page(), LibraryStore::Page::Artists);
+        rig.library.showPlaylists();
+        QVERIFY(page());
+    }
+
     void goingBackShowsThePageAsItWasLeft()
     {
         Rig rig;

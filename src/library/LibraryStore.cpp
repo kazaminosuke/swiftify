@@ -2582,11 +2582,34 @@ QCoro::Task<> LibraryStore::runDelete(Playlist playlist)
 {
     if (playlist.isYoutubeMusic()) {
         if (!canEditPlaylist(playlist)) co_return;
+        const QPointer<LibraryStore> owner(this);
+        const quint64 generation = m_youtubeGeneration;
         const auto result = co_await youtubePlaylistWrite({
             {QStringLiteral("operation"), QStringLiteral("playlistDelete")},
             {QStringLiteral("id"), playlist.id},
         }, tr("Deleting playlist"));
-        if (result.value(QStringLiteral("updated")).toBool()) {
+        bool deleted = result.value(QStringLiteral("updated")).toBool();
+        if (!deleted && owner && generation == m_youtubeGeneration && m_youtubeSignedIn) {
+            // A delete the service did not acknowledge may still have happened. One
+            // independent read of the library decides; the request is never resent.
+            try {
+                const QJsonArray rows = co_await youtubePages({{QStringLiteral("operation"), QStringLiteral("playlists")}},
+                                                              {}, 40);
+                if (!owner || generation != m_youtubeGeneration) co_return;
+                const QList<Playlist> listed = youtubeCards<Playlist>(rows, youtubePlaylist);
+                deleted = std::none_of(listed.cbegin(), listed.cend(),
+                                       [&](const Playlist &item) { return item.id == playlist.id; });
+                if (deleted) {
+                    m_errors->clear();
+                    qCInfo(lcLibrary) << "an unacknowledged playlist delete was confirmed by reading the library";
+                }
+            } catch (const Cancelled &) {
+                co_return;
+            } catch (const SpotifyError &error) {
+                qCWarning(lcLibrary).noquote() << "confirming a playlist delete:" << error.message();
+            }
+        }
+        if (deleted) {
             m_history.removeIf([&](const Destination &entry) {
                 return entry.page == Page::Playlist && entry.playlistId == playlist.id;
             });

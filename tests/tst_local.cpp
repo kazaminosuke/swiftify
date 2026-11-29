@@ -635,6 +635,31 @@ private slots:
             {"id":"PLcreated","name":"Created in service","owned":true}]})"));
         QTRY_VERIFY(!store.isSavingPlaylist());
         QCOMPARE(store.playlists()->at(0).id, QStringLiteral("PLcreated"));
+
+        // an unacknowledged delete is decided by one read of the library, never resent
+        QSignalSpy deleted(&store, &LibraryStore::playlistDeleted);
+        store.deletePlaylist(store.playlists()->at(0));
+        auto erase = request(QLatin1StringView("playlistDelete"));
+        QVERIFY(erase);
+        erase->fail(QStringLiteral("Synthetic missing acknowledgement"));
+        list.reset();
+        QTRY_VERIFY(list || (list = request(QLatin1StringView("playlists"))));
+        list->succeed(QStringLiteral(R"({"items":[{"id":"PLcreated","name":"Created in service","owned":true}]})"));
+        QTRY_VERIFY(!request(QLatin1StringView("playlistDelete")) && !store.isSavingPlaylist());
+        QTest::qWait(50);
+        QCOMPARE(deleted.count(), 0);
+        QCOMPARE(store.playlists()->count(), 1);
+        QVERIFY(!errors.message().isEmpty());
+        store.deletePlaylist(store.playlists()->at(0));
+        erase = request(QLatin1StringView("playlistDelete"));
+        QVERIFY(erase);
+        erase->fail(QStringLiteral("Synthetic missing acknowledgement"));
+        list.reset();
+        QTRY_VERIFY(list || (list = request(QLatin1StringView("playlists"))));
+        list->succeed(QStringLiteral(R"({"items":[]})"));
+        QTRY_COMPARE(deleted.count(), 1);
+        QCOMPARE(store.playlists()->count(), 0);
+        QVERIFY(errors.message().isEmpty());
         core.reset();
     }
 
