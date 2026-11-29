@@ -742,5 +742,6 @@
   "Move Up": "Nach oben verschieben",
   "Move Down": "Nach unten verschieben",
   "Remove from Queue": "Aus der Warteschlange entfernen",
-  "Queue options": "Warteschlangenoptionen"
+  "Queue options": "Warteschlangenoptionen",
+  "Could not confirm playlist creation. Check your library before trying again.": "Die Playlist-Erstellung konnte nicht bestätigt werden. Prüfe deine Bibliothek vor einem weiteren Versuch."
 }

@@ -623,6 +623,18 @@ private slots:
         update->succeed(QStringLiteral(R"({"updated":true})"));
         QTRY_COMPARE(store.selectedPlaylist().name, QStringLiteral("Renamed"));
         QCOMPARE(store.selectedPlaylist().youtubePrivacy, QStringLiteral("UNLISTED"));
+        store.saveYoutubePlaylist(true, {}, QStringLiteral("Created in service"), {}, QStringLiteral("PRIVATE"));
+        auto create = request(QLatin1StringView("playlistCreate"));
+        QVERIFY(create);
+        create->fail(QStringLiteral("Synthetic missing acknowledgement"));
+        list.reset();
+        QTRY_VERIFY(list || (list = request(QLatin1StringView("playlists"))));
+        QVERIFY(store.isSavingPlaylist());
+        QVERIFY(!request(QLatin1StringView("playlistCreate")));
+        list->succeed(QStringLiteral(R"({"items":[
+            {"id":"PLcreated","name":"Created in service","owned":true}]})"));
+        QTRY_VERIFY(!store.isSavingPlaylist());
+        QCOMPARE(store.playlists()->at(0).id, QStringLiteral("PLcreated"));
         core.reset();
     }
 

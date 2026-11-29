@@ -6,6 +6,8 @@
 use super::{Session, YoutubeError, artwork, is_video_id, request_id, runs_text, valid_id};
 use serde_json::{Value, json};
 
+const PLAYLIST_SHELF: &str = "/contents/twoColumnBrowseResultsRenderer/secondaryContents/sectionListRenderer/contents/0/musicPlaylistShelfRenderer";
+
 pub(super) fn write_operation(operation: &str) -> bool {
     matches!(
         operation,
@@ -23,18 +25,45 @@ fn editable_id(id: &str) -> Option<&str> {
     (id.starts_with("PL") && id.len() > 2 && valid_id(id)).then_some(id)
 }
 
-pub(super) fn detail_header<'a>(response: &'a Value, playlist_id: &str) -> Option<&'a Value> {
+pub(super) struct OwnedDetails {
+    pub(super) id: String,
+    pub(super) title: Option<String>,
+    pub(super) privacy: Option<String>,
+}
+
+pub(super) fn owned_details(response: &Value, playlist_id: &str) -> Option<OwnedDetails> {
     let playlist_id = editable_id(playlist_id)?;
     let header = response.pointer(
         "/contents/twoColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents/0/musicEditablePlaylistDetailHeaderRenderer",
     )?;
     let edit = header.pointer("/editHeader/musicPlaylistEditHeaderRenderer")?;
-    let declared = edit
-        .get("playlistId")
-        .or_else(|| header.get("playlistId"))
+    let mut editable_ids = [edit.get("playlistId"), header.get("playlistId")]
+        .into_iter()
+        .flatten();
+    let declared = editable_ids.next()?.as_str().and_then(editable_id)?;
+    if declared != playlist_id
+        || editable_ids.any(|value| value.as_str().and_then(editable_id) != Some(declared))
+        || response
+            .pointer(PLAYLIST_SHELF)
+            .and_then(|shelf| shelf.get("playlistId"))
+            .is_some_and(|value| value.as_str().and_then(editable_id) != Some(declared))
+    {
+        return None;
+    }
+    let title = edit
+        .get("title")
+        .map(runs_text)
+        .filter(|title| !title.trim().is_empty());
+    let privacy = edit
+        .get("privacy")
         .and_then(Value::as_str)
-        .and_then(editable_id)?;
-    (playlist_id == declared).then_some(edit)
+        .filter(|value| matches!(*value, "PRIVATE" | "PUBLIC" | "UNLISTED"))
+        .map(str::to_owned);
+    Some(OwnedDetails {
+        id: declared.to_owned(),
+        title,
+        privacy,
+    })
 }
 
 fn owns_card(card: &Value, playlist_id: &str) -> bool {
@@ -236,15 +265,13 @@ pub(super) fn library_page(response: &Value, continuing: bool) -> Result<Value, 
 }
 
 pub(super) fn page_items(response: &Value, continuation: bool) -> Option<&[Value]> {
-    let path = if continuation {
-        "/onResponseReceivedActions/0/appendContinuationItemsAction/continuationItems"
+    let rows = if continuation {
+        response
+            .pointer("/onResponseReceivedActions/0/appendContinuationItemsAction/continuationItems")
     } else {
-        "/contents/twoColumnBrowseResultsRenderer/secondaryContents/sectionListRenderer/contents/0/musicPlaylistShelfRenderer/contents"
+        response.pointer(PLAYLIST_SHELF)?.get("contents")
     };
-    response
-        .pointer(path)
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
+    rows?.as_array().map(Vec::as_slice)
 }
 
 pub(super) fn occurrence(row: &Value, playlist_id: &str, video_id: &str) -> Option<String> {
@@ -433,6 +460,31 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_owned_details_use_the_matching_editable_header() {
+        let mut response = json!({"contents":{"twoColumnBrowseResultsRenderer":{
+            "tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[{
+                "musicEditablePlaylistDetailHeaderRenderer":{
+                    "playlistId":"VLPLsample",
+                    "editHeader":{"musicPlaylistEditHeaderRenderer":{
+                        "playlistId":"PLsample", "title":{"runs":[{"text":"Private test"}]}, "privacy":"PRIVATE"
+                    }}
+                }
+            }]}}}}],
+            "secondaryContents":{"sectionListRenderer":{"contents":[{"musicPlaylistShelfRenderer":{"playlistId":"PLsample"}}]}}
+        }}});
+        let details = owned_details(&response, "VLPLsample").unwrap();
+        assert_eq!(details.id, "PLsample");
+        assert_eq!(details.title.as_deref(), Some("Private test"));
+        assert_eq!(details.privacy.as_deref(), Some("PRIVATE"));
+        assert!(page_items(&response, false).is_none());
+        assert!(owned_details(&response, "VLPLother").is_none());
+
+        let shelf = response.pointer_mut(PLAYLIST_SHELF).unwrap();
+        shelf["playlistId"] = json!("PLdifferent");
+        assert!(owned_details(&response, "VLPLsample").is_none());
+    }
 
     #[test]
     fn library_requires_exact_owned_id_and_allows_sparse_card_metadata() {

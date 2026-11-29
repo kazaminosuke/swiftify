@@ -749,5 +749,6 @@
   "Move Up": "Переместить вверх",
   "Move Down": "Переместить вниз",
   "Remove from Queue": "Удалить из очереди",
-  "Queue options": "Действия с очередью"
+  "Queue options": "Действия с очередью",
+  "Could not confirm playlist creation. Check your library before trying again.": "Не удалось подтвердить создание плейлиста. Проверьте медиатеку перед повторной попыткой."
 }

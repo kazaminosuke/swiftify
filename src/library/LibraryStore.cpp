@@ -2717,6 +2717,12 @@ QCoro::Task<> LibraryStore::runSaveYoutubePlaylist(bool isNew, Playlist target, 
         if (selectedPlaylistId() == target.id) m_destination.playlist = target;
         setPlaylistList(playlists);
         if (isNew) selectPlaylist(target);
+    } else if (isNew && m_youtubeSignedIn) {
+        // A create can reach the service before its acknowledgement is lost.
+        // Refresh the visible library before accepting another save.
+        co_await loadPlaylists();
+        if (!owner || generation != m_youtubeGeneration) co_return;
+        m_errors->show(tr("Could not confirm playlist creation. Check your library before trying again."));
     }
     setLoading(m_savingPlaylist, false);
     emit playlistSaveFinished(ok);

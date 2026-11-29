@@ -776,5 +776,6 @@
   "Move Up": "上へ移動",
   "Move Down": "下へ移動",
   "Remove from Queue": "キューから削除",
-  "Queue options": "キューの操作"
+  "Queue options": "キューの操作",
+  "Could not confirm playlist creation. Check your library before trying again.": "プレイリストの作成を確認できませんでした。再試行する前にライブラリを確認してください。"
 }

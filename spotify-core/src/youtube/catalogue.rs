@@ -888,14 +888,9 @@ impl Session {
         let query = GetPlaylistTracksQuery::new(id.clone());
         let raw = self.catalogue_response(&query, continuation).await?;
         let editable = continuation.is_none() && self.is_authenticated();
-        let owned_header = editable
-            .then(|| playlist::detail_header(&raw, browse_id.as_str()))
+        let owned_details = editable
+            .then(|| playlist::owned_details(&raw, browse_id.as_str()))
             .flatten();
-        let privacy = owned_header
-            .and_then(|header| header.get("privacy"))
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let owned = owned_header.is_some();
         let source_items = playlist::page_items(&raw, continuation.is_some()).unwrap_or_default();
         let row_count = source_items
             .iter()
@@ -944,14 +939,6 @@ impl Session {
             items.len() == row_count && items.iter().all(|song| song.playlist_item_id.is_some());
         let mut result = rows(items.into_iter(), next);
         result["completePlaylistOrder"] = Value::Bool(complete);
-        if continuation.is_none() {
-            result["owned"] = Value::Bool(owned);
-            if let Some(privacy) = privacy
-                .filter(|privacy| matches!(privacy.as_str(), "PRIVATE" | "PUBLIC" | "UNLISTED"))
-            {
-                result["privacy"] = privacy.into();
-            }
-        }
         if let Some(details) = details {
             let playlist_id = details.id.get_raw();
             if valid_id(playlist_id) {
@@ -962,6 +949,18 @@ impl Session {
                 serde_json::to_value(details.description).map_err(|_| YoutubeError::Response)?;
             result["artworkURL"] = serde_json::to_value(thumbnail(&details.thumbnails))
                 .map_err(|_| YoutubeError::Response)?;
+        }
+        if continuation.is_none() {
+            result["owned"] = Value::Bool(owned_details.is_some());
+        }
+        if let Some(details) = owned_details {
+            result["id"] = details.id.into();
+            if let Some(title) = details.title {
+                result["title"] = title.into();
+            }
+            if let Some(privacy) = details.privacy {
+                result["privacy"] = privacy.into();
+            }
         }
         Ok(result)
     }
