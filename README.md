@@ -11,12 +11,13 @@ This fork is developing fully native YouTube Music playback alongside a local mu
 
 ## Development status
 
-`integration` is the development and trial branch. It provides local playback and
-an optional Spotify integration. Native YouTube Music playback and service
-integration in the main window are pending. See the
-[backend investigation](docs/youtube-music-backend.md) for playback evidence and
-[AGENTS.md](AGENTS.md) for the requirements. `main` tracks
-[upstream Swiftify](https://github.com/swiftify-org/swiftify).
+`integration` is the development and trial branch. It plays YouTube Music
+natively through the Rust audio engine in the main window (home, search,
+albums, artists, playlists, library, history, radio, lyrics) next to the local
+library; Spotify is optional and off in the CachyOS release. See the
+[feature audit](docs/feature-audit.md) and [roadmap](docs/development-roadmap.md)
+for what is verified, and [AGENTS.md](AGENTS.md) for the requirements. `main`
+tracks [upstream Swiftify](https://github.com/swiftify-org/swiftify).
 
 The desktop application includes a local library and playlists, metadata
 editing, visualizers, EQ, ReplayGain, independent tempo and pitch, and
@@ -30,6 +31,23 @@ trial environment.
     <td><img src="assets/immersive.png" alt="Immersive player with visualizer and lyrics" width="400"></td>
   </tr>
 </table>
+
+## Install on CachyOS
+
+From a checkout, build the Spotify-disabled Release against the system Qt (at
+most four jobs) and install it for your user, without root:
+
+```sh
+tools/build-cachyos-release.sh --install
+```
+
+Swiftify then starts from the application launcher or as `swiftify` in a
+terminal. The app lives in `~/.local/opt/swiftify`; settings, data, cache and
+the YouTube Music sign-in stay in their usual places, so running the same
+command again updates without losing them. The staged
+`../dist/swiftify-<version>-cachyos-x86_64/` directory holds `install.sh` and
+`uninstall.sh` for reinstalling or removing without a rebuild. See
+[the install notes](packaging/cachyos/README.md).
 
 ## Try on CachyOS
 

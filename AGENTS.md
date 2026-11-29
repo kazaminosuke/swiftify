@@ -53,10 +53,11 @@
 
   実効値が異なる場合は、`GIT_AUTHOR_*` と `GIT_COMMITTER_*` などの上書きを解消してからコミットする。
 
-- AI が共同執筆したコミットには次のトレーラーを使用する。従来の `Generated-by` トレーラーは付けない。コミット後に Author、Committer と共同著者を確認する。
+- AI が共同執筆したコミットには、執筆した AI の共同著者トレーラーを使用する。従来の `Generated-by` トレーラーは付けない。コミット後に Author、Committer と共同著者を確認する。
 
   ```text
   Co-authored-by: Codex <codex@openai.com>
+  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
   ```
 
 - 既存実装や過去の判断を製品要件に照らして再評価する。技術的に満たせない要件と重大な判断の理由・制約は明示する。重大な設計変更、技術選定の変更、主要機能の省略や代替仕様への切り替えは実装前に報告し、承認を得る。軽微な判断は自律的に行い、中核機能の成立を優先する。
