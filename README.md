@@ -51,15 +51,16 @@ uses the system font fallback for Japanese glyphs.
 Use an `integration` checkout. The build needs CMake 3.24+, Ninja, a C++20
 compiler, stable Rust, Qt 6.12.1+ (Base, Declarative and Shader Tools), and QCoro
 Core and Network for Qt 6. Qt Test and QuickTest are required when testing.
-On Linux, install the ALSA and PulseAudio development libraries and a Wayland
-platform plugin for Qt. The first configure fetches Corrosion and fonts
+On Linux, install the ALSA, PulseAudio, and libsecret development libraries
+and a Wayland platform plugin for Qt. The first configure fetches Corrosion and fonts
 with pinned revisions or hashes.
 
-For an Arch-based system with the required Qt version available:
+For an Arch-based system with the required Qt version and a Rustup toolchain
+available:
 
 ```sh
-sudo pacman -S --needed base-devel git cmake ninja rust pkgconf qcoro \
-  qt6-base qt6-declarative qt6-shadertools qt6-wayland libpulse alsa-lib
+sudo pacman -S --needed base-devel git cmake ninja pkgconf qcoro \
+  qt6-base qt6-declarative qt6-shadertools qt6-wayland libpulse alsa-lib libsecret
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_SPOTIFY=OFF
 cmake --build build
 ctest --test-dir build --output-on-failure
@@ -79,13 +80,26 @@ Use `CMAKE_PREFIX_PATH` with a compatible Qt kit when distribution packages are
 older. Linux desktop integration is enabled by default and can be configured
 with `SWIFTIFY_DESKTOP_INTEGRATION`.
 
+### YouTube Music and local files
+
+Swiftify opens YouTube Music by default. Search and browse in the main window
+and play through Swiftify's Rust audio engine. Local Files opens the local
+library in the same window. Launch with `--local-only` for a local workspace
+without YouTube Music catalogue requests.
+
+On Linux, open Settings → Account to connect YouTube Music using Firefox and
+the desktop Secret Service. Follow the pairing steps in Settings. Swiftify keeps
+the session in the desktop keyring and uses Firefox only to sign in. Playback
+and catalogue access are native. See the [CachyOS integration notes](docs/youtube-music-integration.md)
+for the pairing requirements, development commands and verification status.
+
 ### Optional Spotify
 
 Build with `-DENABLE_SPOTIFY=ON` to include the Spotify integration.
 It requires QtKeychain, OpenSSL on Linux, and Qt WebSockets when Soloist is
 enabled. On Linux, account storage uses a Secret Service provider. The
-application opens the local workspace by default, including in builds with
-Spotify support. Quit the running window before switching modes.
+application opens the YouTube Music workspace by default, including in builds
+with Spotify support. Quit the running window before switching modes.
 
 Launch `swiftify --enable-spotify` to open the Spotify workspace. The
 `SWIFTIFY_ENABLE_SPOTIFY=1` environment variable sets the same default, and
