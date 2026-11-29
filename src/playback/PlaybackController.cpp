@@ -33,6 +33,7 @@
 #include <QQmlEngine>
 #include <QRandomGenerator>
 #include <QSaveFile>
+#include <QSet>
 
 #include <QCoroTimer>
 
@@ -246,6 +247,8 @@ void PlaybackController::adoptRemoteSong(const Song &song)
     m_resumePositionMs = 0;
     // what comes next is up to whoever started it; swiftify's own up next
     // would only be wrong about it
+    ++m_queueRevision;
+    m_resumeQueueAtTail = false;
     m_queue = {song};
     m_shuffledQueue = {song};
     setCurrentSong(song);
@@ -608,6 +611,7 @@ void PlaybackController::playLoadingTest()
 
 void PlaybackController::beginPlayback(const Song &song, const QList<Song> &queue, bool fromSearch)
 {
+    ++m_queueRevision;
     const bool inQueue = std::any_of(queue.begin(), queue.end(), [&](const Song &item) { return item.isSameInstance(song); });
     m_queue = inQueue ? queue : QList<Song> {song};
     m_history.clear();
@@ -630,6 +634,7 @@ void PlaybackController::beginPlayback(const Song &song, const QList<Song> &queu
 
 void PlaybackController::playNext(const Song &song)
 {
+    m_resumeQueueAtTail = false;
     if (!m_currentSong || currentQueueIndex() < 0) {
         beginPlayback(song, {song}, false);
         return;
@@ -662,6 +667,7 @@ void PlaybackController::playNext(const Song &song)
 
 void PlaybackController::playLast(const Song &song)
 {
+    m_resumeQueueAtTail = false;
     if (!m_currentSong) {
         beginPlayback(song, {song}, false);
         return;
@@ -675,6 +681,84 @@ void PlaybackController::playLast(const Song &song)
     if (m_shuffle) {
         m_shuffledQueue.removeIf([&](const Song &item) { return item.isSameInstance(song); });
         m_shuffledQueue.append(song);
+    }
+    queueDidChange();
+    syncMediaSession();
+}
+
+qsizetype PlaybackController::upcomingQueueIndex(const Song &song) const
+{
+    const int current = currentQueueIndex();
+    if (current < 0 || m_remote) return -1;
+    const auto &queue = activeQueue();
+    const auto at = std::find_if(queue.cbegin() + current + 1, queue.cend(), [&song](const Song &item) {
+        return item.isSameInstance(song);
+    });
+    return at == queue.cend() ? -1 : at - queue.cbegin();
+}
+
+bool PlaybackController::canMoveQueuedSong(const Song &song, int direction) const
+{
+    if (direction != -1 && direction != 1) return false;
+    const qsizetype at = upcomingQueueIndex(song);
+    if (at < 0) return false;
+    const qsizetype destination = at + direction;
+    return destination > currentQueueIndex() && destination < activeQueue().size();
+}
+
+void PlaybackController::moveQueuedSong(const Song &song, int direction)
+{
+    if (!canMoveQueuedSong(song, direction)) return;
+    const qsizetype at = upcomingQueueIndex(song);
+    // Edits to the visible shuffled order keep the original order intact.
+    auto &queue = m_shuffle && !m_shuffledQueue.isEmpty() ? m_shuffledQueue : m_queue;
+    queue.move(at, at + direction);
+    m_resumeQueueAtTail = false;
+    queueDidChange();
+    syncMediaSession();
+}
+
+void PlaybackController::removeQueuedSong(const Song &song)
+{
+    if (upcomingQueueIndex(song) < 0) return;
+    const quint64 instanceId = song.instanceId;
+    const auto remove = [instanceId](const Song &item) { return item.instanceId == instanceId; };
+    m_queue.removeIf(remove);
+    m_shuffledQueue.removeIf(remove);
+    m_resumeQueueAtTail = false;
+    queueDidChange();
+    syncMediaSession();
+}
+
+void PlaybackController::appendRadioTracks(quint64 queueRevision, const QList<Song> &tracks)
+{
+    if (queueRevision != m_queueRevision || m_remote || currentQueueIndex() < 0) {
+        return;
+    }
+    QSet<QString> queued;
+    for (const Song &song : std::as_const(m_queue)) {
+        queued.insert(song.uri);
+    }
+    QList<Song> additions;
+    for (const Song &song : tracks) {
+        if (song.isPlayable && !queued.contains(song.uri)) {
+            queued.insert(song.uri);
+            additions.append(song);
+        }
+    }
+    if (additions.isEmpty()) {
+        return;
+    }
+    m_queue.append(additions);
+    if (m_shuffle) {
+        std::shuffle(additions.begin(), additions.end(), *QRandomGenerator::global());
+        m_shuffledQueue.append(additions);
+    }
+    if (m_resumeQueueAtTail && m_repeatMode == RepeatMode::Off) {
+        if (const auto next = nextQueueSong(false)) {
+            startPlayback(*next);
+            return;
+        }
     }
     queueDidChange();
     syncMediaSession();
@@ -701,6 +785,7 @@ void PlaybackController::playFromQueue(const Song &song)
 void PlaybackController::startPlayback(const Song &song, bool recordHistory, bool fromSearch,
                                        quint32 crossfadeDurationMs, quint32 initialPositionMs)
 {
+    m_resumeQueueAtTail = false;
     // playing a song here takes over from whatever started one elsewhere
     m_remote = false;
     if (recordHistory && m_currentSong && !m_currentSong->isSameInstance(song)) {
@@ -889,6 +974,8 @@ void PlaybackController::togglePlayback()
 
 void PlaybackController::pause()
 {
+    m_resumeQueueAtTail = false;
+    emit pauseRequested();
     // a play request may still be loading. withdrawing it stops its
     // completion from undoing this pause.
     cancelPlaybackRequest();
@@ -965,6 +1052,7 @@ void PlaybackController::silenceWithdrawnPlayback()
 
 void PlaybackController::invalidateAudioOutput()
 {
+    m_resumeQueueAtTail = false;
     cancelPlaybackRequest();
     m_audioOutputNeedsRestart = true;
     // whatever stopped the device may also have dropped the spotify session.
@@ -985,6 +1073,7 @@ void PlaybackController::invalidateAudioOutput()
 
 void PlaybackController::prepareForSleep()
 {
+    m_resumeQueueAtTail = false;
     // a machine that sleeps mid-song would wake up playing it. stop before it goes.
     if (m_playing) {
         pause();
@@ -1269,6 +1358,7 @@ void PlaybackController::reshuffle() {
 
 void PlaybackController::cycleRepeatMode()
 {
+    m_resumeQueueAtTail = false;
     switch (m_repeatMode) {
     case RepeatMode::Off: m_repeatMode = RepeatMode::All; break;
     case RepeatMode::All: m_repeatMode = RepeatMode::One; break;
@@ -1411,6 +1501,7 @@ void PlaybackController::handleEndOfTrack()
         m_core->pause();
     } catch (const SpotifyError &) {
     }
+    m_resumeQueueAtTail = m_playing;
     m_playbackNeedsLoad = true;
     setPlaying(false);
     setStatus(QStringLiteral("Finished"));
@@ -1686,18 +1777,51 @@ void PlaybackController::cancelSleepTimer()
 
 // --- logout ------------------------------------------------------------------------
 
-void PlaybackController::youtubeSessionChanged()
+void PlaybackController::youtubeSessionChanged(bool explicitChange)
 {
-    if (m_currentSong && m_currentSong->isYoutubeMusic() && !m_restoredPlayback) {
-        m_youtubePreload.clear();
-        m_playbackNeedsLoad = true;
-        m_resumePositionMs = m_livePositionMs;
-        pause();
+    const bool streaming = m_currentSong && m_currentSong->isYoutubeMusic();
+    if (!explicitChange) {
+        if (streaming && !m_restoredPlayback) {
+            m_youtubePreload.clear();
+            m_playbackNeedsLoad = true;
+            m_resumePositionMs = m_livePositionMs;
+            pause();
+        }
+        return;
     }
+
+    std::optional<Song> nextLocal;
+    if (streaming) {
+        const auto upcoming = upNextSongs();
+        const auto local = std::find_if(upcoming.cbegin(), upcoming.cend(),
+            [](const Song &song) { return song.isLocalFile(); });
+        if (local != upcoming.cend()) nextLocal = *local;
+        pause();
+        m_lyricsRequest.cancel();
+        clearLyrics();
+        setCurrentSong(nextLocal);
+        setLivePosition(0);
+        setDuration(nextLocal ? quint32(std::max(0, nextLocal->durationMs)) : 0);
+        m_resumePositionMs = 0;
+        m_playbackNeedsLoad = nextLocal.has_value();
+        m_restoredPlayback = nextLocal.has_value();
+        m_youtubePreload.clear();
+    }
+    const auto streamingSong = [](const Song &song) { return song.isYoutubeMusic(); };
+    m_queue.removeIf(streamingSong);
+    m_shuffledQueue.removeIf(streamingSong);
+    m_history.removeIf(streamingSong);
+    m_resumeQueueAtTail = false;
+    ++m_queueRevision;
+    queueDidChange();
+    syncMediaSession();
+    savePlaybackState();
 }
 
 void PlaybackController::reset()
 {
+    ++m_queueRevision;
+    m_resumeQueueAtTail = false;
     m_saveTimer.stop();
     m_checkpointTimer.stop();
     m_settings->remove(playbackStateKey());

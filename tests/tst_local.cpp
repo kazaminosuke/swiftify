@@ -547,6 +547,116 @@ private slots:
         QCOMPARE(library.playlists()->count(), 0);
     }
 
+    void youtubePlaylistEditsWaitForAcknowledgementAndTargetOneOccurrence()
+    {
+        QTemporaryDir storage;
+        Settings settings(storage.filePath(QStringLiteral("swiftify.conf")));
+        ErrorCenter errors {nullptr};
+        QNetworkAccessManager network;
+        testing::FakeCore core;
+        SpotifySession session(&core, nullptr, &network, &errors, nullptr, false);
+        LibraryStore store(&session, &settings, &errors, nullptr, true);
+        const auto payload = [](const auto &call) {
+            return QJsonDocument::fromJson(call->argument.toUtf8()).object();
+        };
+        const auto request = [&](QLatin1StringView operation) -> std::shared_ptr<testing::PendingCall> {
+            for (qsizetype i = 0; i < core.pending.size(); ++i) {
+                const auto &call = core.pending.at(i);
+                if (call->name == QLatin1StringView("youtubeRequest")
+                    && payload(call).value(QStringLiteral("operation")).toString() == operation) {
+                    return core.pending.takeAt(i);
+                }
+            }
+            return {};
+        };
+
+        store.setYoutubeSignedIn(true);
+        auto list = request(QLatin1StringView("playlists"));
+        QVERIFY(list);
+        list->succeed(QStringLiteral(R"({"items":[
+            {"id":"PLsample","name":"Owned","owned":true},
+            {"id":"PLother","name":"Saved","owned":false}]})"));
+        QTRY_COMPARE(store.playlists()->count(), 2);
+        QVERIFY(store.canEditPlaylist(store.playlists()->at(0)));
+        QVERIFY(!store.canEditPlaylist(store.playlists()->at(1)));
+
+        store.selectPlaylist(store.playlists()->at(0));
+        auto page = request(QLatin1StringView("playlist"));
+        QVERIFY(page);
+        page->succeed(QStringLiteral(R"({"owned":true,"privacy":"UNLISTED","completePlaylistOrder":true,"items":[
+            {"name":"Repeated","uri":"youtube:track:NPdgPZ0u3zQ","playlistItemId":"first"},
+            {"name":"Repeated","uri":"youtube:track:NPdgPZ0u3zQ","playlistItemId":"second"}]})"));
+        QTRY_COMPARE(store.playlistSongs()->count(), 2);
+        QVERIFY(store.canReorderPlaylist());
+        QCOMPARE(store.selectedPlaylist().youtubePrivacy, QStringLiteral("UNLISTED"));
+
+        const Song second = store.playlistSongs()->at(1);
+        store.removeFromSelectedPlaylist(second);
+        auto remove = request(QLatin1StringView("playlistRemove"));
+        QVERIFY(remove);
+        QCOMPARE(payload(remove).value(QStringLiteral("occurrence")).toString(), QStringLiteral("second"));
+        QCOMPARE(store.playlistSongs()->count(), 2);
+        remove->fail(QStringLiteral("Synthetic rejection"));
+        QTRY_VERIFY(store.canReorderPlaylist());
+        QCOMPARE(store.playlistSongs()->count(), 2);
+
+        store.moveSongs(0, 1, 2);
+        auto move = request(QLatin1StringView("playlistMove"));
+        QVERIFY(move);
+        QCOMPARE(payload(move).value(QStringLiteral("occurrence")).toString(), QStringLiteral("first"));
+        QVERIFY(!payload(move).contains(QStringLiteral("before")));
+        move->succeed(QStringLiteral(R"({"updated":true})"));
+        page.reset();
+        QTRY_VERIFY(page || (page = request(QLatin1StringView("playlist"))));
+        QVERIFY(!store.canReorderPlaylist());
+        page->succeed(QStringLiteral(R"({"owned":true,"completePlaylistOrder":true,"items":[
+            {"name":"Repeated","uri":"youtube:track:NPdgPZ0u3zQ","playlistItemId":"second"},
+            {"name":"Repeated","uri":"youtube:track:NPdgPZ0u3zQ","playlistItemId":"first"}]})"));
+        QTRY_COMPARE(store.playlistSongs()->at(0).playlistItemId, QStringLiteral("second"));
+
+        const Playlist target = store.selectedPlaylist();
+        store.saveYoutubePlaylist(false, target, QStringLiteral("Renamed"), {}, QStringLiteral("UNLISTED"));
+        auto update = request(QLatin1StringView("playlistUpdate"));
+        QVERIFY(update);
+        QVERIFY(!payload(update).contains(QStringLiteral("privacy")));
+        QCOMPARE(store.selectedPlaylist().name, target.name);
+        update->succeed(QStringLiteral(R"({"updated":true})"));
+        QTRY_COMPARE(store.selectedPlaylist().name, QStringLiteral("Renamed"));
+        QCOMPARE(store.selectedPlaylist().youtubePrivacy, QStringLiteral("UNLISTED"));
+        core.reset();
+    }
+
+    void youtubeAccountReplacementKeepsAnActiveLocalTrack()
+    {
+        QTemporaryDir storage;
+        Settings settings(storage.filePath(QStringLiteral("swiftify.conf")));
+        ErrorCenter errors {nullptr};
+        QNetworkAccessManager network;
+        testing::FakeCore core;
+        SpotifySession session(&core, nullptr, &network, &errors, nullptr, false);
+        PlaybackController player(&core, &session, &settings, &errors, nullptr, true);
+
+        Song stream;
+        stream.uri = QStringLiteral("youtube:track:NPdgPZ0u3zQ");
+        Song local;
+        local.uri = QUrl::fromLocalFile(storage.filePath(QStringLiteral("owned.wav"))).toString();
+        player.play(local, {local, stream});
+        auto open = core.take(QStringLiteral("playFile"));
+        QVERIFY(open);
+        open->succeed(QString());
+        QTRY_VERIFY(player.isPlaying());
+        QCOMPARE(player.upNext()->count(), 1);
+
+        player.youtubeSessionChanged(true);
+        QVERIFY(player.isPlaying());
+        QCOMPARE(player.currentSong().uri, local.uri);
+        QCOMPARE(player.upNext()->count(), 0);
+        const auto saved = settings.value(QStringLiteral("youtubePlaybackStateV1")).toByteArray();
+        QVERIFY(saved.contains("owned.wav"));
+        QVERIFY(!saved.contains("youtube:track:"));
+        core.reset();
+    }
+
     void aSongsTagsAreEditedInItsFile()
     {
         QTemporaryDir music;

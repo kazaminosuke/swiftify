@@ -56,7 +56,7 @@ public:
 
 signals:
     void changed();
-    void sessionReplaced();
+    void sessionReplaced(bool explicitChange);
 
 private:
     void acceptConnections();

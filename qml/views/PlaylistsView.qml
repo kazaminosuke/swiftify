@@ -42,6 +42,8 @@ GridView {
     readonly property int columns: Math.max(1, Math.floor(available / 200))
     readonly property real tile: available / columns - 20
     property playlist menuPlaylist
+    readonly property bool canDelete: local || (Library.youtubeMusic && Library.youtubeSignedIn
+        && Library.canEditPlaylist(menuPlaylist))
 
     leftMargin: margin - 10
     rightMargin: margin - 10
@@ -205,11 +207,11 @@ GridView {
             // spotify's are deleted from their own page, a local one from
             // here too: nothing else lists it
             StyledMenuSeparator {
-                visible: root.local
+                visible: root.canDelete
                 height: visible ? implicitHeight : 0
             }
             StyledMenuItem {
-                visible: root.local
+                visible: root.canDelete
                 height: visible ? implicitHeight : 0
                 text: qsTr("Delete Playlist")
                 symbol: "delete"

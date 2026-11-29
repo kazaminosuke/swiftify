@@ -190,6 +190,9 @@ ApplicationWindow {
         function onRequested(song: song, allowsPlaylistRemoval: bool) {
             songMenu.openFor(song, allowsPlaylistRemoval)
         }
+        function onQueueRequested(song: song) {
+            songMenu.openForQueue(song)
+        }
     }
 
     MacTitleBar {

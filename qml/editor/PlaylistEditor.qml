@@ -44,6 +44,8 @@ StyledDialog {
 
     readonly property real tileEdge: 96
     readonly property bool nameIsEmpty: nameField.text.trim().length === 0
+    readonly property bool youtubePlaylist: !local && Library.youtubeMusic
+    readonly property list<string> visibilityOptions: ["PRIVATE", "UNLISTED", "PUBLIC"]
 
     function openForCreate() {
         creating = true
@@ -71,6 +73,7 @@ StyledDialog {
         nameField.text = name
         descriptionField.text = description
         publicSwitch.checked = isPublic
+        visibilitySelector.currentIndex = visibilityOptions.indexOf(creating ? "PRIVATE" : playlist.youtubePrivacy)
         selectedDesign = -1
         pickedCover = null
         saving = false
@@ -82,7 +85,13 @@ StyledDialog {
     }
 
     function save() {
-        if (nameIsEmpty || saving) {
+        if (nameIsEmpty || saving || (youtubePlaylist && Library.savingPlaylist)) {
+            return
+        }
+        if (youtubePlaylist) {
+            const privacy = visibilitySelector.currentIndex < 0 ? "" : visibilityOptions[visibilitySelector.currentIndex]
+            saving = true
+            Library.saveYoutubePlaylist(creating, playlist, nameField.text.trim(), descriptionField.text, privacy)
             return
         }
         let cover = new ArrayBuffer(0)
@@ -158,6 +167,7 @@ iconShape: "bun"
 
         width: root.tileEdge
         height: root.tileEdge
+        visible: !root.youtubePlaylist
         padding: 0
         buttonRadius: 10
         colBackground: "transparent"
@@ -302,7 +312,7 @@ iconShape: "bun"
     Item {
         width: parent.width
         height: 36
-        visible: !root.local
+        visible: !root.local && !root.youtubePlaylist
 
         StyledText {
             anchors.left: parent.left
@@ -316,12 +326,26 @@ iconShape: "bun"
         }
     }
 
+    ConfigSelection {
+        id: visibilitySelector
+        visible: root.youtubePlaylist
+        enabled: !root.saving
+        text: qsTr("Visibility")
+        stackWhenNarrow: true
+        onActivated: (index) => visibilitySelector.currentIndex = index
+        segments: [
+            Segment { text: qsTr("Private") },
+            Segment { text: qsTr("Unlisted") },
+            Segment { text: qsTr("Public") }
+        ]
+    }
+
     buttons: [
         TextButton {
             id: saveButton
             text: qsTr("Save")
             busy: root.saving
-            enabled: !root.nameIsEmpty && !root.saving
+            enabled: !root.nameIsEmpty && !root.saving && (!root.youtubePlaylist || !Library.savingPlaylist)
             onClicked: root.save()
         },
         TextButton {

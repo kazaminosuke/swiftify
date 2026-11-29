@@ -58,7 +58,8 @@ T.AbstractButton {
         Column {
             anchors.left: art.right
             anchors.leftMargin: 10
-            anchors.right: parent.right
+            anchors.right: options.visible ? options.left : parent.right
+            anchors.rightMargin: 4
             anchors.verticalCenter: parent.verticalCenter
             spacing: 2
 
@@ -78,6 +79,25 @@ T.AbstractButton {
                 color: root.scheme.onSurfaceVariant
             }
         }
+
+        IconButton {
+            id: options
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            visible: !root.current
+            size: 30
+            iconSize: 18
+            symbol: "more_horiz"
+            scheme: root.scheme
+            Accessible.name: qsTr("Queue options")
+            onClicked: SongMenus.openQueue(root.song)
+        }
+    }
+
+    TapHandler {
+        acceptedButtons: Qt.RightButton
+        enabled: !root.current
+        onTapped: SongMenus.openQueue(root.song)
     }
 
     HoverHandler {

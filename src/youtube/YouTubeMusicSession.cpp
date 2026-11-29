@@ -568,7 +568,7 @@ QCoro::Task<> YouTubeMusicSession::applySession(QByteArray payload, bool save)
         co_return;
     }
     m_connected = true;
-    emit sessionReplaced();
+    emit sessionReplaced(save);
     if (save) {
         stopBrowser();
         const auto result = co_await vault(VaultOperation::Write, std::move(payload));
@@ -618,7 +618,7 @@ QCoro::Task<> YouTubeMusicSession::removeSession()
     }
     if (self) {
         m_connected = false;
-        emit sessionReplaced();
+        emit sessionReplaced(true);
         finishOperation();
     }
 }

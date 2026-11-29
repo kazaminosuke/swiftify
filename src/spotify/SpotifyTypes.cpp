@@ -134,6 +134,9 @@ Song Song::fromJson(const QJsonObject &object)
     song.albumId = object.value(QStringLiteral("albumID")).toString();
     song.albumUri = object.value(QStringLiteral("albumURI")).toString();
     song.isPlayable = object.value(QStringLiteral("isPlayable")).toBool(true);
+    if (song.isYoutubeMusic()) {
+        song.playlistItemId = object.value(QStringLiteral("playlistItemId")).toString();
+    }
     for (const QJsonValue &value : object.value(QStringLiteral("artistItems")).toArray()) {
         const Artist artist = Artist::fromJson(value.toObject());
         if (artist.isValid()) {

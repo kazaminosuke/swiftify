@@ -25,6 +25,7 @@
 #include "playback/PlaybackController.h"
 #include "spotify/SpotifyJson.h"
 #include "spotify/SpotifyLink.h"
+#include "youtube/YouTubeMusicLink.h"
 #include "spotify/SpotifySession.h"
 
 #include <QCollator>
@@ -137,6 +138,7 @@ Playlist youtubePlaylist(const QJsonObject &value)
     playlist.description = value.value(QStringLiteral("description")).toString();
     playlist.artworkUrl = QUrl(value.value(QStringLiteral("artworkURL")).toString());
     playlist.ownerName = value.value(QStringLiteral("ownerName")).toString();
+    playlist.youtubeOwned = value.value(QStringLiteral("owned")).toBool();
     if (playlist.ownerName.isEmpty()) playlist.ownerName = QStringLiteral("YouTube Music");
     if (!playlist.id.isEmpty()) playlist.uri = QStringLiteral("youtube:playlist:") + playlist.id;
     return playlist;
@@ -151,6 +153,19 @@ QList<Item> youtubeCards(const QJsonArray &rows, Read read)
         if (item.isValid()) items.append(std::move(item));
     }
     return items;
+}
+
+template<typename Item>
+QList<Item> appendSearchPage(QList<Item> current, const QList<Item> &page)
+{
+    QSet<QString> seen;
+    for (const Item &item : current) seen.insert(item.uri);
+    for (const Item &item : page) {
+        if (seen.contains(item.uri)) continue;
+        seen.insert(item.uri);
+        current.append(item);
+    }
+    return current;
 }
 
 } // namespace
@@ -183,7 +198,6 @@ LibraryStore::LibraryStore(SpotifySession *session, Settings *settings, ErrorCen
     , m_likedSongs(new SongListModel(this))
     , m_recommendedSongs(new SongListModel(this))
     , m_recommendedPlaylists(new PlaylistListModel(this))
-    , m_radioSongs(new SongListModel(this))
     , m_savedSongs(new SongListModel(this))
     , m_recentlyPlayed(new SongListModel(this))
     , m_recommendedArtists(new ArtistListModel(this))
@@ -215,6 +229,7 @@ LibraryStore::LibraryStore(SpotifySession *session, Settings *settings, ErrorCen
     setSearchHistory(history);
 
     connect(m_savedSongs, &SongListModel::countChanged, this, &LibraryStore::savedSongTotalChanged);
+    connect(this, &LibraryStore::destinationChanged, this, &LibraryStore::browseDetailsChanged);
     m_session->setInitialLibraryLoader([this] { return loadInitialLibrary(); });
     connect(m_session, &SpotifySession::loggedOut, this, &LibraryStore::reset);
 }
@@ -225,6 +240,7 @@ LibraryStore::~LibraryStore()
     m_songLoad.cancel();
     m_artistLoad.cancel();
     m_search.cancel();
+    m_searchSuggestionLoad.cancel();
     m_radioLoad.cancel();
     if (s_instance == this) {
         s_instance = nullptr;
@@ -244,8 +260,20 @@ LibraryStore *LibraryStore::create(QQmlEngine *, QJSEngine *)
 
 void LibraryStore::attachPlayer(PlaybackController *player)
 {
+    if (m_attachedPlayer == player) return;
+    stopYoutubeRadio();
+    if (m_attachedPlayer) {
+        disconnect(m_attachedPlayer, nullptr, this, nullptr);
+    }
     m_attachedPlayer = player;
+    if (!player) return;
     connect(player, &PlaybackController::playedFromSearch, this, &LibraryStore::recordSearchPlayback);
+    if (m_youtubeMusic) {
+        connect(player, &PlaybackController::queueChanged, this, &LibraryStore::refillYoutubeRadio);
+        connect(player, &PlaybackController::pauseRequested, this, [this] {
+            if (!m_youtubeRadio) stopYoutubeRadio();
+        });
+    }
 }
 
 void LibraryStore::attachLocalFiles(LocalLibrary *localFiles)
@@ -308,15 +336,21 @@ Playlist LibraryStore::selectedPlaylist() const
 
 bool LibraryStore::isSelectedPlaylistEditable() const
 {
-    const Playlist playlist = selectedPlaylist();
-    return playlist.isValid() && (playlist.isLocal() || playlist.canModify(m_profile.id));
+    return canEditPlaylist(selectedPlaylist());
+}
+
+bool LibraryStore::canEditPlaylist(const Playlist &playlist) const
+{
+    return playlist.isValid() && (playlist.isLocal()
+        || (playlist.isYoutubeMusic() ? m_youtubeSignedIn && playlist.youtubeOwned
+                                      : playlist.canModify(m_profile.id)));
 }
 
 QList<Playlist> LibraryStore::editablePlaylistList() const
 {
     QList<Playlist> result;
     for (const Playlist &playlist : m_playlistList) {
-        if (playlist.canModify(m_profile.id)) {
+        if (canEditPlaylist(playlist)) {
             result.append(playlist);
         }
     }
@@ -512,7 +546,11 @@ bool LibraryStore::canReorderPlaylist() const
 {
     // dragging is offered only where it means something: on a playlist this
     // account may edit, showing every song, in the playlist's own order.
-    return isSelectedPlaylistEditable() && m_sortOrder == SortOrder::Playlist && !m_sortReversed && m_playlistFilterQuery.trimmed().isEmpty();
+    const Playlist playlist = selectedPlaylist();
+    return canEditPlaylist(playlist) && m_sortOrder == SortOrder::Playlist && !m_sortReversed
+        && m_playlistFilterQuery.trimmed().isEmpty()
+        && (!playlist.isYoutubeMusic()
+            || (m_youtubePlaylistOrderComplete && !m_youtubePlaylistMutating && !m_loadingSongs));
 }
 
 void LibraryStore::refreshRecommendations()
@@ -700,6 +738,7 @@ void LibraryStore::selectPlaylistById(const QString &id)
 void LibraryStore::selectPlaylist(const Playlist &playlist)
 {
     cancelDetailLoads();
+    m_youtubePlaylistOrderComplete = false;
     m_playlistFilterQuery.clear();
     m_sortOrder = SortOrder::Playlist;
     m_sortReversed = false;
@@ -741,20 +780,41 @@ QCoro::Task<> LibraryStore::runPlaylistLoad(Playlist playlist, CancelToken token
             };
             const QJsonObject first = co_await youtubePage(request, token);
             loaded = youtubeSongs(first.value(QStringLiteral("items")).toArray());
+            bool completeOrder = first.value(QStringLiteral("completePlaylistOrder")).toBool();
             const QString cursor = first.value(QStringLiteral("continuation")).toString();
             if (!cursor.isEmpty()) {
                 request.insert(QStringLiteral("continuation"), cursor);
-                const QJsonArray rest = co_await youtubePages(request, token);
+                const QJsonArray rest = co_await youtubePages(request, token, 0, &completeOrder);
                 loaded.append(youtubeSongs(rest));
             }
             if (m_destination == target) {
+                QSet<QString> occurrences;
+                for (const Song &song : loaded) occurrences.insert(song.playlistItemId);
+                m_youtubePlaylistOrderComplete = completeOrder
+                    && !occurrences.contains(QString()) && occurrences.size() == loaded.size();
                 const QString title = first.value(QStringLiteral("title")).toString();
                 const QString description = first.value(QStringLiteral("description")).toString();
                 const QUrl cover(first.value(QStringLiteral("artworkURL")).toString());
-                if (!title.isEmpty()) m_destination.playlist.name = title;
-                if (!description.isEmpty()) m_destination.playlist.description = description;
-                if (!cover.isEmpty()) m_destination.playlist.artworkUrl = cover;
-                m_destination.playlist.songCount = int(loaded.size());
+                Playlist updated = selectedPlaylist();
+                if (!title.isEmpty()) updated.name = title;
+                if (first.contains(QStringLiteral("description"))) updated.description = description;
+                if (cover.isValid()) updated.artworkUrl = cover;
+                updated.songCount = int(loaded.size());
+                updated.youtubeOwned = updated.youtubeOwned || first.value(QStringLiteral("owned")).toBool();
+                const QString privacy = first.value(QStringLiteral("privacy")).toString();
+                if (!privacy.isEmpty()) {
+                    updated.youtubePrivacy = privacy;
+                    updated.isPublic = privacy == QLatin1StringView("PUBLIC");
+                }
+                m_destination.playlist = updated;
+                QList<Playlist> playlists = m_playlistList;
+                const auto listed = std::find_if(playlists.begin(), playlists.end(), [&](const Playlist &item) {
+                    return item.id == updated.id;
+                });
+                if (listed != playlists.end() && *listed != updated) {
+                    *listed = updated;
+                    setPlaylistList(playlists);
+                }
                 emit selectedPlaylistChanged();
             }
         } else if (playlist.canModify(m_profile.id)) {
@@ -774,6 +834,7 @@ QCoro::Task<> LibraryStore::runPlaylistLoad(Playlist playlist, CancelToken token
         }
         setSongs(loaded);
         setLoading(m_loadingSongs, false);
+        if (playlist.isYoutubeMusic()) emit playlistViewChanged();
         m_songLoad.finish(token);
         co_await loadSavedStatuses(loaded);
     } catch (const Cancelled &) {
@@ -812,6 +873,14 @@ QCoro::Task<> LibraryStore::runAlbumLoad(Album album, CancelToken token)
             };
             const QJsonObject result = co_await youtubePage(request, token);
             loaded = youtubeSongs(result.value(QStringLiteral("items")).toArray());
+            if (m_destination == target) {
+                const QString title = result.value(QStringLiteral("title")).toString();
+                const QUrl artwork(result.value(QStringLiteral("artworkURL")).toString());
+                if (!title.isEmpty()) m_destination.album.name = title;
+                if (!artwork.isEmpty()) m_destination.album.artworkUrl = artwork;
+                m_destination.album.songCount = int(loaded.size());
+                emit browseDetailsChanged();
+            }
         } else {
             loaded = co_await m_session->withLibraryAccessToken<QList<Song>>(
                 [this, album, token](QString accessToken) { return m_session->webApi().albumSongs(album, accessToken, token); });
@@ -864,6 +933,11 @@ QCoro::Task<> LibraryStore::runArtistLoad(Artist artist, CancelToken token)
             if (!(m_destination == target)) co_return;
             const QList<Song> songs = youtubeSongs(result.value(QStringLiteral("items")).toArray());
             const QList<Album> albums = youtubeCards<Album>(result.value(QStringLiteral("albums")).toArray(), youtubeAlbum);
+            const QString title = result.value(QStringLiteral("title")).toString();
+            const QUrl artwork(result.value(QStringLiteral("artworkURL")).toString());
+            if (!title.isEmpty()) m_destination.artist.name = title;
+            if (!artwork.isEmpty()) m_destination.artist.artworkUrl = artwork;
+            emit browseDetailsChanged();
             m_artistTopSongs->setSongs(songs);
             m_artistAlbums->setItems(albums);
             m_openedArtists.insert(artist.id, {songs, albums});
@@ -989,6 +1063,75 @@ QCoro::Task<> LibraryStore::runSongNavigation(Song song, bool toAlbum)
     }
 }
 
+void LibraryStore::openYoutubeMusicLink(const QString &text)
+{
+    if (!m_youtubeMusic || page() != Page::Search || text != m_searchQuery) return;
+    const auto link = parseYouTubeMusicLink(text);
+    if (!link) {
+        m_errors->show(tr("This YouTube Music link is unsupported."));
+        return;
+    }
+    setSearchFilter(SearchFilter::All);
+    using Kind = YouTubeMusicLink::Kind;
+    switch (link->kind) {
+    case Kind::Track:
+        setLoading(m_searching, true);
+        detach(loadYoutubeLinkedTrack(link->id, m_search.renew()));
+        break;
+    case Kind::Album: {
+        Album album;
+        album.id = link->id;
+        album.name = tr("Album");
+        album.uri = QStringLiteral("youtube:album:") + album.id;
+        selectAlbum(album);
+        break;
+    }
+    case Kind::Artist: {
+        Artist artist;
+        artist.id = link->id;
+        artist.name = tr("Artist");
+        artist.uri = QStringLiteral("youtube:artist:") + artist.id;
+        selectArtist(artist);
+        break;
+    }
+    case Kind::Playlist: {
+        Playlist playlist;
+        playlist.id = link->id;
+        if (playlist.id.startsWith(QLatin1StringView("VL"))) playlist.id.remove(0, 2);
+        playlist.name = tr("Playlist");
+        playlist.uri = QStringLiteral("youtube:playlist:") + playlist.id;
+        selectPlaylist(playlist);
+        break;
+    }
+    }
+}
+
+QString LibraryStore::selectedYoutubePlaylistLink() const
+{
+    const Playlist playlist = selectedPlaylist();
+    if (!m_youtubeMusic || !playlist.isValid() || playlist.isLocal()) return {};
+    return youtubeMusicShareLink(YouTubeMusicLink::Kind::Playlist, playlist.id);
+}
+
+QCoro::Task<> LibraryStore::loadYoutubeLinkedTrack(QString id, CancelToken token)
+{
+    const QPointer<LibraryStore> owner(this);
+    const QJsonObject request {{QStringLiteral("operation"), QStringLiteral("track")}, {QStringLiteral("id"), id}};
+    try {
+        const QJsonObject result = co_await youtubePage(request, token);
+        m_searchSongs->setSongs(youtubeSongs(result.value(QStringLiteral("items")).toArray()));
+        emit searchChanged();
+    } catch (const Cancelled &) {
+        co_return;
+    } catch (const SpotifyError &error) {
+        if (owner && !isCancelled(token)) reportError(tr("Opening YouTube Music link"), error.message());
+    }
+    if (owner && !isCancelled(token)) {
+        setLoading(m_searching, false);
+        m_search.finish(token);
+    }
+}
+
 QCoro::Task<> LibraryStore::runLinkNavigation(SpotifyLink link, CancelToken token)
 {
     try {
@@ -1050,10 +1193,83 @@ bool LibraryStore::searchIsCatchphrase() const
     return m_searchQuery.trimmed().toLower() == kCatchphrase;
 }
 
+bool LibraryStore::searchIsLink() const
+{
+    const QString query = m_searchQuery.trimmed();
+    return m_youtubeMusic && (query.startsWith(QLatin1StringView("https://"), Qt::CaseInsensitive)
+        || query.startsWith(QLatin1StringView("http://"), Qt::CaseInsensitive)
+        || query.startsWith(QLatin1StringView("youtube:"), Qt::CaseInsensitive));
+}
+
 bool LibraryStore::hasSearchResults() const
 {
     return m_searchSongs->count() > 0 || m_searchAlbums->count() > 0 || m_searchArtists->count() > 0
         || m_searchPlaylists->count() > 0;
+}
+
+void LibraryStore::clearSearchResults()
+{
+    m_searchSongs->clear();
+    m_searchAlbums->setItems({});
+    m_searchArtists->setItems({});
+    m_searchPlaylists->setItems({});
+    setLoading(m_searching, false);
+}
+
+void LibraryStore::clearYoutubeSearchState()
+{
+    m_search.cancel();
+    m_searchSuggestionLoad.cancel();
+    m_searchSuggestions.clear();
+    m_searchNextCursor.clear();
+    m_searchFailed = false;
+    setLoading(m_loadingMoreSearch, false);
+}
+
+void LibraryStore::restartYoutubeSearch()
+{
+    m_search.cancel();
+    m_searchNextCursor.clear();
+    m_searchFailed = false;
+    setLoading(m_loadingMoreSearch, false);
+    clearSearchResults();
+    const QString term = m_searchQuery.trimmed();
+    if (!term.isEmpty() && !searchIsCatchphrase() && !searchIsLink()) {
+        setLoading(m_searching, true);
+        detach(runSearch(term, m_search.renew()));
+    }
+    emit searchChanged();
+}
+
+void LibraryStore::setSearchFilter(SearchFilter filter)
+{
+    if (!m_youtubeMusic || filter == m_searchFilter
+        || filter < SearchFilter::All || filter > SearchFilter::Playlists) {
+        return;
+    }
+    m_searchFilter = filter;
+    restartYoutubeSearch();
+}
+
+void LibraryStore::loadMoreSearch()
+{
+    if (!m_youtubeMusic || m_searching || m_loadingMoreSearch || !canLoadMoreSearch()) return;
+    setLoading(m_loadingMoreSearch, true);
+    detach(runSearch(m_searchQuery.trimmed(), m_search.renew(), m_searchNextCursor));
+}
+
+void LibraryStore::retrySearch()
+{
+    if (m_youtubeMusic && m_searchFailed) restartYoutubeSearch();
+}
+
+void LibraryStore::useSearchSuggestion(const QString &suggestion)
+{
+    if (!m_searchSuggestions.contains(suggestion)) return;
+    setSearchQuery(suggestion);
+    m_searchSuggestionLoad.cancel();
+    m_searchSuggestions.clear();
+    emit searchChanged();
 }
 
 void LibraryStore::setSearchQuery(const QString &query)
@@ -1065,22 +1281,20 @@ void LibraryStore::setSearchQuery(const QString &query)
     m_search.cancel();
 
     const QString trimmed = query.trimmed();
-    const auto clearResults = [this] {
-        m_searchSongs->clear();
-        m_searchAlbums->setItems({});
-        m_searchArtists->setItems({});
-        m_searchPlaylists->setItems({});
-        setLoading(m_searching, false);
-    };
+    if (m_youtubeMusic) {
+        clearYoutubeSearchState();
+        restartYoutubeSearch();
+        if (!trimmed.isEmpty() && !searchIsCatchphrase() && !searchIsLink()) {
+            detach(loadSearchSuggestions(trimmed, m_searchSuggestionLoad.renew()));
+        }
+        return;
+    }
     if (trimmed.isEmpty() || searchIsCatchphrase()) {
-        clearResults();
-    } else if (m_youtubeMusic) {
-        setLoading(m_searching, true);
-        detach(runSearch(trimmed, m_search.renew()));
+        clearSearchResults();
     } else if (!m_session->hasLibraryToken()) {
         m_errors->show(QStringLiteral("Connect your Spotify library to search the catalog."));
     } else if (const auto link = parseSpotifyLink(trimmed)) {
-        clearResults();
+        clearSearchResults();
         setLoading(m_searching, true);
         detach(runLinkNavigation(*link, m_search.renew()));
     } else {
@@ -1090,48 +1304,104 @@ void LibraryStore::setSearchQuery(const QString &query)
     emit searchChanged();
 }
 
-QCoro::Task<> LibraryStore::runSearch(QString query, CancelToken token)
+QCoro::Task<> LibraryStore::loadSearchSuggestions(QString query, CancelToken token)
 {
+    const QPointer<LibraryStore> owner(this);
     try {
-        co_await QCoro::sleepFor(std::chrono::milliseconds(350));
+        co_await QCoro::sleepFor(std::chrono::milliseconds(200));
+        if (!owner) co_return;
+        throwIfCancelled(token);
+        const QJsonObject request {
+            {QStringLiteral("operation"), QStringLiteral("searchSuggestions")},
+            {QStringLiteral("query"), query},
+        };
+        const QJsonObject page = co_await youtubePage(request, token);
+        if (!owner) co_return;
+        throwIfCancelled(token);
+        QStringList suggestions;
+        for (const QJsonValue &item : page.value(QStringLiteral("items")).toArray()) {
+            if (item.isString() && item.toString() != query) suggestions.append(item.toString());
+        }
+        m_searchSuggestions = std::move(suggestions);
+        emit searchChanged();
+    } catch (const Cancelled &) {
+        co_return;
+    } catch (const SpotifyError &) {
+        // Suggestions are optional and the search request reports its own errors.
+    }
+    if (owner) m_searchSuggestionLoad.finish(token);
+}
+
+QCoro::Task<> LibraryStore::runSearch(QString query, CancelToken token, QString continuation)
+{
+    const QPointer<LibraryStore> owner(this);
+    const SearchFilter filter = m_searchFilter;
+    const bool more = !continuation.isEmpty();
+    try {
+        if (!more) co_await QCoro::sleepFor(std::chrono::milliseconds(350));
+        if (!owner) co_return;
         throwIfCancelled(token);
         SearchResults results;
         if (m_youtubeMusic) {
-            const QJsonObject request {
+            static const QString filters[] {
+                QStringLiteral("all"), QStringLiteral("songs"), QStringLiteral("albums"),
+                QStringLiteral("artists"), QStringLiteral("playlists"),
+            };
+            QJsonObject request {
                 {QStringLiteral("operation"), QStringLiteral("search")},
                 {QStringLiteral("query"), query},
-                {QStringLiteral("all"), true},
+                {QStringLiteral("filter"), filters[static_cast<size_t>(filter)]},
             };
+            if (more) request.insert(QStringLiteral("continuation"), continuation);
             const QJsonObject page = co_await youtubePage(request, token);
-            results.songs = youtubeSongs(page.value(QStringLiteral("items")).toArray());
-            results.albums = youtubeCards<Album>(page.value(QStringLiteral("albums")).toArray(), youtubeAlbum);
-            results.artists = youtubeCards<Artist>(page.value(QStringLiteral("artists")).toArray(), Artist::fromJson);
-            results.playlists = youtubeCards<Playlist>(page.value(QStringLiteral("playlists")).toArray(), youtubePlaylist);
+            if (!owner) co_return;
+            throwIfCancelled(token);
+            const QJsonArray items = page.value(QStringLiteral("items")).toArray();
+            switch (filter) {
+            case SearchFilter::All:
+                results.songs = youtubeSongs(items);
+                results.albums = youtubeCards<Album>(page.value(QStringLiteral("albums")).toArray(), youtubeAlbum);
+                results.artists = youtubeCards<Artist>(page.value(QStringLiteral("artists")).toArray(), Artist::fromJson);
+                results.playlists = youtubeCards<Playlist>(page.value(QStringLiteral("playlists")).toArray(), youtubePlaylist);
+                break;
+            case SearchFilter::Songs: results.songs = youtubeSongs(items); break;
+            case SearchFilter::Albums: results.albums = youtubeCards<Album>(items, youtubeAlbum); break;
+            case SearchFilter::Artists: results.artists = youtubeCards<Artist>(items, Artist::fromJson); break;
+            case SearchFilter::Playlists: results.playlists = youtubeCards<Playlist>(items, youtubePlaylist); break;
+            }
+            const QString next = page.value(QStringLiteral("continuation")).toString();
+            m_searchNextCursor = filter != SearchFilter::All && next != continuation ? next : QString();
         } else {
             results = co_await m_session->withLibraryAccessToken<SearchResults>(
                 [session = m_session, query, token](QString accessToken) { return session->webApi().search(query, accessToken, token); });
         }
+        if (!owner) co_return;
         throwIfCancelled(token);
-        if (m_searchQuery.trimmed() != query) {
-            co_return;
-        }
-        m_searchSongs->setSongs(results.songs);
-        m_searchAlbums->setItems(results.albums);
-        m_searchArtists->setItems(results.artists);
-        m_searchPlaylists->setItems(results.playlists);
+        m_searchSongs->setSongs(more ? appendSearchPage(m_searchSongs->songs(), results.songs) : results.songs);
+        m_searchAlbums->setItems(more ? appendSearchPage(m_searchAlbums->items(), results.albums) : results.albums);
+        m_searchArtists->setItems(more ? appendSearchPage(m_searchArtists->items(), results.artists) : results.artists);
+        m_searchPlaylists->setItems(more ? appendSearchPage(m_searchPlaylists->items(), results.playlists) : results.playlists);
         setLoading(m_searching, false);
+        setLoading(m_loadingMoreSearch, false);
         emit searchChanged();
         m_search.finish(token);
         co_await loadSavedStatuses(results.songs);
     } catch (const Cancelled &) {
         co_return;
     } catch (const SpotifyError &error) {
-        if (!isCancelled(token)) {
+        if (owner && !isCancelled(token)) {
             setLoading(m_searching, false);
-            reportError(QStringLiteral("Searching for \"%1\"").arg(query), error.message());
+            setLoading(m_loadingMoreSearch, false);
+            if (m_youtubeMusic) {
+                m_searchFailed = !more;
+                emit searchChanged();
+                reportError(tr("Searching YouTube Music…"), error.message());
+            } else {
+                reportError(QStringLiteral("Searching for \"%1\"").arg(query), error.message());
+            }
         }
     }
-    m_search.finish(token);
+    if (owner) m_search.finish(token);
 }
 
 void LibraryStore::recordSearchPlayback(const Song &song)
@@ -1196,7 +1466,7 @@ void LibraryStore::toggleSaved(const Song &song)
         if (!m_pendingSavedUris.contains(song.uri)) {
             m_pendingSavedUris.insert(song.uri);
             ++m_savedStatusRevision;
-            detach(runYoutubeToggle(song, false, !isSaved(song.uri), m_youtubeGeneration));
+            detach(runYoutubeToggle(song, YoutubeChange::Saved, !isSaved(song.uri), m_youtubeGeneration));
         }
         return;
     }
@@ -1328,7 +1598,8 @@ QCoro::Task<QJsonObject> LibraryStore::youtubePage(QJsonObject request, CancelTo
     co_return document.object();
 }
 
-QCoro::Task<QJsonArray> LibraryStore::youtubePages(QJsonObject request, CancelToken token, int pageLimit)
+QCoro::Task<QJsonArray> LibraryStore::youtubePages(QJsonObject request, CancelToken token, int pageLimit,
+                                                 bool *completePlaylistOrder)
 {
     QJsonArray items;
     QSet<QString> seen;
@@ -1342,6 +1613,9 @@ QCoro::Task<QJsonArray> LibraryStore::youtubePages(QJsonObject request, CancelTo
             seen.insert(cursor);
         }
         const QJsonObject page = co_await youtubePage(request, token);
+        if (completePlaylistOrder && !page.value(QStringLiteral("completePlaylistOrder")).toBool()) {
+            *completePlaylistOrder = false;
+        }
         const QJsonArray rows = page.value(QStringLiteral("items")).toArray();
         for (const QJsonValue &row : rows) items.append(row);
         ++count;
@@ -1368,7 +1642,10 @@ QList<Song> LibraryStore::youtubeSongs(const QJsonArray &items)
         if (!isYoutubeTrack(song.uri)) continue;
         if (m_youtubeSignedIn) {
             if (!m_pendingSavedUris.contains(song.uri)) update(m_savedUris, song.uri, row.value(QStringLiteral("saved")));
-            if (!m_pendingLikedUris.contains(song.uri)) update(m_likedUris, song.uri, row.value(QStringLiteral("liked")));
+            if (!m_pendingLikedUris.contains(song.uri)) {
+                update(m_likedUris, song.uri, row.value(QStringLiteral("liked")));
+                update(m_dislikedUris, song.uri, row.value(QStringLiteral("disliked")));
+            }
         }
         songs.append(std::move(song));
     }
@@ -1379,28 +1656,43 @@ QList<Song> LibraryStore::youtubeSongs(const QJsonArray &items)
     return songs;
 }
 
-void LibraryStore::setYoutubeSignedIn(bool signedIn)
+void LibraryStore::setYoutubeSignedIn(bool signedIn, bool explicitChange)
 {
     if (!m_youtubeMusic) return;
     ++m_youtubeGeneration;
     m_youtubeSignedIn = signedIn;
+    m_youtubePlaylistMutating = false;
+    m_youtubePlaylistOrderComplete = false;
+    if (m_savingPlaylist) {
+        setLoading(m_savingPlaylist, false);
+        emit playlistSaveFinished(false);
+    }
     cancelDetailLoads();
-    m_radioLoad.cancel();
-    m_search.cancel();
+    stopYoutubeRadio();
+    if (explicitChange) {
+        QList<Song> searchHistory = m_searchHistory->songs();
+        if (searchHistory.removeIf([](const Song &song) { return song.isYoutubeMusic(); }) > 0) {
+            setSearchHistory(searchHistory);
+            persistSearchHistory();
+        }
+    }
+    m_searchQuery.clear();
+    clearYoutubeSearchState();
     setLoading(m_searching, false);
     setLoading(m_loadingPlaylists, false);
     setLoading(m_loadingHome, false);
     setLoading(m_loadingSavedSongs, false);
+    clearYoutubeHomePaging();
     m_hasLoadedHome = m_hasLoadedSavedSongs = m_hasLoadedLikedSongs = false;
     m_savedSongTotal = -1;
     m_savedUris.clear();
     m_likedUris.clear();
+    m_dislikedUris.clear();
     m_pendingSavedUris.clear();
     m_pendingLikedUris.clear();
     m_savedSongs->clear();
     m_likedSongs->clear();
     m_recentlyPlayed->clear();
-    m_radioSongs->clear();
     m_recommendedSongs->clear();
     m_recommendedAlbums->setItems({});
     m_recommendedArtists->setItems({});
@@ -1422,8 +1714,10 @@ void LibraryStore::setYoutubeSignedIn(bool signedIn)
     ++m_savedRevision;
     emit savedChanged();
     emit savedSongTotalChanged();
+    emit searchChanged();
     emit youtubeAccountChanged();
-    if (page() == Page::LocalTracks || page() == Page::LocalFiles || page() == Page::Stats) {
+    if (page() == Page::LocalTracks || page() == Page::LocalFiles || page() == Page::Stats
+        || (page() == Page::Playlist && isLocalId(selectedPlaylistId()))) {
         emit destinationChanged();
     } else {
         m_destination = {Page::Home};
@@ -1432,18 +1726,43 @@ void LibraryStore::setYoutubeSignedIn(bool signedIn)
     if (signedIn) detach(loadPlaylists());
 }
 
-QCoro::Task<> LibraryStore::loadYoutubeHome(quint64 generation)
+void LibraryStore::clearYoutubeHomePaging()
+{
+    m_youtubeHomeCursor.clear();
+    m_youtubeHomeCursors.clear();
+    m_youtubeHomeUris.clear();
+    emit youtubeHomePagingChanged();
+}
+
+void LibraryStore::loadMoreYoutubeHome()
+{
+    if (m_youtubeMusic && !m_loadingHome && youtubeHomeHasMore()) {
+        detach(loadYoutubeHome(m_youtubeGeneration, m_youtubeHomeCursor));
+    }
+}
+
+void LibraryStore::refreshYoutubeHome()
+{
+    if (m_youtubeMusic && !m_loadingHome) {
+        detach(loadYoutubeHome(m_youtubeGeneration));
+    }
+}
+
+QCoro::Task<> LibraryStore::loadYoutubeHome(quint64 generation, QString continuation)
 {
     const QPointer<LibraryStore> owner(this);
     setLoading(m_loadingHome, true);
     try {
-        const QJsonObject request {{QStringLiteral("operation"), QStringLiteral("home")}};
+        QJsonObject request {{QStringLiteral("operation"), QStringLiteral("home")}};
+        const bool append = !continuation.isEmpty();
+        if (append) request.insert(QStringLiteral("continuation"), continuation);
         const QJsonObject page = co_await youtubePage(request);
-        QList<Album> albums;
-        QList<Artist> artists;
-        QList<Playlist> playlists;
+        if (!owner || generation != m_youtubeGeneration) co_return;
+        if (!append) clearYoutubeHomePaging();
+        QList<Album> albums = append ? m_recommendedAlbums->items() : QList<Album>{};
+        QList<Artist> artists = append ? m_recommendedArtists->items() : QList<Artist>{};
+        QList<Playlist> playlists = append ? m_recommendedPlaylists->items() : QList<Playlist>{};
         QJsonArray songs;
-        QSet<QString> seen;
         for (const QJsonValue &shelf : page.value(QStringLiteral("shelves")).toArray()) {
             const QJsonArray cards = shelf.toObject().value(QStringLiteral("items")).toArray();
             for (const QJsonValue &value : cards) {
@@ -1452,23 +1771,39 @@ QCoro::Task<> LibraryStore::loadYoutubeHome(quint64 generation)
                 const QJsonObject item = kind == QLatin1StringView("song")
                     ? row.value(QStringLiteral("song")).toObject() : row;
                 const QString uri = item.value(QStringLiteral("uri")).toString();
-                if (uri.isEmpty() || seen.contains(uri)) continue;
-                seen.insert(uri);
+                if (uri.isEmpty() || m_youtubeHomeUris.contains(uri)) continue;
+                m_youtubeHomeUris.insert(uri);
                 if (kind == QLatin1StringView("song")) songs.append(item);
                 else if (kind == QLatin1StringView("album")) albums.append(youtubeAlbum(item));
                 else if (kind == QLatin1StringView("artist")) artists.append(Artist::fromJson(item));
                 else if (kind == QLatin1StringView("playlist")) playlists.append(youtubePlaylist(item));
             }
         }
-        m_recommendedSongs->setSongs(youtubeSongs(songs));
+        const QList<Song> pageSongs = youtubeSongs(songs);
+        if (append) {
+            QList<Song> accumulated = m_recommendedSongs->songs();
+            accumulated.append(pageSongs);
+            m_recommendedSongs->setSongs(accumulated);
+        } else {
+            m_recommendedSongs->setSongs(pageSongs);
+        }
         m_recommendedAlbums->setItems(albums);
         m_recommendedArtists->setItems(artists);
         m_recommendedPlaylists->setItems(playlists);
+        const QString next = page.value(QStringLiteral("continuation")).toString();
+        m_youtubeHomeCursor.clear();
+        if (!next.isEmpty() && m_youtubeHomeCursors.size() < 24 && !m_youtubeHomeCursors.contains(next)) {
+            m_youtubeHomeCursors.insert(next);
+            m_youtubeHomeCursor = next;
+        }
+        emit youtubeHomePagingChanged();
         m_hasLoadedHome = true;
-        if (m_youtubeSignedIn) {
+        if (!append && m_youtubeSignedIn) {
             const QJsonObject historyRequest {{QStringLiteral("operation"), QStringLiteral("history")}};
             const QJsonObject history = co_await youtubePage(historyRequest);
-            m_recentlyPlayed->setSongs(youtubeSongs(history.value(QStringLiteral("items")).toArray()));
+            if (owner && generation == m_youtubeGeneration) {
+                m_recentlyPlayed->setSongs(youtubeSongs(history.value(QStringLiteral("items")).toArray()));
+            }
         }
     } catch (const Cancelled &) {
     } catch (const SpotifyError &error) {
@@ -1488,6 +1823,13 @@ void LibraryStore::showLikedSongs()
     target.liked = true;
     navigate(target);
     if (!m_hasLoadedLikedSongs) detach(loadYoutubeCollection(true));
+}
+
+void LibraryStore::refreshYoutubeCollection()
+{
+    if (m_youtubeMusic && m_youtubeSignedIn && page() == Page::Songs && !m_loadingSavedSongs) {
+        detach(loadYoutubeCollection(likedView()));
+    }
 }
 
 QCoro::Task<> LibraryStore::loadYoutubeCollection(bool liked)
@@ -1555,6 +1897,16 @@ QCoro::Task<> LibraryStore::loadYoutubeCollection(bool liked)
 
 void LibraryStore::toggleLiked(const Song &song)
 {
+    toggleYoutubeRating(song, YoutubeChange::Liked);
+}
+
+void LibraryStore::toggleDisliked(const Song &song)
+{
+    toggleYoutubeRating(song, YoutubeChange::Disliked);
+}
+
+void LibraryStore::toggleYoutubeRating(const Song &song, YoutubeChange change)
+{
     if (!m_youtubeMusic || !isYoutubeTrack(song.uri)) return;
     if (!m_youtubeSignedIn) {
         m_errors->show(tr("Sign in to YouTube Music to rate songs."));
@@ -1563,15 +1915,20 @@ void LibraryStore::toggleLiked(const Song &song)
     if (!m_pendingLikedUris.contains(song.uri)) {
         m_pendingLikedUris.insert(song.uri);
         ++m_savedStatusRevision;
-        detach(runYoutubeToggle(song, true, !isLiked(song.uri), m_youtubeGeneration));
+        const bool desired = change == YoutubeChange::Disliked ? !isDisliked(song.uri) : !isLiked(song.uri);
+        detach(runYoutubeToggle(song, change, desired, m_youtubeGeneration));
     }
 }
 
-QCoro::Task<> LibraryStore::runYoutubeToggle(Song song, bool isLike, bool desired, quint64 generation)
+QCoro::Task<> LibraryStore::runYoutubeToggle(Song song, YoutubeChange change, bool desired, quint64 generation)
 {
     const QPointer<LibraryStore> owner(this);
-    const QString operation = isLike
-        ? (desired ? QStringLiteral("like") : QStringLiteral("unlike"))
+    const bool isRating = change != YoutubeChange::Saved;
+    const QString state = change == YoutubeChange::Disliked ? QStringLiteral("disliked")
+        : isRating ? QStringLiteral("liked") : QStringLiteral("saved");
+    const QString operation = isRating
+        ? (desired ? (change == YoutubeChange::Disliked ? QStringLiteral("dislike") : QStringLiteral("like"))
+                   : QStringLiteral("unlike"))
         : (desired ? QStringLiteral("save") : QStringLiteral("unsave"));
     try {
         const QJsonObject request {
@@ -1580,14 +1937,22 @@ QCoro::Task<> LibraryStore::runYoutubeToggle(Song song, bool isLike, bool desire
             {QStringLiteral("albumID"), song.albumId},
         };
         const QJsonObject response = co_await youtubePage(request);
-        const QString state = isLike ? QStringLiteral("liked") : QStringLiteral("saved");
         const auto value = response.value(state);
         if (!value.isBool() || value.toBool() != desired) {
             throw SpotifyError(SpotifyError::Kind::InvalidResponse, tr("YouTube Music did not confirm the change."));
         }
-        auto &known = isLike ? m_likedUris : m_savedUris;
-        auto *model = isLike ? m_likedSongs : m_savedSongs;
-        if (desired) {
+        if (isRating) {
+            const auto disliked = response.value(QStringLiteral("disliked"));
+            const auto liked = response.value(QStringLiteral("liked"));
+            if (!disliked.isBool() || !liked.isBool() || (disliked.toBool() && liked.toBool())) {
+                throw SpotifyError(SpotifyError::Kind::InvalidResponse, tr("YouTube Music did not confirm the change."));
+            }
+            if (disliked.toBool()) m_dislikedUris.insert(song.uri);
+            else m_dislikedUris.remove(song.uri);
+        }
+        auto &known = isRating ? m_likedUris : m_savedUris;
+        auto *model = isRating ? m_likedSongs : m_savedSongs;
+        if (isRating ? response.value(QStringLiteral("liked")).toBool() : desired) {
             known.insert(song.uri);
             QList<Song> items = model->songs();
             if (std::none_of(items.cbegin(), items.cend(), [&song](const auto &row) { return row.uri == song.uri; })) {
@@ -1601,49 +1966,105 @@ QCoro::Task<> LibraryStore::runYoutubeToggle(Song song, bool isLike, bool desire
         ++m_savedStatusRevision;
         ++m_savedRevision;
         emit savedChanged();
-        if (!isLike) emit savedSongTotalChanged();
+        if (!isRating) emit savedSongTotalChanged();
     } catch (const Cancelled &) {
     } catch (const SpotifyError &error) {
         if (owner && generation == m_youtubeGeneration) reportError(tr("Updating YouTube Music"), error.message());
     }
     if (owner && generation == m_youtubeGeneration) {
-        (isLike ? m_pendingLikedUris : m_pendingSavedUris).remove(song.uri);
+        (isRating ? m_pendingLikedUris : m_pendingSavedUris).remove(song.uri);
     }
 }
 
 void LibraryStore::startRadio(const Song &song)
 {
     if (m_youtubeMusic && m_attachedPlayer && isYoutubeTrack(song.uri)) {
-        detach(runYoutubeRadio(song, m_radioLoad.renew()));
+        stopYoutubeRadio();
+        YoutubeRadio radio {song.uri, {}, m_attachedPlayer->queueRevision(), {}, {}};
+        const quint64 currentSongInstance = m_attachedPlayer->hasSong() ? m_attachedPlayer->currentSong().instanceId : 0;
+        detach(runYoutubeRadio(std::move(radio), currentSongInstance, m_radioLoad.renew()));
     }
 }
 
-QCoro::Task<> LibraryStore::runYoutubeRadio(Song song, CancelToken token)
+void LibraryStore::stopYoutubeRadio()
+{
+    m_radioLoad.cancel();
+    m_youtubeRadio.reset();
+}
+
+void LibraryStore::refillYoutubeRadio()
+{
+    if (!m_youtubeRadio || !m_attachedPlayer) return;
+    if (m_youtubeRadio->queueRevision != m_attachedPlayer->queueRevision()) {
+        stopYoutubeRadio();
+        return;
+    }
+    if (m_radioLoad.isRunning() || m_attachedPlayer->repeatMode() != PlaybackController::RepeatMode::Off) return;
+
+    constexpr int refillWhenRemaining = 5;
+    const auto &upcoming = m_attachedPlayer->upNext()->songs();
+    if (std::count_if(upcoming.cbegin(), upcoming.cend(), [](const Song &song) { return song.isPlayable; })
+        <= refillWhenRemaining) {
+        detach(runYoutubeRadio(*m_youtubeRadio, 0, m_radioLoad.renew()));
+    }
+}
+
+QCoro::Task<> LibraryStore::runYoutubeRadio(YoutubeRadio radio, quint64 currentSongInstance, CancelToken token)
 {
     const QPointer<LibraryStore> owner(this);
+    const QPointer<PlaybackController> player(m_attachedPlayer);
+    const bool starting = radio.cursor.isEmpty();
     try {
-        const QJsonObject request {
+        QJsonObject request {
             {QStringLiteral("operation"), QStringLiteral("radio")},
-            {QStringLiteral("id"), song.uri},
+            {QStringLiteral("id"), radio.seed},
         };
-        const QJsonArray items = co_await youtubePages(request, token, 2);
-        if (!owner || !m_attachedPlayer) co_return;
-        QList<Song> queue = youtubeSongs(items);
-        QSet<QString> uniqueUris;
-        queue.removeIf([&uniqueUris](const Song &row) {
-            if (uniqueUris.contains(row.uri)) return true;
-            uniqueUris.insert(row.uri);
-            return false;
-        });
-        if (!queue.isEmpty()) {
-            m_radioSongs->setSongs(queue);
-            m_attachedPlayer->playFromModel(m_radioSongs, 0);
+        QList<Song> tracks;
+        constexpr int maxPagesWithoutTracks = 3;
+        for (int attempt = 0; attempt < maxPagesWithoutTracks; ++attempt) {
+            if (!radio.cursor.isEmpty()) {
+                radio.usedCursors.insert(radio.cursor);
+                request.insert(QStringLiteral("continuation"), radio.cursor);
+            }
+            const QJsonObject page = co_await youtubePage(request, token);
+            if (!owner || !player || player->queueRevision() != radio.queueRevision) {
+                throw Cancelled();
+            }
+            const quint64 songInstance = player->hasSong() ? player->currentSong().instanceId : 0;
+            if (starting && songInstance != currentSongInstance) throw Cancelled();
+            tracks = youtubeSongs(page.value(QStringLiteral("items")).toArray());
+            tracks.removeIf([&radio](const Song &track) {
+                if (!track.isPlayable || radio.seenTracks.contains(track.uri)) return true;
+                radio.seenTracks.insert(track.uri);
+                return false;
+            });
+            radio.cursor = page.value(QStringLiteral("continuation")).toString();
+            if (radio.usedCursors.contains(radio.cursor)) radio.cursor.clear();
+            if (!tracks.isEmpty() || radio.cursor.isEmpty()) break;
         }
+        if (!tracks.isEmpty()) {
+            if (starting) {
+                player->play(tracks.first(), tracks);
+                radio.queueRevision = player->queueRevision();
+            } else {
+                player->appendRadioTracks(radio.queueRevision, tracks);
+            }
+        }
+        throwIfCancelled(token);
+        if (!tracks.isEmpty() && !radio.cursor.isEmpty()) m_youtubeRadio = std::move(radio);
+        else m_youtubeRadio.reset();
     } catch (const Cancelled &) {
+        if (owner && !isCancelled(token)) m_youtubeRadio.reset();
     } catch (const SpotifyError &error) {
-        if (owner && !isCancelled(token)) reportError(tr("Starting YouTube Music radio"), error.message());
+        if (owner && !isCancelled(token)) {
+            m_youtubeRadio.reset();
+            reportError(starting ? tr("Starting YouTube Music radio") : tr("Loading YouTube Music"), error.message());
+        }
     }
-    if (owner) m_radioLoad.finish(token);
+    if (owner && !isCancelled(token)) {
+        m_radioLoad.finish(token);
+        refillYoutubeRadio();
+    }
 }
 
 // --- loading ---------------------------------------------------------------------------
@@ -1684,11 +2105,25 @@ QCoro::Task<> LibraryStore::loadPlaylists()
         if (!m_youtubeSignedIn || m_loadingPlaylists) co_return;
         setLoading(m_loadingPlaylists, true);
         const quint64 generation = m_youtubeGeneration;
+        const quint64 revision = m_youtubePlaylistRevision;
         try {
             const QJsonObject request {{QStringLiteral("operation"), QStringLiteral("playlists")}};
             const QJsonArray items = co_await youtubePages(request);
-            if (owner && generation == m_youtubeGeneration) {
-                setPlaylistList(youtubeCards<Playlist>(items, youtubePlaylist));
+            if (owner && generation == m_youtubeGeneration && revision == m_youtubePlaylistRevision) {
+                QList<Playlist> playlists = youtubeCards<Playlist>(items, youtubePlaylist);
+                for (Playlist &playlist : playlists) {
+                    const auto existing = std::find_if(m_playlistList.cbegin(), m_playlistList.cend(), [&](const Playlist &item) {
+                        return item.id == playlist.id;
+                    });
+                    if (existing != m_playlistList.cend()) {
+                        playlist.description = existing->description;
+                        playlist.youtubeOwned = playlist.youtubeOwned || existing->youtubeOwned;
+                        playlist.youtubePrivacy = existing->youtubePrivacy;
+                        playlist.isPublic = existing->isPublic;
+                        playlist.songCount = existing->songCount;
+                    }
+                }
+                setPlaylistList(playlists);
             }
         } catch (const Cancelled &) {
         } catch (const SpotifyError &error) {
@@ -1833,6 +2268,45 @@ void LibraryStore::adjustSavedSongTotal(int delta)
 
 // --- editing -------------------------------------------------------------------------------
 
+QCoro::Task<QJsonObject> LibraryStore::youtubePlaylistWrite(QJsonObject request, QString context)
+{
+    if (!m_youtubeSignedIn) {
+        m_errors->show(tr("Sign in to YouTube Music to edit playlists."));
+        co_return QJsonObject {};
+    }
+    if (m_youtubePlaylistMutating) {
+        m_errors->show(tr("Wait for the current playlist change to finish."));
+        co_return QJsonObject {};
+    }
+    m_youtubePlaylistMutating = true;
+    emit playlistViewChanged();
+    const QPointer<LibraryStore> owner(this);
+    const quint64 generation = m_youtubeGeneration;
+    QJsonObject result;
+    try {
+        result = co_await youtubePage(std::move(request));
+        if (owner && generation == m_youtubeGeneration && !result.isEmpty()) {
+            ++m_youtubePlaylistRevision;
+        }
+    } catch (const Cancelled &) {
+    } catch (const SpotifyError &error) {
+        if (owner && generation == m_youtubeGeneration) reportError(context, error.message());
+    }
+    if (!owner || generation != m_youtubeGeneration) co_return QJsonObject {};
+    m_youtubePlaylistMutating = false;
+    emit playlistViewChanged();
+    co_return result;
+}
+
+void LibraryStore::reloadEditedYoutubePlaylist(const Playlist &playlist)
+{
+    m_openedPlaylists.remove(playlist.id);
+    if (selectedPlaylistId() != playlist.id) return;
+    m_youtubePlaylistOrderComplete = false;
+    emit playlistViewChanged();
+    detach(runPlaylistLoad(playlist, m_songLoad.renew()));
+}
+
 void LibraryStore::adjustPlaylistSongCount(const QString &id, int delta)
 {
     QList<Playlist> playlists = m_playlistList;
@@ -1861,6 +2335,16 @@ void LibraryStore::addToPlaylist(const Song &song, const Playlist &playlist)
 
 QCoro::Task<> LibraryStore::runAdd(Song song, Playlist playlist)
 {
+    if (playlist.isYoutubeMusic()) {
+        if (!canEditPlaylist(playlist) || !song.isYoutubeMusic()) co_return;
+        const QJsonObject result = co_await youtubePlaylistWrite({
+            {QStringLiteral("operation"), QStringLiteral("playlistAdd")},
+            {QStringLiteral("id"), playlist.id},
+            {QStringLiteral("videoId"), song.uri},
+        }, tr("Adding to playlist"));
+        if (result.value(QStringLiteral("updated")).toBool()) reloadEditedYoutubePlaylist(playlist);
+        co_return;
+    }
     if (!m_session->hasFullLibraryAccess()) {
         m_errors->show(kReconnectToEdit);
         co_return;
@@ -1913,6 +2397,21 @@ void LibraryStore::removeFromLocalPlaylist(const Song &song, const Playlist &pla
 
 QCoro::Task<> LibraryStore::runRemove(Song song, Playlist playlist)
 {
+    if (playlist.isYoutubeMusic()) {
+        if (!canEditPlaylist(playlist) || selectedPlaylistId() != playlist.id) co_return;
+        const auto occurrence = std::find_if(m_songs.cbegin(), m_songs.cend(), [&](const Song &item) {
+            return item.isSameInstance(song) && item.uri == song.uri && item.hasPlaylistOccurrence();
+        });
+        if (occurrence == m_songs.cend()) co_return;
+        const QJsonObject result = co_await youtubePlaylistWrite({
+            {QStringLiteral("operation"), QStringLiteral("playlistRemove")},
+            {QStringLiteral("id"), playlist.id},
+            {QStringLiteral("videoId"), occurrence->uri},
+            {QStringLiteral("occurrence"), occurrence->playlistItemId},
+        }, tr("Removing from playlist"));
+        if (result.value(QStringLiteral("updated")).toBool()) reloadEditedYoutubePlaylist(playlist);
+        co_return;
+    }
     if (!m_session->hasFullLibraryAccess()) {
         m_errors->show(kReconnectToEdit);
         co_return;
@@ -1959,6 +2458,18 @@ void LibraryStore::moveSongs(int from, int count, int to)
     // a playlist made here is the person's own, and spotify has no say in it
     const Playlist playlist = selectedPlaylist();
     const bool local = playlist.isLocal();
+    if (playlist.isYoutubeMusic()) {
+        if (!canReorderPlaylist() || count != 1 || from < 0 || from >= m_songs.size()
+            || to < 0 || to > m_songs.size() || from == to || from + 1 == to) return;
+        QJsonObject request {
+            {QStringLiteral("operation"), QStringLiteral("playlistMove")},
+            {QStringLiteral("id"), playlist.id},
+            {QStringLiteral("occurrence"), m_songs.at(from).playlistItemId},
+        };
+        if (to < m_songs.size()) request.insert(QStringLiteral("before"), m_songs.at(to).playlistItemId);
+        detach(runYoutubePlaylistMove(playlist, std::move(request)));
+        return;
+    }
     if (!local && !m_session->hasFullLibraryAccess()) {
         m_errors->show(kReconnectToEdit);
         return;
@@ -2012,6 +2523,12 @@ void LibraryStore::moveSongs(int from, int count, int to)
         return;
     }
     detach(runMove(playlist, from, count, to, previous, reordered));
+}
+
+QCoro::Task<> LibraryStore::runYoutubePlaylistMove(Playlist playlist, QJsonObject request)
+{
+    const auto result = co_await youtubePlaylistWrite(std::move(request), tr("Reordering playlist"));
+    if (result.value(QStringLiteral("updated")).toBool()) reloadEditedYoutubePlaylist(playlist);
 }
 
 QCoro::Task<> LibraryStore::runMove(Playlist playlist, int from, int count, int to, QList<Song> previous, QList<Song> reordered)
@@ -2075,6 +2592,27 @@ void LibraryStore::deleteLocalPlaylist(const Playlist &playlist)
 
 QCoro::Task<> LibraryStore::runDelete(Playlist playlist)
 {
+    if (playlist.isYoutubeMusic()) {
+        if (!canEditPlaylist(playlist)) co_return;
+        const auto result = co_await youtubePlaylistWrite({
+            {QStringLiteral("operation"), QStringLiteral("playlistDelete")},
+            {QStringLiteral("id"), playlist.id},
+        }, tr("Deleting playlist"));
+        if (result.value(QStringLiteral("updated")).toBool()) {
+            m_history.removeIf([&](const Destination &entry) {
+                return entry.page == Page::Playlist && entry.playlistId == playlist.id;
+            });
+            const bool leaving = selectedPlaylistId() == playlist.id;
+            if (leaving) cancelDetailLoads();
+            removeDeletedPlaylist(playlist);
+            // Navigating away may have recorded the deleted destination.
+            if (leaving && !m_history.isEmpty() && m_history.last().playlistId == playlist.id) {
+                m_history.removeLast();
+                emit destinationChanged();
+            }
+        }
+        co_return;
+    }
     if (!m_session->hasFullLibraryAccess()) {
         m_errors->show(kReconnectToEdit);
         co_return;
@@ -2093,6 +2631,11 @@ QCoro::Task<> LibraryStore::runDelete(Playlist playlist)
         co_return;
     }
 
+    removeDeletedPlaylist(playlist);
+}
+
+void LibraryStore::removeDeletedPlaylist(const Playlist &playlist)
+{
     QList<Playlist> playlists = m_playlistList;
     playlists.removeIf([&](const Playlist &item) { return item.id == playlist.id; });
     if (m_pinnedIds.remove(playlist.id)) {
@@ -2115,6 +2658,68 @@ void LibraryStore::savePlaylist(bool isNew, const QString &name, const QString &
                                 const QByteArray &coverJpeg)
 {
     detach(runSave(isNew, name, description, isPublic, coverJpeg));
+}
+
+void LibraryStore::saveYoutubePlaylist(bool isNew, const Playlist &playlist, const QString &name,
+                                      const QString &description, const QString &privacy)
+{
+    const Playlist selected = selectedPlaylist();
+    if (!isNew && (selected.id != playlist.id || !selected.isYoutubeMusic() || !canEditPlaylist(selected))) {
+        emit playlistSaveFinished(false);
+        return;
+    }
+    if (!m_youtubeMusic || m_savingPlaylist) return;
+    detach(runSaveYoutubePlaylist(isNew, selected, name, description, privacy));
+}
+
+QCoro::Task<> LibraryStore::runSaveYoutubePlaylist(bool isNew, Playlist target, QString name,
+                                                 QString description, QString privacy)
+{
+    setLoading(m_savingPlaylist, true);
+    const QPointer<LibraryStore> owner(this);
+    const quint64 generation = m_youtubeGeneration;
+    QJsonObject request {
+        {QStringLiteral("operation"), isNew ? QStringLiteral("playlistCreate") : QStringLiteral("playlistUpdate")},
+        {QStringLiteral("title"), name.trimmed()},
+        {QStringLiteral("description"), description.trimmed()},
+    };
+    if (!isNew) request.insert(QStringLiteral("id"), target.id);
+    if (!privacy.isEmpty() && (isNew || privacy != target.youtubePrivacy)) {
+        request.insert(QStringLiteral("privacy"), privacy);
+    }
+    const auto result = co_await youtubePlaylistWrite(std::move(request),
+        isNew ? tr("Creating playlist") : tr("Updating playlist"));
+    if (!owner || generation != m_youtubeGeneration) co_return;
+
+    const QString id = result.value(QStringLiteral("playlistId")).toString();
+    const bool ok = isNew ? !id.isEmpty() : result.value(QStringLiteral("updated")).toBool();
+    if (ok) {
+        if (isNew) {
+            target = Playlist {};
+            target.id = id;
+            target.uri = QStringLiteral("youtube:playlist:") + id;
+            target.ownerName = QStringLiteral("YouTube Music");
+            target.youtubeOwned = true;
+            if (privacy.isEmpty()) privacy = QStringLiteral("PRIVATE");
+        }
+        target.name = name.trimmed();
+        target.description = description.trimmed();
+        if (!privacy.isEmpty()) {
+            target.youtubePrivacy = privacy;
+            target.isPublic = privacy == QLatin1StringView("PUBLIC");
+        }
+        QList<Playlist> playlists = m_playlistList;
+        const auto existing = std::find_if(playlists.begin(), playlists.end(), [&](const Playlist &item) {
+            return item.id == target.id;
+        });
+        if (existing != playlists.end()) *existing = target;
+        else if (isNew) playlists.prepend(target);
+        if (selectedPlaylistId() == target.id) m_destination.playlist = target;
+        setPlaylistList(playlists);
+        if (isNew) selectPlaylist(target);
+    }
+    setLoading(m_savingPlaylist, false);
+    emit playlistSaveFinished(ok);
 }
 
 void LibraryStore::saveLocalPlaylist(bool isNew, const QString &name, const QString &description,

@@ -30,6 +30,7 @@
 #include <QPointer>
 #include <QObject>
 #include <QSet>
+#include <QStringList>
 #include <QtQml/qqmlregistration.h>
 
 #include <optional>
@@ -103,8 +104,8 @@ class LibraryStore : public QObject {
     Q_PROPERTY(QString selectedPlaylistId READ selectedPlaylistId NOTIFY destinationChanged FINAL)
     Q_PROPERTY(swiftify::Playlist selectedPlaylist READ selectedPlaylist NOTIFY selectedPlaylistChanged FINAL)
     Q_PROPERTY(bool selectedPlaylistEditable READ isSelectedPlaylistEditable NOTIFY selectedPlaylistChanged FINAL)
-    Q_PROPERTY(swiftify::Album currentAlbum READ currentAlbum NOTIFY destinationChanged FINAL)
-    Q_PROPERTY(swiftify::Artist currentArtist READ currentArtist NOTIFY destinationChanged FINAL)
+    Q_PROPERTY(swiftify::Album currentAlbum READ currentAlbum NOTIFY browseDetailsChanged FINAL)
+    Q_PROPERTY(swiftify::Artist currentArtist READ currentArtist NOTIFY browseDetailsChanged FINAL)
     Q_PROPERTY(bool canGoBack READ canGoBack NOTIFY destinationChanged FINAL)
     /// how many destinations back goes through; the page host keeps one
     /// page for each, so going back shows the page as it was left
@@ -127,6 +128,7 @@ class LibraryStore : public QObject {
     Q_PROPERTY(bool canReorderPlaylist READ canReorderPlaylist NOTIFY playlistViewChanged FINAL)
 
     Q_PROPERTY(bool youtubeMusic READ youtubeMusic CONSTANT FINAL)
+    Q_PROPERTY(bool youtubeHomeHasMore READ youtubeHomeHasMore NOTIFY youtubeHomePagingChanged FINAL)
     Q_PROPERTY(bool youtubeSignedIn READ youtubeSignedIn NOTIFY youtubeAccountChanged FINAL)
     Q_PROPERTY(bool likedView READ likedView NOTIFY destinationChanged FINAL)
     Q_PROPERTY(swiftify::SongListModel *likedSongs READ likedSongs CONSTANT FINAL)
@@ -143,6 +145,12 @@ class LibraryStore : public QObject {
 
     Q_PROPERTY(QString searchQuery READ searchQuery WRITE setSearchQuery NOTIFY searchChanged FINAL)
     Q_PROPERTY(bool searchIsCatchphrase READ searchIsCatchphrase NOTIFY searchChanged FINAL)
+    Q_PROPERTY(bool searchIsLink READ searchIsLink NOTIFY searchChanged FINAL)
+    Q_PROPERTY(SearchFilter searchFilter READ searchFilter WRITE setSearchFilter NOTIFY searchChanged FINAL)
+    Q_PROPERTY(QStringList searchSuggestions READ searchSuggestions NOTIFY searchChanged FINAL)
+    Q_PROPERTY(bool canLoadMoreSearch READ canLoadMoreSearch NOTIFY searchChanged FINAL)
+    Q_PROPERTY(bool loadingMoreSearch READ isLoadingMoreSearch NOTIFY loadingChanged FINAL)
+    Q_PROPERTY(bool searchFailed READ searchFailed NOTIFY searchChanged FINAL)
     Q_PROPERTY(swiftify::SongListModel *searchSongs READ searchSongs CONSTANT FINAL)
     Q_PROPERTY(swiftify::AlbumListModel *searchAlbums READ searchAlbums CONSTANT FINAL)
     Q_PROPERTY(swiftify::ArtistListModel *searchArtists READ searchArtists CONSTANT FINAL)
@@ -171,6 +179,8 @@ public:
     Q_ENUM(Page)
     enum class SortOrder { Playlist, Title, Artist, Album, Duration };
     Q_ENUM(SortOrder)
+    enum class SearchFilter { All, Songs, Albums, Artists, Playlists };
+    Q_ENUM(SearchFilter)
 
     LibraryStore(SpotifySession *session, Settings *settings, ErrorCenter *errors, QObject *parent = nullptr,
                  bool youtubeMusic = false);
@@ -215,9 +225,10 @@ public:
     void setPlaylistSongsForTesting(const QList<Song> &songs) { setSongs(songs); }
 
     bool youtubeMusic() const { return m_youtubeMusic; }
+    bool youtubeHomeHasMore() const { return !m_youtubeHomeCursor.isEmpty(); }
     bool youtubeSignedIn() const { return m_youtubeSignedIn; }
     bool likedView() const { return m_destination.page == Page::Songs && m_destination.liked; }
-    void setYoutubeSignedIn(bool signedIn);
+    void setYoutubeSignedIn(bool signedIn, bool explicitChange = false);
     SongListModel *likedSongs() const { return m_likedSongs; }
     SongListModel *recommendedSongs() const { return m_recommendedSongs; }
     PlaylistListModel *recommendedPlaylists() const { return m_recommendedPlaylists; }
@@ -233,6 +244,16 @@ public:
     QString searchQuery() const { return m_searchQuery; }
     void setSearchQuery(const QString &query);
     bool searchIsCatchphrase() const;
+    bool searchIsLink() const;
+    SearchFilter searchFilter() const { return m_searchFilter; }
+    void setSearchFilter(SearchFilter filter);
+    QStringList searchSuggestions() const { return m_searchSuggestions; }
+    bool canLoadMoreSearch() const { return !m_searchNextCursor.isEmpty(); }
+    bool isLoadingMoreSearch() const { return m_loadingMoreSearch; }
+    bool searchFailed() const { return m_searchFailed; }
+    Q_INVOKABLE void loadMoreSearch();
+    Q_INVOKABLE void retrySearch();
+    Q_INVOKABLE void useSearchSuggestion(const QString &suggestion);
     SongListModel *searchSongs() const { return m_searchSongs; }
     AlbumListModel *searchAlbums() const { return m_searchAlbums; }
     ArtistListModel *searchArtists() const { return m_searchArtists; }
@@ -257,9 +278,14 @@ public:
     // --- navigation ---------------------------------------------------------------
 
     Q_INVOKABLE void showHome();
+    Q_INVOKABLE void loadMoreYoutubeHome();
+    Q_INVOKABLE void refreshYoutubeHome();
     Q_INVOKABLE void showSearch();
+    Q_INVOKABLE void openYoutubeMusicLink(const QString &text);
+    Q_INVOKABLE QString selectedYoutubePlaylistLink() const;
     Q_INVOKABLE void showSavedSongs();
     Q_INVOKABLE void showLikedSongs();
+    Q_INVOKABLE void refreshYoutubeCollection();
     Q_INVOKABLE void startRadio(const swiftify::Song &song);
     Q_INVOKABLE void showPlaylists();
     Q_INVOKABLE void showPinnedPlaylists();
@@ -285,8 +311,11 @@ public:
     Q_INVOKABLE bool isSaved(const QString &uri) const { return m_savedUris.contains(uri); }
     Q_INVOKABLE void toggleSaved(const swiftify::Song &song);
     Q_INVOKABLE bool isLiked(const QString &uri) const { return m_likedUris.contains(uri); }
+    Q_INVOKABLE bool isDisliked(const QString &uri) const { return m_dislikedUris.contains(uri); }
+    Q_INVOKABLE void toggleDisliked(const swiftify::Song &song);
     Q_INVOKABLE void toggleLiked(const swiftify::Song &song);
     Q_INVOKABLE QVariantList editablePlaylists() const;
+    Q_INVOKABLE bool canEditPlaylist(const swiftify::Playlist &playlist) const;
     Q_INVOKABLE void clearSearchHistory();
     Q_INVOKABLE void retryLoadingPlaylists();
     Q_INVOKABLE void addToPlaylist(const swiftify::Song &song, const swiftify::Playlist &playlist);
@@ -300,6 +329,8 @@ public:
     /// when one is given. reports through playlistSaveFinished.
     Q_INVOKABLE void savePlaylist(bool isNew, const QString &name, const QString &description, bool isPublic,
                                   const QByteArray &coverJpeg);
+    Q_INVOKABLE void saveYoutubePlaylist(bool isNew, const swiftify::Playlist &playlist,
+                                         const QString &name, const QString &description, const QString &privacy);
     /// creates a playlist of music files on this computer, holding
     /// `firstSong` when that is one (a song, or null), or updates the open
     /// one. reports through playlistSaveFinished.
@@ -312,7 +343,9 @@ public:
 
 signals:
     void youtubeAccountChanged();
+    void youtubeHomePagingChanged();
     void destinationChanged();
+    void browseDetailsChanged();
     void selectedPlaylistChanged();
     void profileChanged();
     void pinsChanged();
@@ -325,6 +358,14 @@ signals:
     void playlistDeleted(const QString &id);
 
 private:
+    struct YoutubeRadio {
+        QString seed;
+        QString cursor;
+        quint64 queueRevision = 0;
+        QSet<QString> seenTracks;
+        QSet<QString> usedCursors;
+    };
+
     struct Destination {
         Page page = Page::Home;
         QString playlistId;
@@ -364,12 +405,18 @@ private:
     void deleteLocalPlaylist(const Playlist &playlist);
 
     QCoro::Task<QJsonObject> youtubePage(QJsonObject request, CancelToken token = {});
-    QCoro::Task<QJsonArray> youtubePages(QJsonObject request, CancelToken token = {}, int pageLimit = 0);
+    QCoro::Task<QJsonArray> youtubePages(QJsonObject request, CancelToken token = {}, int pageLimit = 0,
+                                        bool *completePlaylistOrder = nullptr);
     QList<Song> youtubeSongs(const QJsonArray &items);
-    QCoro::Task<> loadYoutubeHome(quint64 generation);
+    void clearYoutubeHomePaging();
+    QCoro::Task<> loadYoutubeHome(quint64 generation, QString continuation = {});
     QCoro::Task<> loadYoutubeCollection(bool liked);
-    QCoro::Task<> runYoutubeToggle(Song song, bool isLike, bool desired, quint64 generation);
-    QCoro::Task<> runYoutubeRadio(Song song, CancelToken token);
+    enum class YoutubeChange { Saved, Liked, Disliked };
+    void toggleYoutubeRating(const Song &song, YoutubeChange change);
+    QCoro::Task<> runYoutubeToggle(Song song, YoutubeChange change, bool desired, quint64 generation);
+    void stopYoutubeRadio();
+    void refillYoutubeRadio();
+    QCoro::Task<> runYoutubeRadio(YoutubeRadio radio, quint64 currentSongInstance, CancelToken token);
 
     QCoro::Task<> loadPlaylists();
     QCoro::Task<> loadHome();
@@ -381,15 +428,26 @@ private:
     QCoro::Task<> runPlaylistLoad(Playlist playlist, CancelToken token);
     QCoro::Task<> runAlbumLoad(Album album, CancelToken token);
     QCoro::Task<> runArtistLoad(Artist artist, CancelToken token);
-    QCoro::Task<> runSearch(QString query, CancelToken token);
+    void clearSearchResults();
+    void clearYoutubeSearchState();
+    void restartYoutubeSearch();
+    QCoro::Task<> runSearch(QString query, CancelToken token, QString continuation = {});
+    QCoro::Task<> loadSearchSuggestions(QString query, CancelToken token);
     QCoro::Task<> runToggleSaved(Song song, bool shouldSave, quint64 generation);
     QCoro::Task<> runSongNavigation(Song song, bool toAlbum);
     QCoro::Task<> runLinkNavigation(SpotifyLink link, CancelToken token);
+    QCoro::Task<> loadYoutubeLinkedTrack(QString id, CancelToken token);
     QCoro::Task<> runAdd(Song song, Playlist playlist);
     QCoro::Task<> runRemove(Song song, Playlist playlist);
     QCoro::Task<> runMove(Playlist playlist, int from, int count, int to, QList<Song> previous, QList<Song> reordered);
+    QCoro::Task<> runYoutubePlaylistMove(Playlist playlist, QJsonObject request);
     QCoro::Task<> runDelete(Playlist playlist);
     QCoro::Task<> runSave(bool isNew, QString name, QString description, bool isPublic, QByteArray coverJpeg);
+    QCoro::Task<QJsonObject> youtubePlaylistWrite(QJsonObject request, QString context);
+    void reloadEditedYoutubePlaylist(const Playlist &playlist);
+    void removeDeletedPlaylist(const Playlist &playlist);
+    QCoro::Task<> runSaveYoutubePlaylist(bool isNew, Playlist target, QString name,
+                                         QString description, QString privacy);
     QCoro::Task<bool> uploadCover(Playlist playlist, QByteArray jpeg);
     QCoro::Task<> refreshCover(Playlist playlist);
 
@@ -399,6 +457,12 @@ private:
     const bool m_youtubeMusic;
     bool m_youtubeSignedIn = false;
     quint64 m_youtubeGeneration = 0;
+    quint64 m_youtubePlaylistRevision = 0;
+    bool m_youtubePlaylistMutating = false;
+    bool m_youtubePlaylistOrderComplete = false;
+    QString m_youtubeHomeCursor;
+    QSet<QString> m_youtubeHomeCursors;
+    QSet<QString> m_youtubeHomeUris;
     QPointer<PlaybackController> m_attachedPlayer;
     LocalLibrary *m_localFiles = nullptr;
 
@@ -423,7 +487,6 @@ private:
     SongListModel *m_likedSongs;
     SongListModel *m_recommendedSongs;
     PlaylistListModel *m_recommendedPlaylists;
-    SongListModel *m_radioSongs;
     SongListModel *m_savedSongs;
     SongListModel *m_recentlyPlayed;
     ArtistListModel *m_recommendedArtists;
@@ -433,6 +496,11 @@ private:
     AlbumListModel *m_artistAlbums;
 
     QString m_searchQuery;
+    SearchFilter m_searchFilter = SearchFilter::All;
+    QStringList m_searchSuggestions;
+    QString m_searchNextCursor;
+    bool m_loadingMoreSearch = false;
+    bool m_searchFailed = false;
     SongListModel *m_searchSongs;
     AlbumListModel *m_searchAlbums;
     ArtistListModel *m_searchArtists;
@@ -441,6 +509,7 @@ private:
     SongListModel *m_searchHistoryPreview;
 
     QSet<QString> m_likedUris;
+    QSet<QString> m_dislikedUris;
     QSet<QString> m_pendingLikedUris;
     QSet<QString> m_savedUris;
     QSet<QString> m_pendingSavedUris;
@@ -469,7 +538,9 @@ private:
     TaskSlot m_songLoad;
     TaskSlot m_artistLoad;
     TaskSlot m_search;
+    TaskSlot m_searchSuggestionLoad;
     TaskSlot m_radioLoad;
+    std::optional<YoutubeRadio> m_youtubeRadio;
 };
 
 } // namespace swiftify

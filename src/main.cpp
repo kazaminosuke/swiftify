@@ -359,8 +359,8 @@ int main(int argc, char *argv[])
     LibraryStore library(&session, &settings, &errors, nullptr, youtubeMusic);
     library.attachPlayer(&player);
     if (youtubeMusic) {
-        QObject::connect(&youtubeSession, &YouTubeMusicSession::changed, &library, [&] {
-            library.setYoutubeSignedIn(youtubeSession.connected());
+        QObject::connect(&youtubeSession, &YouTubeMusicSession::sessionReplaced, &library, [&](bool explicitChange) {
+            library.setYoutubeSignedIn(youtubeSession.connected(), explicitChange);
         });
         QObject::connect(&youtubeSession, &YouTubeMusicSession::sessionReplaced,
                          &player, &PlaybackController::youtubeSessionChanged);

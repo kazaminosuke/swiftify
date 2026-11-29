@@ -21,6 +21,7 @@
 
 #include "app/ErrorCenter.h"
 #include "app/Settings.h"
+#include "library/LibraryStore.h"
 #include "library/SongListModel.h"
 #include "playback/InteractionState.h"
 #include "playback/PlaybackController.h"
@@ -43,6 +44,7 @@
 
 using namespace swiftify;
 using swiftify::testing::FakeCore;
+using swiftify::testing::PendingCall;
 
 namespace {
 
@@ -65,6 +67,22 @@ QList<Song> makeQueue(int count)
         songs.append(makeSong(QStringLiteral("song%1").arg(index)));
     }
     return songs;
+}
+
+Song youtubeSong(int index)
+{
+    Song song = makeSong(QStringLiteral("Radio %1").arg(index));
+    song.uri = QStringLiteral("youtube:track:radio%1").arg(index, 6, 10, u'0');
+    return song;
+}
+
+QString radioPage(const QList<Song> &tracks, const QString &cursor = {})
+{
+    QJsonArray items;
+    for (const Song &song : tracks) items.append(song.toJson());
+    const QJsonDocument page(QJsonObject{{QStringLiteral("items"), items},
+                                         {QStringLiteral("continuation"), cursor}});
+    return QString::fromUtf8(page.toJson(QJsonDocument::Compact));
 }
 
 } // namespace
@@ -111,6 +129,34 @@ private:
             for (int pass = 0; pass < 5; ++pass) {
                 QCoreApplication::processEvents();
             }
+        }
+    };
+
+    struct RadioRig {
+        QTemporaryDir directory;
+        Settings settings{directory.filePath(QStringLiteral("swiftify.conf"))};
+        ErrorCenter errors{nullptr};
+        QNetworkAccessManager network;
+        FakeCore core;
+        SpotifySession session{&core, nullptr, &network, &errors, nullptr, false};
+        PlaybackController player{&core, &session, &settings, &errors, nullptr, true};
+        LibraryStore library{&session, &settings, &errors, nullptr, true};
+
+        RadioRig() { library.attachPlayer(&player); }
+        ~RadioRig() { core.reset(); }
+
+        std::shared_ptr<PendingCall> takeRadio(const QString &expectedCursor = {})
+        {
+            for (qsizetype index = 0; index < core.pending.size(); ++index) {
+                const auto &call = core.pending.at(index);
+                if (call->name != QLatin1StringView("youtubeRequest")) continue;
+                const auto request = QJsonDocument::fromJson(call->argument.toUtf8()).object();
+                if (request.value(QStringLiteral("operation")).toString() != QLatin1StringView("radio")) continue;
+                if (request.value(QStringLiteral("continuation")).toString() == expectedCursor) {
+                    return core.pending.takeAt(index);
+                }
+            }
+            return nullptr;
         }
     };
 
@@ -523,6 +569,184 @@ private slots:
         // play loads it again from the start
         rig.player.resume();
         QVERIFY(rig.core.take(QStringLiteral("playFile")));
+    }
+
+    void editsUpcomingOccurrencesWithoutChangingCurrentOrHistory()
+    {
+        Rig rig;
+        auto queue = makeQueue(5);
+        queue[4].uri = queue[2].uri;
+        rig.player.play(queue[1], queue);
+        rig.finishLoading();
+
+        QVERIFY(!rig.player.canMoveQueuedSong(queue[2], -1));
+        QVERIFY(!rig.player.canMoveQueuedSong(queue[4], 1));
+        rig.player.moveQueuedSong(queue[4], -1);
+        QCOMPARE(rig.player.upNextSongs(), (QList<Song>{queue[2], queue[4], queue[3]}));
+
+        rig.player.removeQueuedSong(queue[0]);
+        rig.player.removeQueuedSong(queue[1]);
+        rig.player.removeQueuedSong(queue[4]);
+        QCOMPARE(rig.player.previouslyPlayedSongs(), (QList<Song>{queue[0]}));
+        QCOMPARE(rig.player.currentSong(), queue[1]);
+        QCOMPARE(rig.player.upNextSongs(), (QList<Song>{queue[2], queue[3]}));
+        QVERIFY(rig.player.isPlaying());
+        QVERIFY(!rig.core.take(QStringLiteral("playFile")));
+    }
+
+    void shuffleEditsItsVisibleOrderAndRemovesFromBothOrders()
+    {
+        Rig rig;
+        const auto queue = makeQueue(5);
+        rig.player.play(queue.first(), queue);
+        rig.finishLoading();
+        rig.player.toggleShuffle();
+        auto expected = rig.player.upNextSongs();
+        QCOMPARE(expected.size(), 4);
+        const Song moved = expected.last();
+        rig.player.moveQueuedSong(moved, -1);
+        expected.move(3, 2);
+        QCOMPARE(rig.player.upNextSongs(), expected);
+
+        rig.player.toggleShuffle();
+        QCOMPARE(rig.player.activeQueue(), queue);
+        rig.player.toggleShuffle();
+        rig.player.removeQueuedSong(moved);
+        QVERIFY(!rig.player.activeQueue().contains(moved));
+        rig.player.toggleShuffle();
+        auto afterRemoval = queue;
+        afterRemoval.removeOne(moved);
+        QCOMPARE(rig.player.activeQueue(), afterRemoval);
+        QCOMPARE(rig.player.currentSong(), queue.first());
+    }
+
+    void youtubeRadioInitialLoadCannotStartAfterPause()
+    {
+        RadioRig rig;
+        const Song current = makeSong(QStringLiteral("local"));
+        rig.player.playSong(current);
+        const auto playing = rig.core.take(QStringLiteral("playFile"));
+        QVERIFY(playing);
+        playing->succeed();
+        Rig::settle();
+        QVERIFY(rig.player.isPlaying());
+
+        const Song seed = youtubeSong(0);
+        rig.library.startRadio(seed);
+        const auto initial = rig.takeRadio();
+        QVERIFY(initial);
+        rig.player.pause();
+        initial->succeed(radioPage({seed}, QStringLiteral("next")));
+        Rig::settle();
+
+        QCOMPARE(rig.player.activeQueue(), (QList<Song>{current}));
+        QCOMPARE(rig.player.currentSong(), current);
+        QVERIFY(!rig.core.sounding);
+        QVERIFY(!rig.core.take(QStringLiteral("playTrack")));
+        QVERIFY(!rig.takeRadio(QStringLiteral("next")));
+    }
+
+    void youtubeRadioRefillsBeyondTwoPagesAndKeepsManualQueueItems()
+    {
+        RadioRig rig;
+        QList<Song> first;
+        for (int index = 0; index < 8; ++index) first.append(youtubeSong(index));
+        rig.library.startRadio(first.first());
+        const auto initial = rig.takeRadio();
+        QVERIFY(initial);
+        initial->succeed(radioPage(first, QStringLiteral("second")));
+        Rig::settle();
+        QCOMPARE(rig.player.activeQueue().size(), 8);
+        QVERIFY(!rig.takeRadio(QStringLiteral("second")));
+
+        rig.player.playFromQueue(rig.player.activeQueue().at(2));
+        const auto second = rig.takeRadio(QStringLiteral("second"));
+        QVERIFY(second);
+        const Song manual = makeSong(QStringLiteral("manual"));
+        rig.player.playLast(manual);
+        Song unavailable = youtubeSong(8);
+        unavailable.isPlayable = false;
+        second->succeed(radioPage({first.first(), unavailable, youtubeSong(9), youtubeSong(10)},
+                                 QStringLiteral("third")));
+        Rig::settle();
+        QCOMPARE(rig.player.activeQueue().size(), 11);
+        QCOMPARE(rig.player.activeQueue().at(8).uri, manual.uri);
+        QCOMPARE(rig.player.activeQueue().at(9).uri, youtubeSong(9).uri);
+        QVERIFY(!rig.takeRadio(QStringLiteral("third")));
+
+        rig.player.playFromQueue(rig.player.activeQueue().at(9));
+        const auto third = rig.takeRadio(QStringLiteral("third"));
+        QVERIFY(third);
+        third->succeed(radioPage({youtubeSong(11)}, QStringLiteral("third")));
+        Rig::settle();
+        QCOMPARE(rig.player.activeQueue().last().uri, youtubeSong(11).uri);
+        QVERIFY(!rig.takeRadio(QStringLiteral("third")));
+    }
+
+    void youtubeRadioIgnoresAPageAfterSwitchingToAnotherQueue()
+    {
+        RadioRig rig;
+        const Song seed = youtubeSong(0);
+        rig.library.startRadio(seed);
+        const auto initial = rig.takeRadio();
+        QVERIFY(initial);
+        initial->succeed(radioPage({seed}, QStringLiteral("second")));
+        Rig::settle();
+        const auto pending = rig.takeRadio(QStringLiteral("second"));
+        QVERIFY(pending);
+
+        const Song replacement = youtubeSong(3);
+        rig.player.playSong(replacement);
+        pending->succeed(radioPage({youtubeSong(1), youtubeSong(2)}, QStringLiteral("third")));
+        Rig::settle();
+        QCOMPARE(rig.player.activeQueue().size(), 1);
+        QCOMPARE(rig.player.activeQueue().first().uri, replacement.uri);
+        QVERIFY(!rig.takeRadio(QStringLiteral("third")));
+    }
+
+    void youtubeRadioCanContinueAfterNaturalEnd_data()
+    {
+        QTest::addColumn<bool>("paused");
+        QTest::newRow("natural end") << false;
+        QTest::newRow("explicit pause") << true;
+    }
+
+    void youtubeRadioCanContinueAfterNaturalEnd()
+    {
+        QFETCH(bool, paused);
+        RadioRig rig;
+        const Song seed = youtubeSong(0);
+        rig.library.startRadio(seed);
+        const auto initial = rig.takeRadio();
+        QVERIFY(initial);
+        initial->succeed(radioPage({seed}, QStringLiteral("next")));
+        Rig::settle();
+        const auto pending = rig.takeRadio(QStringLiteral("next"));
+        QVERIFY(pending);
+        const auto first = rig.core.take(QStringLiteral("playTrack"));
+        QVERIFY(first);
+        first->succeed();
+        Rig::settle();
+
+        rig.core.duration = 200'000;
+        rig.core.position = 199'500;
+        rig.core.endOfTrack = true;
+        QTRY_COMPARE_WITH_TIMEOUT(rig.session.status(), QStringLiteral("Finished"), 2000);
+        if (paused) rig.player.pause();
+
+        const Song next = youtubeSong(1);
+        pending->succeed(radioPage({next}));
+        Rig::settle();
+        QCOMPARE(rig.player.activeQueue().last().uri, next.uri);
+        QCOMPARE(rig.player.currentSong().uri, paused ? seed.uri : next.uri);
+        const auto continued = rig.core.take(QStringLiteral("playTrack"));
+        if (paused) {
+            QVERIFY(!continued);
+            QVERIFY(!rig.core.sounding);
+        } else {
+            QVERIFY(continued);
+            QCOMPARE(continued->argument, next.uri);
+        }
     }
 
     void aStaleEndOfTrackDoesNotSkipMidSong()

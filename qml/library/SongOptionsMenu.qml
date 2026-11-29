@@ -29,13 +29,28 @@ StyledMenu {
 
     property song song
     property bool allowsPlaylistRemoval: false
+    property bool queueActions: false
+    property bool canMoveQueueUp: false
+    property bool canMoveQueueDown: false
     readonly property bool saved: Library.savedRevision >= 0 && Library.isSaved(song.uri)
     property var editablePlaylists: []
     readonly property bool local: song.isLocalFile
+    readonly property bool canRemove: allowsPlaylistRemoval && (!song.youtubeMusic || song.playlistOccurrenceKnown)
 
     function openFor(target: song, allowsRemoval: bool) {
+        showFor(target, allowsRemoval, false)
+    }
+
+    function openForQueue(target: song) {
+        showFor(target, false, true)
+    }
+
+    function showFor(target: song, allowsRemoval: bool, fromQueue: bool) {
         song = target
         allowsPlaylistRemoval = allowsRemoval
+        queueActions = fromQueue
+        canMoveQueueUp = fromQueue && Player.canMoveQueuedSong(target, -1)
+        canMoveQueueDown = fromQueue && Player.canMoveQueuedSong(target, 1)
         editablePlaylists = target.isLocalFile ? LocalFiles.playlistChoices() : Library.editablePlaylists()
         popup()
     }
@@ -60,6 +75,14 @@ StyledMenu {
         text: liked ? qsTr("Remove Like") : qsTr("Like Song")
         symbol: "thumb_up"
         onTriggered: Library.toggleLiked(root.song)
+    }
+    StyledMenuItem {
+        readonly property bool disliked: Library.savedRevision >= 0 && Library.isDisliked(root.song.uri)
+        visible: root.song.youtubeMusic && Library.youtubeSignedIn
+        height: visible ? implicitHeight : 0
+        text: disliked ? qsTr("Remove Dislike") : qsTr("Dislike Song")
+        symbol: "thumb_down"
+        onTriggered: Library.toggleDisliked(root.song)
     }
     StyledMenuItem {
         visible: root.local
@@ -112,14 +135,41 @@ StyledMenu {
     }
     StyledMenuSeparator {}
     StyledMenuItem {
+        visible: !root.queueActions
+        height: visible ? implicitHeight : 0
         text: qsTr("Play Next")
         symbol: "queue_play_next"
         onTriggered: Player.playNext(root.song)
     }
     StyledMenuItem {
+        visible: !root.queueActions
+        height: visible ? implicitHeight : 0
         text: qsTr("Play Last")
         symbol: "playlist_add"
         onTriggered: Player.playLast(root.song)
+    }
+    StyledMenuItem {
+        visible: root.queueActions
+        height: visible ? implicitHeight : 0
+        enabled: root.canMoveQueueUp
+        text: qsTr("Move Up")
+        symbol: "arrow_upward"
+        onTriggered: Player.moveQueuedSong(root.song, -1)
+    }
+    StyledMenuItem {
+        visible: root.queueActions
+        height: visible ? implicitHeight : 0
+        enabled: root.canMoveQueueDown
+        text: qsTr("Move Down")
+        symbol: "arrow_downward"
+        onTriggered: Player.moveQueuedSong(root.song, 1)
+    }
+    StyledMenuItem {
+        visible: root.queueActions
+        height: visible ? implicitHeight : 0
+        text: qsTr("Remove from Queue")
+        symbol: "remove"
+        onTriggered: Player.removeQueuedSong(root.song)
     }
 
     StyledMenu {
@@ -159,11 +209,11 @@ StyledMenu {
     }
 
     StyledMenuSeparator {
-        visible: root.allowsPlaylistRemoval
+        visible: root.canRemove
         height: visible ? implicitHeight : 0
     }
     StyledMenuItem {
-        visible: root.allowsPlaylistRemoval
+        visible: root.canRemove
         height: visible ? implicitHeight : 0
         text: qsTr("Remove from Playlist")
         symbol: "delete"

@@ -71,6 +71,15 @@ SongListPage {
                 text: qsTr("Play")
                 enabled: root.songs.count > 0
                 onClicked: Player.playFromModel(root.songs, 0)
+            }, TextButton {
+                visible: Library.youtubeMusic && Library.youtubeSignedIn
+                iconOnly: parent ? parent.compactActions : false
+                compactSize: parent ? parent.actionSize : 48
+                implicitHeight: iconOnly ? compactSize : 48
+                symbol: "refresh"
+                text: qsTr("Refresh Library")
+                enabled: !Library.loadingSavedSongs
+                onClicked: Library.refreshYoutubeCollection()
             }
         ]
     }

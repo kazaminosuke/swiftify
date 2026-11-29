@@ -106,7 +106,7 @@ public:
     PlaybackController(PlaybackCore *core, SpotifySession *session, Settings *settings, ErrorCenter *errors,
                        QObject *parent = nullptr, bool youtubeMusic = false);
     ~PlaybackController() override;
-    void youtubeSessionChanged();
+    void youtubeSessionChanged(bool explicitChange);
 
     static PlaybackController *instance();
     static PlaybackController *create(QQmlEngine *, QJSEngine *);
@@ -137,6 +137,7 @@ public:
     /// the queue in play order, shuffled or not, for the media session
     const QList<Song> &activeQueue() const;
     int currentQueueIndex() const;
+    quint64 queueRevision() const { return m_queueRevision; }
 
     LyricsModel *lyrics() const { return m_lyricsModel; }
     bool hasLyrics() const { return m_lyrics.has_value(); }
@@ -185,6 +186,11 @@ public:
     static constexpr auto kLoadingTestUri = "swiftify:debug:loading";
     Q_INVOKABLE void playNext(const swiftify::Song &song);
     Q_INVOKABLE void playLast(const swiftify::Song &song);
+    Q_INVOKABLE bool canMoveQueuedSong(const swiftify::Song &song, int direction) const;
+    Q_INVOKABLE void moveQueuedSong(const swiftify::Song &song, int direction);
+    Q_INVOKABLE void removeQueuedSong(const swiftify::Song &song);
+    /// Extend the radio queue only while it is still the queue that requested the page.
+    void appendRadioTracks(quint64 queueRevision, const QList<Song> &tracks);
     /// songs of one's own whose files now say something else (an edit of
     /// their tags): the ones queued, playing or played take it on, each
     /// staying the occurrence it was
@@ -224,6 +230,7 @@ public:
 signals:
     void currentSongChanged();
     void playingChanged();
+    void pauseRequested();
     void loadingChanged();
     void positionChanged();
     void livePositionChanged();
@@ -245,6 +252,7 @@ signals:
     void mediaStateChanged();
 
 private:
+    qsizetype upcomingQueueIndex(const Song &song) const;
     void beginPlayback(const Song &song, const QList<Song> &queue, bool fromSearch);
     void startPlayback(const Song &song, bool recordHistory = true, bool fromSearch = false,
                        quint32 crossfadeDurationMs = 0, quint32 initialPositionMs = 0);
@@ -312,6 +320,8 @@ private:
     QList<Song> m_queue;
     QList<Song> m_shuffledQueue;
     QList<Song> m_history;
+    quint64 m_queueRevision = 0;
+    bool m_resumeQueueAtTail = false;
     std::optional<Song> m_currentSong;
     SongListModel *m_upNext;
     SongListModel *m_previouslyPlayed;

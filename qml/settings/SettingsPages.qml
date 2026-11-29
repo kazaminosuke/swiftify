@@ -603,7 +603,7 @@ Item {
                         spacing: 8
 
                         TextButton {
-                            text: YouTubeMusic.connected ? qsTr("Reconnect") : qsTr("Connect with Firefox")
+                            text: YouTubeMusic.connected ? qsTr("Switch account") : qsTr("Connect with Firefox")
                             enabled: YouTubeMusic.available && !YouTubeMusic.busy && !YouTubeMusic.connecting
                             onClicked: YouTubeMusic.connectAccount()
                         }

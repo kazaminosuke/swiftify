@@ -266,6 +266,10 @@ Item {
         placeholder: root.searching ? (Library.youtubeMusic ? qsTr("Search YouTube Music") : qsTr("Search Spotify"))
                                     : qsTr("Find in Playlist")
         text: root.searching ? Library.searchQuery : Library.playlistFilterQuery
+        onAccepted: {
+            if (root.searching && Library.searchIsLink)
+                Library.openYoutubeMusicLink(text)
+        }
         onTextChanged: {
             if (root.searching) {
                 Library.searchQuery = text;
@@ -317,6 +321,13 @@ Item {
                 text: qsTr("Add a Folder…")
                 symbol: "create_new_folder"
                 onTriggered: trackPicker.pickFolder()
+            }
+            StyledMenuItem {
+                visible: Library.youtubeMusic && !Library.selectedPlaylist.isLocal
+                height: visible ? implicitHeight : 0
+                text: qsTr("Copy Link")
+                symbol: "link"
+                onTriggered: App.copyToClipboard(Library.selectedYoutubePlaylistLink())
             }
             StyledMenuItem {
                 visible: Session.enabled && !Library.selectedPlaylist.isLocal

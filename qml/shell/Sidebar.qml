@@ -28,8 +28,9 @@ Item {
     id: root
 
     property playlist menuPlaylist
-    readonly property bool menuPlaylistEditable: menuPlaylist.isLocal || menuPlaylist.isCollaborative
-        || (Library.profileId.length > 0 && menuPlaylist.ownerId === Library.profileId)
+    readonly property bool menuPlaylistEditable: menuPlaylist.isLocal || (Library.youtubeMusic
+        ? Library.youtubeSignedIn && Library.canEditPlaylist(menuPlaylist)
+        : menuPlaylist.isCollaborative || (Library.profileId.length > 0 && menuPlaylist.ownerId === Library.profileId))
 
     function isSelected(page: int): bool {
         return Library.page === page

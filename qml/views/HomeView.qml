@@ -390,7 +390,7 @@ Flickable {
             title: qsTr("Recommended Playlists")
             symbol: "queue_music"
             iconShape: "bun"
-            model: Math.min(12, Library.recommendedPlaylists.count)
+            model: Library.recommendedPlaylists.count
             delegate: MediaCard {
                 required property int index
                 readonly property playlist playlist: Library.recommendedPlaylists.at(index)
@@ -399,6 +399,25 @@ Flickable {
                 subtitle: playlist.ownerDisplayName
                 fallbackKey: playlist.id
                 onClicked: Library.selectPlaylist(playlist)
+            }
+        }
+
+        Row {
+            x: root.margin
+            spacing: 8
+            visible: Library.youtubeMusic
+
+            TextButton {
+                text: qsTr("Refresh Home")
+                symbol: "refresh"
+                enabled: !Library.loadingHome
+                onClicked: Library.refreshYoutubeHome()
+            }
+            TextButton {
+                text: qsTr("Load more recommendations")
+                visible: Library.youtubeHomeHasMore
+                enabled: !Library.loadingHome
+                onClicked: Library.loadMoreYoutubeHome()
             }
         }
 
@@ -476,7 +495,7 @@ Flickable {
             title: qsTr("Artists in Your Rotation")
             symbol: "person"
             iconShape: "cookie12"
-            model: Math.min(10, Library.recommendedArtists.count)
+            model: Library.youtubeMusic ? Library.recommendedArtists.count : Math.min(10, Library.recommendedArtists.count)
             delegate: MediaCard {
                 required property int index
                 readonly property artist artist: Library.recommendedArtists.at(index)
@@ -497,7 +516,7 @@ Flickable {
             title: qsTr("Albums From Your Listening")
             symbol: "album"
             iconShape: "sunny"
-            model: Math.min(10, Library.recommendedAlbums.count)
+            model: Library.youtubeMusic ? Library.recommendedAlbums.count : Math.min(10, Library.recommendedAlbums.count)
             delegate: MediaCard {
                 required property int index
                 readonly property album album: Library.recommendedAlbums.at(index)

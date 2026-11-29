@@ -150,7 +150,9 @@ QtObject {
     /// what the + in the sidebar and the new-playlist tile do: an old library
     /// login has to be upgraded before it may create anything.
     function beginCreatePlaylist() {
-        if (Session.libraryNeedsAuthorizationUpgrade) {
+        if (Library.youtubeMusic && !Library.youtubeSignedIn) {
+            settingsRequested()
+        } else if (Session.libraryNeedsAuthorizationUpgrade) {
             Session.beginLibraryLogin()
         } else {
             createPlaylistRequested()

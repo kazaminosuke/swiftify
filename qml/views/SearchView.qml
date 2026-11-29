@@ -31,6 +31,8 @@ Flickable {
 
     readonly property real margin: Appearance.sizes.pageMargin
     readonly property bool empty: Library.searchQuery.trim().length === 0
+    readonly property bool youtubeQuery: Library.youtubeMusic && !empty && !Library.searchIsCatchphrase
+        && !Library.searchIsLink
 
     contentHeight: column.implicitHeight + 24 + Appearance.sizes.playerBarClearance
     boundsBehavior: Flickable.StopAtBounds
@@ -159,6 +161,86 @@ Flickable {
             }
         }
 
+        Column {
+            x: root.margin
+            width: root.width - 2 * root.margin
+            spacing: 10
+            Reveal.shown: root.youtubeQuery
+
+            Flow {
+                width: parent.width
+                spacing: 8
+
+                Repeater {
+                    model: [
+                        { title: qsTr("All Results"), filter: Library.SearchFilter.All },
+                        { title: qsTr("Songs"), filter: Library.SearchFilter.Songs },
+                        { title: qsTr("Albums"), filter: Library.SearchFilter.Albums },
+                        { title: qsTr("Artists"), filter: Library.SearchFilter.Artists },
+                        { title: qsTr("Playlists"), filter: Library.SearchFilter.Playlists }
+                    ]
+                    TextButton {
+                        required property var modelData
+                        text: modelData.title
+                        checkable: true
+                        autoExclusive: true
+                        checked: Library.searchFilter === modelData.filter
+                        variant: checked ? TextButton.Tonal : TextButton.Outlined
+                        onClicked: Library.searchFilter = modelData.filter
+                    }
+                }
+            }
+
+            Column {
+                width: parent.width
+                Reveal.shown: Library.searchSuggestions.length > 0
+
+                StyledText {
+                    text: qsTr("Search suggestions")
+                    color: Appearance.colors.onSurfaceVariant
+                }
+
+                Flow {
+                    width: parent.width
+                    spacing: 6
+
+                    Repeater {
+                        model: Library.searchSuggestions
+
+                        TextButton {
+                            id: suggestion
+                            required property string modelData
+                            text: labelMetrics.elidedText
+                            symbol: "search"
+                            variant: TextButton.Text
+                            Accessible.name: modelData
+                            onClicked: Library.useSearchSuggestion(modelData)
+
+                            TextMetrics {
+                                id: labelMetrics
+                                text: suggestion.modelData
+                                font.family: Appearance.fontFamily
+                                font.pixelSize: Appearance.fontSize.small
+                                font.weight: Font.DemiBold
+                                elide: Qt.ElideRight
+                                elideWidth: Math.max(32, root.width - 2 * root.margin - 70)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        StyledText {
+            x: root.margin
+            width: root.width - 2 * root.margin
+            topPadding: 12
+            wrapMode: Text.Wrap
+            Reveal.shown: Library.searchIsLink && !Library.hasSearchResults && !Library.searching
+            text: qsTr("Press Enter to open a YouTube Music link.")
+            color: Appearance.colors.onSurfaceVariant
+        }
+
         Item {
             width: root.width
             height: 280
@@ -179,12 +261,32 @@ Flickable {
             width: root.width
             height: 360
             Reveal.shown: !root.empty && !Library.searchIsCatchphrase && !Library.searching && !Library.hasSearchResults
+                && !Library.searchIsLink && !Library.searchFailed && !Library.canLoadMoreSearch
 
             EmptyState {
                 anchors.centerIn: parent
                 symbol: "search_off"
                 title: qsTr("No Results for “%1”").arg(Library.searchQuery.trim())
                 description: qsTr("Check the spelling or try a new search.")
+            }
+        }
+
+        Column {
+            x: root.margin
+            width: root.width - 2 * root.margin
+            spacing: 10
+            Reveal.shown: root.youtubeQuery && Library.searchFailed
+
+            StyledText {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: qsTr("Could not load search results.")
+            }
+
+            TextButton {
+                text: qsTr("Retry Search")
+                symbol: "refresh"
+                onClicked: Library.retrySearch()
             }
         }
 
@@ -275,6 +377,16 @@ Flickable {
                     onClicked: Library.selectPlaylist(playlist)
                 }
             }
+        }
+
+        TextButton {
+            x: root.margin
+            Reveal.shown: root.youtubeQuery && Library.canLoadMoreSearch
+            text: qsTr("Load More Results")
+            variant: TextButton.Tonal
+            busy: Library.loadingMoreSearch
+            enabled: !Library.searching && !busy
+            onClicked: Library.loadMoreSearch()
         }
     }
 }

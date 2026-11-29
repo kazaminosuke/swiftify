@@ -96,6 +96,7 @@ struct Song {
     Q_PROPERTY(bool isLocalFile READ isLocalFile FINAL)
     Q_PROPERTY(QString shareUrl READ shareUrl FINAL)
     Q_PROPERTY(bool youtubeMusic READ isYoutubeMusic FINAL)
+    Q_PROPERTY(bool playlistOccurrenceKnown READ hasPlaylistOccurrence FINAL)
 
 public:
     Song();
@@ -115,11 +116,15 @@ public:
     /// false when spotify will not give this account the track. the queue
     /// passes over it
     bool isPlayable = true;
+    // YouTube Music supplies a different identifier for each occurrence in a playlist.
+    // This stays with live playlist rows and is omitted from persisted song JSON.
+    QString playlistItemId;
 
     bool isValid() const { return !uri.isEmpty(); }
     /// its uri is the file's own url, file:///...
     bool isLocalFile() const { return uri.startsWith(QLatin1StringView("file:")); }
     bool isYoutubeMusic() const { return uri.startsWith(QLatin1StringView("youtube:track:")); }
+    bool hasPlaylistOccurrence() const { return !playlistItemId.isEmpty(); }
     QString localPath() const { return isLocalFile() ? QUrl(uri).toLocalFile() : QString(); }
     /// the same occurrence, not merely the same track
     bool isSameInstance(const Song &other) const { return instanceId == other.instanceId; }
@@ -157,6 +162,7 @@ struct Playlist {
     /// made on this computer from files of the person's own (LocalLibrary),
     /// not a spotify playlist
     Q_PROPERTY(bool isLocal READ isLocal FINAL)
+    Q_PROPERTY(QString youtubePrivacy MEMBER youtubePrivacy FINAL)
 
 public:
     QString id;
@@ -169,9 +175,12 @@ public:
     bool isPublic = false;
     bool isCollaborative = false;
     QString uri;
+    QString youtubePrivacy;
+    bool youtubeOwned = false;
 
     bool isValid() const { return !id.isEmpty(); }
     bool isLocal() const { return id.startsWith(QLatin1StringView("local:")); }
+    bool isYoutubeMusic() const { return uri.startsWith(QLatin1StringView("youtube:playlist:")); }
     bool operator==(const Playlist &) const = default;
     QString ownerDisplayName() const { return ownerName.isEmpty() ? QStringLiteral("Spotify") : ownerName; }
     bool canModify(const QString &currentUserId) const

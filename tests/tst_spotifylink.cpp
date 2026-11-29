@@ -18,6 +18,8 @@
 
 #include "spotify/SpotifyLink.h"
 
+#include "youtube/YouTubeMusicLink.h"
+
 #include <QTest>
 
 using namespace swiftify;
@@ -45,6 +47,46 @@ private:
     }
 
 private slots:
+    void youtubeMusicLinkOpeningAndSharing()
+    {
+        using YoutubeKind = YouTubeMusicLink::Kind;
+        const auto track = parseYouTubeMusicLink(QStringLiteral("https://youtu.be/NPdgPZ0u3zQ?si=tracking"));
+        QVERIFY(track);
+        QCOMPARE(track->kind, YoutubeKind::Track);
+        QCOMPARE(youtubeMusicShareLink(track->kind, track->id),
+                 QStringLiteral("https://music.youtube.com/watch?v=NPdgPZ0u3zQ"));
+        const auto album = parseYouTubeMusicLink(QStringLiteral("youtube:album:MPREb_example"));
+        QVERIFY(album);
+        QCOMPARE(album->kind, YoutubeKind::Album);
+        QCOMPARE(youtubeMusicShareLink(album->kind, album->id),
+                 QStringLiteral("https://music.youtube.com/browse/MPREb_example"));
+        const auto artist = parseYouTubeMusicLink(
+            QStringLiteral("https://music.youtube.com/channel/UCabcdefghijklmnopqrstuv"));
+        QVERIFY(artist);
+        QCOMPARE(artist->kind, YoutubeKind::Artist);
+        const auto playlist = parseYouTubeMusicLink(QStringLiteral("https://music.youtube.com/browse/VLPL_example"));
+        QVERIFY(playlist);
+        QCOMPARE(playlist->kind, YoutubeKind::Playlist);
+        QCOMPARE(youtubeMusicShareLink(playlist->kind, playlist->id),
+                 QStringLiteral("https://music.youtube.com/playlist?list=PL_example"));
+    }
+
+    void youtubeMusicLinkRejectsUnknownOriginsAndAmbiguousIds()
+    {
+        const QStringList invalid{
+            QStringLiteral("https://music.youtube.com.example.org/watch?v=NPdgPZ0u3zQ"),
+            QStringLiteral("https://user@music.youtube.com/watch?v=NPdgPZ0u3zQ"),
+            QStringLiteral("https://music.youtube.com:444/watch?v=NPdgPZ0u3zQ"),
+            QStringLiteral("http://music.youtube.com/watch?v=NPdgPZ0u3zQ"),
+            QStringLiteral("https://music.youtube.com/watch?v=NPdgPZ0u3zQ&v=Pk9vPMurHVo"),
+            QStringLiteral("https://music.youtube.com/watch?v=NPdgPZ0u3zQ%00"),
+            QStringLiteral("https://youtu.be/NPdgPZ0u3zQ/extra"),
+            QStringLiteral("youtube:artist:wrong-id"),
+        };
+        for (const auto &url : invalid) QVERIFY2(!parseYouTubeMusicLink(url), qPrintable(url));
+    }
+
+
     void aSpotifyUrlNamesWhatItOpens_data() { addLinkKinds(); }
 
     void aSpotifyUrlNamesWhatItOpens()
