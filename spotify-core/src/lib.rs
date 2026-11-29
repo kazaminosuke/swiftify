@@ -656,12 +656,12 @@ impl SpotifyCore {
 
     #[cfg(feature = "youtube-music")]
     async fn play_youtube_as(
-        self: &Arc<Self>, music: &youtube::YoutubeMusic, id: &str, ticket: u64, prefer_aac: bool,
-    ) -> Result<u64, String> {
-        let (media, duration, itag) = tokio::select! {
+        self: &Arc<Self>, music: &youtube::YoutubeMusic, id: &str, ticket: u64, quality: youtube::Quality,
+    ) -> Result<youtube::StreamFormat, String> {
+        let (media, duration, format) = tokio::select! {
             biased;
             _ = self.until_replaced(ticket) => return Err(SUPERSEDED.to_owned()),
-            offer = music.media(id, prefer_aac) => offer.map_err(|error| error.to_string())?,
+            offer = music.media(id, quality) => offer.map_err(|error| error.to_string())?,
         };
         let core = Arc::clone(self);
         // A cancelled coroutine also has to stop the decoder's blocking open.
@@ -679,7 +679,7 @@ impl SpotifyCore {
         if result.is_ok() {
             guard.0 = None;
         }
-        result.map(|()| itag)
+        result.map(|()| format)
     }
 
     #[cfg(feature = "youtube-music")]

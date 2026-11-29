@@ -71,7 +71,50 @@ pub(super) fn track_id(uri: &str) -> Option<&str> {
 struct ResolvedMedia {
     provider: HttpAudio,
     duration: u64,
-    itag: u64,
+    format: StreamFormat,
+}
+
+/// Which offered audio format to prefer. The service decides what it offers;
+/// the choice only orders the formats Swiftify can decode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Quality {
+    /// Opus 774 (Premium), then AAC 141, Opus 251, AAC 140, Opus 250/249
+    Auto,
+    /// AAC 141, Opus 774, AAC 140, Opus 251/250/249
+    Aac,
+    /// the smallest stream: Opus 249/250, AAC 140, then larger ones
+    Low,
+}
+
+impl Quality {
+    pub(super) fn from_code(code: u32) -> Self {
+        match code {
+            1 => Self::Aac,
+            2 => Self::Low,
+            _ => Self::Auto,
+        }
+    }
+
+    fn ladder(self) -> [u64; 6] {
+        match self {
+            Self::Auto => [774, 141, 251, 140, 250, 249],
+            Self::Aac => [141, 774, 140, 251, 250, 249],
+            Self::Low => [249, 250, 140, 251, 141, 774],
+        }
+    }
+}
+
+/// The format a track is actually streamed in, as the service described it.
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct StreamFormat {
+    pub(super) itag: u64,
+    pub(super) codec: &'static str,
+    pub(super) container: &'static str,
+    /// average bits per second, falling back to the peak the offer lists
+    pub(super) bitrate: u64,
+    pub(super) sample_rate: u64,
+    pub(super) channels: u64,
 }
 
 struct WarmMedia {
@@ -161,7 +204,7 @@ impl YoutubeMusic {
             _ = generation.wait_for(|active| *active != ticket) => return,
             _ = sessions.changed() => return,
             result = async {
-                let resolved = self.resolve_media(&session, &id, false).await?;
+                let resolved = self.resolve_media(&session, &id, Quality::Auto).await?;
                 tokio::task::spawn_blocking(move || {
                     resolved.provider.prebuffer(&input).map_err(|error| match error.kind() {
                         std::io::ErrorKind::PermissionDenied => YoutubeError::Denied,
@@ -187,8 +230,8 @@ impl YoutubeMusic {
     pub(super) async fn media(
         &self,
         video_id: &str,
-        prefer_aac: bool,
-    ) -> Result<(PlaybackMedia, u64, u64), YoutubeError> {
+        quality: Quality,
+    ) -> Result<(PlaybackMedia, u64, StreamFormat), YoutubeError> {
         let mut sessions = self.sessions.subscribe();
         let active = sessions.borrow_and_update().clone();
         let ready = {
@@ -196,7 +239,8 @@ impl YoutubeMusic {
             let found = warm.take().filter(|item| {
                 item.id == video_id
                     && (matches!(item.result, Err(YoutubeError::Denied))
-                        || (!prefer_aac && item.loaded.elapsed() < Duration::from_secs(600)))
+                        || (quality == Quality::Auto
+                            && item.loaded.elapsed() < Duration::from_secs(600)))
             });
             self.prefetch_generation
                 .send_modify(|generation| *generation = generation.wrapping_add(1));
@@ -208,7 +252,7 @@ impl YoutubeMusic {
             tokio::select! {
                 biased;
                 _ = sessions.changed() => return Err(YoutubeError::Credentials),
-                result = self.resolve_media(&active, video_id, prefer_aac) => result?,
+                result = self.resolve_media(&active, video_id, quality) => result?,
             }
         };
         if sessions.has_changed().unwrap_or(true) {
@@ -217,7 +261,7 @@ impl YoutubeMusic {
         Ok((
             PlaybackMedia::Provider(Arc::new(resolved.provider)),
             resolved.duration,
-            resolved.itag,
+            resolved.format,
         ))
     }
 
@@ -225,7 +269,7 @@ impl YoutubeMusic {
         &self,
         session: &Session,
         video_id: &str,
-        prefer_aac: bool,
+        quality: Quality,
     ) -> Result<ResolvedMedia, YoutubeError> {
         if !is_video_id(video_id) {
             return Err(YoutubeError::InvalidRequest);
@@ -272,12 +316,8 @@ impl YoutubeMusic {
             .ok_or(YoutubeError::Unavailable)?;
         // Preserve the service's quality ladder. Match the decoder and the MIME
         // offer together, so an unknown container is never treated as AAC.
-        let order = if prefer_aac {
-            [141, 774, 140, 251, 250, 249]
-        } else {
-            [774, 141, 251, 140, 250, 249]
-        };
-        let offer = order
+        let offer = quality
+            .ladder()
             .into_iter()
             .find_map(|itag| offers.iter().find_map(|row| Offer::from_row(row, itag)))
             .ok_or(YoutubeError::Unavailable)?;
@@ -291,10 +331,11 @@ impl YoutubeMusic {
             offer.index,
         )
         .map_err(|_| YoutubeError::Response)?;
+        let format = offer.format();
         Ok(ResolvedMedia {
             provider: media,
             duration: offer.duration,
-            itag: offer.itag,
+            format,
         })
     }
 
@@ -383,6 +424,27 @@ struct Offer<'a> {
     length: u64,
     duration: u64,
     index: Option<(u64, u64)>,
+}
+
+impl Offer<'_> {
+    fn format(&self) -> StreamFormat {
+        let m4a = self.extension == "m4a";
+        StreamFormat {
+            itag: self.itag,
+            codec: if m4a { "AAC" } else { "Opus" },
+            container: if m4a { "MP4" } else { "WebM" },
+            bitrate: decimal(self.row.get("averageBitrate"))
+                .or_else(|| decimal(self.row.get("bitrate")))
+                .filter(|bits| *bits < 10_000_000)
+                .unwrap_or(0),
+            sample_rate: decimal(self.row.get("audioSampleRate"))
+                .filter(|rate| *rate <= 384_000)
+                .unwrap_or(0),
+            channels: decimal(self.row.get("audioChannels"))
+                .filter(|channels| *channels <= 8)
+                .unwrap_or(0),
+        }
+    }
 }
 
 fn decimal(value: Option<&Value>) -> Option<u64> {

@@ -132,6 +132,7 @@ fn sensitive_header(value: &str) -> Result<HeaderValue, YoutubeError> {
 pub(super) struct Transport {
     pub(super) client: Client,
     pub(super) lrclib_retry_after: Mutex<Option<Instant>>,
+    pub(super) kugou_retry_after: Mutex<Option<Instant>>,
     bundle: Mutex<Option<(Url, Arc<Bundle>)>>,
     timestamp: regex::Regex,
 }
@@ -166,6 +167,7 @@ impl Transport {
         Ok(Self {
             client,
             lrclib_retry_after: Mutex::new(None),
+            kugou_retry_after: Mutex::new(None),
             timestamp,
             bundle: Mutex::new(None),
         })
@@ -402,6 +404,9 @@ impl Session {
                 | "like/dislike"
                 | "like/removelike"
                 | "feedback"
+                | "subscription/subscribe"
+                | "subscription/unsubscribe"
+                | "account/account_menu"
         ) && (self.auth.is_none() || anonymous_mobile_lyrics)
         {
             return Err(YoutubeError::Unavailable);
@@ -418,6 +423,8 @@ impl Session {
                 | "like/removelike"
                 | "feedback"
                 | "account/account_menu"
+                | "subscription/subscribe"
+                | "subscription/unsubscribe"
                 | "playlist/create"
                 | "playlist/delete"
                 | "browse/edit_playlist"

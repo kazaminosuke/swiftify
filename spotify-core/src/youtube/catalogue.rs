@@ -6,6 +6,7 @@
 // Copyright (c) 2026 sigma67 (MIT).
 
 use super::{Session, YoutubeError, is_video_id};
+mod collection;
 mod playlist;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -183,6 +184,8 @@ struct Song {
     saved: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     playlist_item_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    history_token: Option<String>,
 }
 
 impl Song {
@@ -204,6 +207,7 @@ impl Song {
             disliked: None,
             saved: None,
             playlist_item_id: None,
+            history_token: None,
         })
     }
 
@@ -538,6 +542,10 @@ fn history_song(row: HistoryItem) -> Option<Song> {
             song.saved = row
                 .library_management
                 .map(|item| item.status == LibraryStatus::InLibrary);
+            let token = row.feedback_token_remove.get_raw();
+            if !token.is_empty() && token.len() <= 4096 && token.bytes().all(|ch| ch.is_ascii_graphic()) {
+                song.history_token = Some(token.to_owned());
+            }
             Some(song)
         }
         HistoryItem::Video(row) => {
@@ -835,43 +843,93 @@ impl Session {
             .into_iter()
             .filter_map(|row| album_song(id, &album.title, &album.artists, cover.as_deref(), row))
             .collect();
-        Ok(json!({
+        let mut result = json!({
             "id": id, "title": album.title, "description": album.description,
-            "artworkURL": cover, "artists": artist_links(&album.artists), "items": items
-        }))
+            "artworkURL": cover, "artists": artist_links(&album.artists), "items": items,
+            "year": album.year,
+            "category": match album.category {
+                ytmapi_rs::common::AlbumType::Single => "single",
+                ytmapi_rs::common::AlbumType::EP => "ep",
+                _ => "album",
+            },
+        });
+        if self.is_authenticated() && album.audio_playlist_id.is_some() {
+            result["saved"] = Value::Bool(album.library_status == LibraryStatus::InLibrary);
+        }
+        Ok(result)
     }
 
     async fn catalogue_artist(&self, id: &str) -> Result<Value, YoutubeError> {
         let artist = self
             .catalogue_query(&GetArtistQuery::new(ArtistChannelID::from_raw(id)))
             .await?;
+        let songs_playlist = artist
+            .top_releases
+            .songs
+            .as_ref()
+            .map(|shelf| shelf.browse_id.get_raw().to_owned())
+            .filter(|id| valid_id(id));
         let songs = artist
             .top_releases
             .songs
             .into_iter()
             .flat_map(|shelf| shelf.results);
+        // The full discography is a separate browse; keep the opaque parameters
+        // the artist page offers so the client can ask for it on demand.
+        let more = |shelf: &Option<ytmapi_rs::parse::GetArtistAlbums>| {
+            shelf.as_ref().and_then(|shelf| {
+                let params = shelf.params.as_ref()?.get_raw();
+                (!params.is_empty() && params.len() <= 4096 && params.bytes().all(|ch| ch.is_ascii_graphic()))
+                    .then(|| params.to_owned())
+            })
+        };
+        let albums_params = more(&artist.top_releases.albums);
+        let singles_params = more(&artist.top_releases.singles);
+        let card = |kind: &'static str| {
+            move |row: ytmapi_rs::parse::AlbumResult| {
+                let id = row.album_id.get_raw().to_owned();
+                valid_id(&id).then(|| {
+                    json!({
+                        "kind": "album", "id": id, "uri": format!("youtube:album:{id}"),
+                        "name": row.title, "artworkURL": thumbnail(&row.thumbnails),
+                        "releaseDate": row.year, "category": kind,
+                    })
+                })
+            }
+        };
         let albums = artist
             .top_releases
             .albums
             .into_iter()
-            .chain(artist.top_releases.singles)
             .flat_map(|shelf| shelf.results)
-            .filter_map(|row| {
-                let id = row.album_id.get_raw();
-                valid_id(id).then(|| {
-                    json!({
-                        "kind": "album", "id": id, "uri": format!("youtube:album:{id}"),
-                        "name": row.title, "artworkURL": thumbnail(&row.thumbnails),
-                    })
-                })
-            })
+            .filter_map(card("album"))
+            .chain(
+                artist
+                    .top_releases
+                    .singles
+                    .into_iter()
+                    .flat_map(|shelf| shelf.results)
+                    .filter_map(card("single")),
+            )
             .collect::<Vec<_>>();
-        Ok(json!({
+        let channel = artist.channel_id.get_raw();
+        let mut result = json!({
             "id": id, "title": artist.name, "description": artist.description,
             "artworkURL": thumbnail(&artist.thumbnails),
             "items": songs.filter_map(artist_song).collect::<Vec<_>>(),
             "albums": albums,
-        }))
+            "subscribers": artist.subscribers,
+            "songsPlaylistID": songs_playlist,
+            "albumsParams": albums_params,
+            "singlesParams": singles_params,
+        });
+        if valid_id(channel) {
+            result["channelID"] = channel.into();
+        }
+        if self.is_authenticated() {
+            result["subscribed"] = Value::Bool(artist.subscribed);
+        }
+        Ok(result)
     }
 
     async fn catalogue_playlist(
@@ -1036,6 +1094,9 @@ impl Session {
             .get("operation")
             .and_then(Value::as_str)
             .ok_or(YoutubeError::InvalidRequest)?;
+        if collection::operation(operation) {
+            return self.catalogue_collection(operation, &request).await;
+        }
         let continuation = request_cursor(&request)?;
         if playlist::write_operation(operation) {
             if continuation.is_some() {

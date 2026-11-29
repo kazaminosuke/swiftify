@@ -406,7 +406,7 @@ async_call!(
 pub unsafe extern "C" fn swiftify_core_play_track(
     core: *const SwiftifyCore, request_id: u64, uri: *const c_char,
 ) {
-    unsafe { play_track(core, request_id, uri, false, false) }
+    unsafe { play_track(core, request_id, uri, PlayAnswer::Nothing) }
 }
 
 /// Plays a YouTube Music track, optionally preferring AAC at the highest offered quality.
@@ -417,11 +417,33 @@ pub unsafe extern "C" fn swiftify_core_play_track(
 pub unsafe extern "C" fn swiftify_core_youtube_play_track(
     core: *const SwiftifyCore, request_id: u64, uri: *const c_char, prefer_aac: bool,
 ) {
-    unsafe { play_track(core, request_id, uri, prefer_aac, true) }
+    let quality = if prefer_aac { youtube::Quality::Aac } else { youtube::Quality::Auto };
+    unsafe { play_track(core, request_id, uri, PlayAnswer::Itag(quality)) }
+}
+
+/// Plays a YouTube Music track with a format preference: 0 automatic (highest
+/// offered, Opus first), 1 AAC first, 2 smallest stream. The completion payload
+/// is JSON describing the format that is streamed: itag, codec, container,
+/// bitrate (bits per second), sampleRate and channels.
+///
+/// # Safety
+/// `core` is null or live; `uri` is null or a valid nul-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_youtube_play(
+    core: *const SwiftifyCore, request_id: u64, uri: *const c_char, quality: u32,
+) {
+    unsafe { play_track(core, request_id, uri, PlayAnswer::Format(youtube::Quality::from_code(quality))) }
+}
+
+#[derive(Clone, Copy)]
+enum PlayAnswer {
+    Nothing,
+    Itag(youtube::Quality),
+    Format(youtube::Quality),
 }
 
 unsafe fn play_track(
-    core: *const SwiftifyCore, request_id: u64, uri: *const c_char, prefer_aac: bool, youtube_only: bool,
+    core: *const SwiftifyCore, request_id: u64, uri: *const c_char, answer: PlayAnswer,
 ) {
     let Some(handle) = (unsafe { handle(core) }) else { return };
     let uri = match unsafe { read_str(uri) } {
@@ -431,11 +453,19 @@ unsafe fn play_track(
     let music = handle.music.clone();
     let ticket = handle.core.begin_playback_request();
     handle.spawn(request_id, move |core| async move {
-        if youtube_only || uri.starts_with("youtube:") {
+        if !matches!(answer, PlayAnswer::Nothing) || uri.starts_with("youtube:") {
             let video_id = youtube::track_id(&uri).ok_or_else(|| youtube::YoutubeError::InvalidRequest.to_string())?;
             let music = music.ok_or_else(|| youtube::YoutubeError::Network.to_string())?;
-            let itag = core.play_youtube_as(&music, video_id, ticket, prefer_aac).await?;
-            Ok(if youtube_only { itag.to_string() } else { String::new() })
+            let quality = match answer {
+                PlayAnswer::Itag(quality) | PlayAnswer::Format(quality) => quality,
+                PlayAnswer::Nothing => youtube::Quality::Auto,
+            };
+            let format = core.play_youtube_as(&music, video_id, ticket, quality).await?;
+            Ok(match answer {
+                PlayAnswer::Nothing => String::new(),
+                PlayAnswer::Itag(_) => format.itag.to_string(),
+                PlayAnswer::Format(_) => serde_json::to_string(&format).map_err(|error| error.to_string())?,
+            })
         } else {
             if let Some(music) = music { music.begin_prefetch(); }
             core.play_track_as(uri, ticket).await?;
