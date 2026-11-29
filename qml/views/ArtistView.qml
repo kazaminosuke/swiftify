@@ -77,6 +77,18 @@ Flickable {
                     text: qsTr("Play")
                     enabled: Library.artistTopSongs.count > 0
                     onClicked: Player.playFromModel(Library.artistTopSongs, 0)
+                },
+                TextButton {
+                    visible: Library.youtubeSignedIn && Library.currentArtistSubscribeKnown
+                    iconOnly: parent ? parent.compactActions : false
+                    compactSize: parent ? parent.actionSize : 48
+                    implicitHeight: iconOnly ? compactSize : 48
+                    variant: Library.currentArtistSubscribed ? TextButton.Outlined : TextButton.Tonal
+                    symbol: Library.currentArtistSubscribed ? "how_to_reg" : "person_add"
+                    text: Library.currentArtistSubscribed ? qsTr("Subscribed") : qsTr("Subscribe")
+                    busy: Library.collectionBusy
+                    enabled: !Library.collectionBusy
+                    onClicked: Library.toggleCurrentArtistSubscribed()
                 }
             ]
         }
@@ -118,6 +130,14 @@ Flickable {
             }
         }
 
+        TextButton {
+            x: root.margin
+            visible: Library.currentArtistHasAllSongs && Library.artistTopSongs.count > 0
+            variant: TextButton.Text
+            symbol: "playlist_play"
+            text: qsTr("All Songs")
+            onClicked: Library.showArtistAllSongs()
+        }
         TitleText {
             x: root.margin
             Reveal.shown: !Library.loadingArtist
@@ -170,6 +190,20 @@ Flickable {
                         }
                     }
                 }
+            }
+        }
+        Item {
+            width: root.width
+            height: 64
+            visible: Library.currentArtistHasMoreReleases || Library.loadingArtistReleases
+            TextButton {
+                anchors.centerIn: parent
+                variant: TextButton.Tonal
+                symbol: "unfold_more"
+                text: qsTr("Show All Releases")
+                busy: Library.loadingArtistReleases
+                enabled: !Library.loadingArtistReleases
+                onClicked: Library.loadAllArtistReleases()
             }
         }
     }

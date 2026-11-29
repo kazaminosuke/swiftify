@@ -53,6 +53,9 @@ Item {
         case Library.Page.LocalFiles: return localFilesPage
         case Library.Page.LocalTracks: return localTracksPage
         case Library.Page.Stats: return statsPage
+        case Library.Page.Albums: return albumsPage
+        case Library.Page.Artists: return artistsPage
+        case Library.Page.History: return historyPage
         default: return homePage
         }
     }
@@ -226,4 +229,7 @@ Item {
     Component { id: localFilesPage; LocalFilesView {} }
     Component { id: localTracksPage; LocalTracksView {} }
     Component { id: statsPage; StatsView {} }
+    Component { id: albumsPage; CollectionGridView {} }
+    Component { id: artistsPage; CollectionGridView { artists: true } }
+    Component { id: historyPage; HistoryView {} }
 }

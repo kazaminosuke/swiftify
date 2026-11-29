@@ -30,7 +30,10 @@ GridView {
     property bool pinnedOnly: false
     property bool local: false
     readonly property PlaylistListModel source: local ? LocalFiles.playlists
-                                                : pinnedOnly ? Library.pinnedPlaylists : Library.playlists
+                                                : pinnedOnly ? Library.pinnedPlaylists
+                                                : Library.youtubeMusic ? Library.displayedPlaylists : Library.playlists
+    /// the library's own list filters and sorts like Albums and Artists
+    readonly property bool showsTools: !local && !pinnedOnly && Library.youtubeMusic && Library.youtubeSignedIn
     /// the tiles ahead of the playlists: a new playlist's, then local tracks'
     readonly property int leading: pinnedOnly ? 0 : (local ? 2 : 1)
     readonly property real margin: Appearance.sizes.pageMargin
@@ -61,7 +64,7 @@ GridView {
 
     header: Item {
         width: root.available
-        height: 64
+        height: root.showsTools ? 120 : 64
         // under the tiles, which the grid puts at 1: its stickers reach down
         // behind the first row
         z: 0.5
@@ -75,9 +78,33 @@ GridView {
             maximumSize: 150
         }
 
+        Loader {
+            x: 10
+            y: 72
+            width: parent.width - 20
+            active: root.showsTools
+            sourceComponent: Flow {
+                spacing: 12
+                OutlinedTextField {
+                    width: Math.min(320, parent.width)
+                    placeholder: qsTr("Filter playlists")
+                    text: Library.collectionFilter
+                    onTextEdited: Library.collectionFilter = text
+                }
+                SegmentedControl {
+                    currentIndex: Library.collectionSort
+                    segments: [
+                        Segment { text: qsTr("Recently Added"); symbol: "history" },
+                        Segment { text: qsTr("Title"); symbol: "sort_by_alpha" },
+                        Segment { text: qsTr("Owner"); symbol: "person" }
+                    ]
+                    onActivated: (index) => Library.collectionSort = index
+                }
+            }
+        }
         TitleText {
             x: 10
-            anchors.verticalCenter: parent.verticalCenter
+            y: 32 - height / 2
             text: root.local ? qsTr("Local Files") : root.pinnedOnly ? qsTr("Pinned Playlists") : qsTr("My Playlists")
             font.pixelSize: Appearance.fontSize.display
             font.weight: Font.Bold

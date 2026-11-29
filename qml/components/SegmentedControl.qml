@@ -58,7 +58,8 @@ Item {
     Component.onCompleted: {
         placedIndex = currentIndex
         selectedSegment = currentIndex >= 0 ? repeater.itemAt(currentIndex) : null
-        Qt.callLater(() => root.built = true)
+        // a control let go of before this runs (a list header rebuilt) has no root left
+        Qt.callLater(() => { if (root) root.built = true })
     }
     onCurrentIndexChanged: {
         sliding = built && placedIndex >= 0 && currentIndex >= 0

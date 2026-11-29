@@ -93,6 +93,25 @@ void SongListModel::setSongs(const QList<Song> &songs)
 
 bool SongListModel::applyAsEdits(const QList<Song> &songs)
 {
+    // a page added below the rows already shown (a long playlist loading in the
+    // background) inserts once, so the view keeps its place
+    if (!m_songs.isEmpty() && songs.size() > m_songs.size()) {
+        bool prefix = true;
+        for (qsizetype row = 0; row < m_songs.size(); ++row) {
+            if (m_songs.at(row).instanceId == 0 || m_songs.at(row).instanceId != songs.at(row).instanceId) {
+                prefix = false;
+                break;
+            }
+        }
+        if (prefix) {
+            const qsizetype first = m_songs.size();
+            beginInsertRows({}, int(first), int(songs.size() - 1));
+            m_songs.append(songs.mid(first));
+            endInsertRows();
+            return true;
+        }
+    }
+
     // past this many single-row changes a reset is cheaper for the view
     constexpr qsizetype kMaximumEdits = 64;
 

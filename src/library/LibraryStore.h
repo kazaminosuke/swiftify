@@ -172,10 +172,37 @@ class LibraryStore : public QObject {
     Q_PROPERTY(bool loadingArtist READ isLoadingArtist NOTIFY loadingChanged FINAL)
     Q_PROPERTY(bool savingPlaylist READ isSavingPlaylist NOTIFY loadingChanged FINAL)
 
+    // YouTube Music library collections, saves and subscriptions (LibraryCollections.cpp)
+    Q_PROPERTY(bool currentAlbumSaveKnown READ currentAlbumSaveKnown NOTIFY collectionStateChanged FINAL)
+    Q_PROPERTY(bool currentAlbumSaved READ currentAlbumSaved NOTIFY collectionStateChanged FINAL)
+    Q_PROPERTY(QString currentAlbumFacts READ currentAlbumFacts NOTIFY collectionStateChanged FINAL)
+    Q_PROPERTY(bool currentArtistSubscribeKnown READ currentArtistSubscribeKnown NOTIFY collectionStateChanged FINAL)
+    Q_PROPERTY(bool currentArtistSubscribed READ currentArtistSubscribed NOTIFY collectionStateChanged FINAL)
+    Q_PROPERTY(QString currentArtistSubscribers READ currentArtistSubscribers NOTIFY collectionStateChanged FINAL)
+    Q_PROPERTY(bool currentArtistHasAllSongs READ currentArtistHasAllSongs NOTIFY collectionStateChanged FINAL)
+    Q_PROPERTY(bool currentArtistHasMoreReleases READ currentArtistHasMoreReleases NOTIFY collectionStateChanged FINAL)
+    Q_PROPERTY(bool loadingArtistReleases READ isLoadingArtistReleases NOTIFY loadingChanged FINAL)
+    Q_PROPERTY(bool canSaveSelectedPlaylist READ canSaveSelectedPlaylist NOTIFY collectionStateChanged FINAL)
+    Q_PROPERTY(bool selectedPlaylistSaved READ selectedPlaylistSaved NOTIFY collectionStateChanged FINAL)
+    Q_PROPERTY(bool collectionBusy READ collectionBusy NOTIFY collectionStateChanged FINAL)
+    Q_PROPERTY(bool playlistPagesLoading READ playlistPagesLoading NOTIFY loadingChanged FINAL)
+    Q_PROPERTY(swiftify::AlbumListModel *libraryAlbums READ libraryAlbums CONSTANT FINAL)
+    Q_PROPERTY(swiftify::ArtistListModel *libraryArtists READ libraryArtists CONSTANT FINAL)
+    Q_PROPERTY(swiftify::PlaylistListModel *displayedPlaylists READ displayedPlaylists CONSTANT FINAL)
+    Q_PROPERTY(bool loadingLibraryAlbums READ isLoadingLibraryAlbums NOTIFY loadingChanged FINAL)
+    Q_PROPERTY(bool loadingLibraryArtists READ isLoadingLibraryArtists NOTIFY loadingChanged FINAL)
+    Q_PROPERTY(QString collectionFilter READ collectionFilter WRITE setCollectionFilter NOTIFY collectionViewChanged FINAL)
+    Q_PROPERTY(int collectionSort READ collectionSort WRITE setCollectionSort NOTIFY collectionViewChanged FINAL)
+    Q_PROPERTY(swiftify::SongListModel *playHistory READ playHistory CONSTANT FINAL)
+    Q_PROPERTY(bool loadingPlayHistory READ isLoadingPlayHistory NOTIFY loadingChanged FINAL)
+    Q_PROPERTY(QStringList recentSearches READ recentSearches NOTIFY recentSearchesChanged FINAL)
+    Q_PROPERTY(QString accountHandle READ accountHandle NOTIFY profileChanged FINAL)
+
 public:
     /// LocalFiles is the grid of playlists made on this computer, opening on
     /// LocalTracks, every music file of the person's own as a list
-    enum class Page { Home, Search, Songs, Playlists, PinnedPlaylists, Playlist, Album, Artist, LocalFiles, LocalTracks, Stats };
+    enum class Page { Home, Search, Songs, Playlists, PinnedPlaylists, Playlist, Album, Artist, LocalFiles, LocalTracks, Stats,
+                      Albums, Artists, History };
     Q_ENUM(Page)
     enum class SortOrder { Playlist, Title, Artist, Album, Duration };
     Q_ENUM(SortOrder)
@@ -275,6 +302,55 @@ public:
 
     QList<Playlist> editablePlaylistList() const;
 
+    // --- YouTube Music collections (LibraryCollections.cpp) -------------------------
+    bool currentAlbumSaveKnown() const { return m_albumSaved.has_value(); }
+    bool currentAlbumSaved() const { return m_albumSaved.value_or(false); }
+    QString currentAlbumFacts() const { return m_albumFacts; }
+    bool currentArtistSubscribeKnown() const { return m_artistSubscribed.has_value(); }
+    bool currentArtistSubscribed() const { return m_artistSubscribed.value_or(false); }
+    QString currentArtistSubscribers() const { return m_artistInfo.subscribers; }
+    bool currentArtistHasAllSongs() const { return !m_artistInfo.songsPlaylistId.isEmpty(); }
+    bool currentArtistHasMoreReleases() const
+    {
+        return !m_artistInfo.releasesComplete
+            && (!m_artistInfo.albumsParams.isEmpty() || !m_artistInfo.singlesParams.isEmpty());
+    }
+    bool isLoadingArtistReleases() const { return m_loadingArtistReleases; }
+    bool canSaveSelectedPlaylist() const;
+    bool selectedPlaylistSaved() const;
+    bool collectionBusy() const { return !m_collectionWrites.isEmpty(); }
+    bool playlistPagesLoading() const { return m_playlistPagesLoading; }
+    AlbumListModel *libraryAlbums() const { return m_libraryAlbums; }
+    ArtistListModel *libraryArtists() const { return m_libraryArtists; }
+    PlaylistListModel *displayedPlaylists() const { return m_displayedPlaylists; }
+    bool isLoadingLibraryAlbums() const { return m_loadingLibraryAlbums; }
+    bool isLoadingLibraryArtists() const { return m_loadingLibraryArtists; }
+    QString collectionFilter() const { return m_collectionFilter; }
+    void setCollectionFilter(const QString &filter);
+    int collectionSort() const { return m_collectionSort; }
+    void setCollectionSort(int sort);
+    SongListModel *playHistory() const { return m_playHistory; }
+    bool isLoadingPlayHistory() const { return m_loadingPlayHistory; }
+    QStringList recentSearches() const { return m_recentSearches; }
+    QString accountHandle() const { return m_accountHandle; }
+
+    Q_INVOKABLE void toggleCurrentAlbumSaved();
+    Q_INVOKABLE void toggleSelectedPlaylistSaved();
+    Q_INVOKABLE void toggleCurrentArtistSubscribed();
+    Q_INVOKABLE void showArtistAllSongs();
+    Q_INVOKABLE void loadAllArtistReleases();
+    Q_INVOKABLE void showLibraryAlbums();
+    Q_INVOKABLE void showLibraryArtists();
+    Q_INVOKABLE void showPlayHistory();
+    Q_INVOKABLE void refreshLibraryCollections();
+    Q_INVOKABLE bool canRemoveFromPlayHistory(const swiftify::Song &song) const;
+    Q_INVOKABLE void removeFromPlayHistory(const swiftify::Song &song);
+    /// keeps the typed search term, when search history is on
+    Q_INVOKABLE void commitSearch();
+    Q_INVOKABLE void useRecentSearch(const QString &term);
+    Q_INVOKABLE void removeRecentSearch(const QString &term);
+    Q_INVOKABLE void clearRecentSearches();
+
     // --- navigation ---------------------------------------------------------------
 
     Q_INVOKABLE void showHome();
@@ -356,6 +432,9 @@ signals:
     void loadingChanged();
     void playlistSaveFinished(bool ok);
     void playlistDeleted(const QString &id);
+    void collectionStateChanged();
+    void collectionViewChanged();
+    void recentSearchesChanged();
 
 private:
     struct YoutubeRadio {
@@ -449,6 +528,30 @@ private:
     QCoro::Task<> runSaveYoutubePlaylist(bool isNew, Playlist target, QString name,
                                          QString description, QString privacy);
     QCoro::Task<bool> uploadCover(Playlist playlist, QByteArray jpeg);
+
+    // YouTube Music collections (LibraryCollections.cpp)
+    struct ArtistInfo {
+        QString artistId;
+        QString subscribers;
+        QString songsPlaylistId;
+        QString albumsParams;
+        QString singlesParams;
+        bool releasesComplete = false;
+    };
+    void initCollections();
+    void resetCollections();
+    void applyAlbumDetails(const QJsonObject &result);
+    void applyArtistDetails(const Artist &artist, const QJsonObject &result);
+    void clearDetailCollectionState();
+    void refreshCollectionViews();
+    void recordRecentSearch(const QString &term);
+    QCoro::Task<> runCollectionWrite(QString operation, QString id, bool desired, quint64 generation);
+    QCoro::Task<> loadLibraryCollection(bool albums, quint64 generation);
+    QCoro::Task<> loadPlayHistory(quint64 generation);
+    QCoro::Task<> runArtistReleases(Artist artist, ArtistInfo info, quint64 generation);
+    QCoro::Task<> loadYoutubeAccount(quint64 generation);
+    QCoro::Task<> runHistoryRemove(Song song, quint64 generation);
+    QCoro::Task<> appendPlaylistPages(Playlist playlist, QJsonObject request, CancelToken token);
     QCoro::Task<> refreshCover(Playlist playlist);
 
     SpotifySession *m_session;
@@ -541,6 +644,29 @@ private:
     TaskSlot m_searchSuggestionLoad;
     TaskSlot m_radioLoad;
     std::optional<YoutubeRadio> m_youtubeRadio;
+
+    std::optional<bool> m_albumSaved;
+    QString m_albumFacts;
+    std::optional<bool> m_artistSubscribed;
+    ArtistInfo m_artistInfo;
+    QSet<QString> m_collectionWrites;
+    bool m_loadingArtistReleases = false;
+    bool m_playlistPagesLoading = false;
+    QList<Album> m_libraryAlbumList;
+    QList<Artist> m_libraryArtistList;
+    AlbumListModel *m_libraryAlbums = nullptr;
+    ArtistListModel *m_libraryArtists = nullptr;
+    PlaylistListModel *m_displayedPlaylists = nullptr;
+    bool m_loadingLibraryAlbums = false;
+    bool m_loadingLibraryArtists = false;
+    bool m_hasLoadedLibraryAlbums = false;
+    bool m_hasLoadedLibraryArtists = false;
+    QString m_collectionFilter;
+    int m_collectionSort = 0;
+    SongListModel *m_playHistory = nullptr;
+    bool m_loadingPlayHistory = false;
+    QStringList m_recentSearches;
+    QString m_accountHandle;
 };
 
 } // namespace swiftify

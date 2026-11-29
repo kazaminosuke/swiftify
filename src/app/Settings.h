@@ -21,6 +21,7 @@
 #include <QObject>
 #include <QSettings>
 #include <QString>
+#include <QStringList>
 #include <QVariant>
 #include <QtQml/qqmlregistration.h>
 
@@ -51,6 +52,13 @@ class Settings : public QObject {
     Q_PROPERTY(int streamingQuality READ streamingQuality WRITE setStreamingQuality NOTIFY streamingQualityChanged FINAL)
     Q_PROPERTY(bool normalizeVolume READ normalizeVolume WRITE setNormalizeVolume NOTIFY normalizeVolumeChanged FINAL)
     Q_PROPERTY(bool externalLyricsEnabled READ externalLyricsEnabled WRITE setExternalLyricsEnabled NOTIFY externalLyricsEnabledChanged FINAL)
+    /// also asks Kugou when LRCLIB has no synchronized lyrics (externalLyricsEnabled)
+    Q_PROPERTY(bool externalLyricsSecondary READ externalLyricsSecondary WRITE setExternalLyricsSecondary NOTIFY externalLyricsSecondaryChanged FINAL)
+    /// "auto" (Opus 774 first), "aac" (AAC first) or "low" (smallest offered Opus/AAC)
+    Q_PROPERTY(QString youtubeAudioQuality READ youtubeAudioQuality WRITE setYoutubeAudioQuality NOTIFY youtubeAudioQualityChanged FINAL)
+    /// the PulseAudio/PipeWire sink name playback is moved to, empty for the system default
+    Q_PROPERTY(QString audioOutputDevice READ audioOutputDevice WRITE setAudioOutputDevice NOTIFY audioOutputDeviceChanged FINAL)
+    Q_PROPERTY(bool saveSearchHistory READ saveSearchHistory WRITE setSaveSearchHistory NOTIFY saveSearchHistoryChanged FINAL)
     Q_PROPERTY(bool crossfadeEnabled READ crossfadeEnabled WRITE setCrossfadeEnabled NOTIFY crossfadeEnabledChanged FINAL)
     Q_PROPERTY(int crossfadeDurationSeconds READ crossfadeDurationSeconds WRITE setCrossfadeDurationSeconds NOTIFY crossfadeDurationSecondsChanged FINAL)
     /// how much of the songs streamed is kept, so playing one again needs no
@@ -152,6 +160,17 @@ public:
     void setNormalizeVolume(bool value);
     bool externalLyricsEnabled() const { return m_externalLyricsEnabled; }
     void setExternalLyricsEnabled(bool value);
+    bool externalLyricsSecondary() const { return m_externalLyricsSecondary; }
+    void setExternalLyricsSecondary(bool value);
+    QString youtubeAudioQuality() const { return m_youtubeAudioQuality; }
+    void setYoutubeAudioQuality(const QString &value);
+    QString audioOutputDevice() const { return m_audioOutputDevice; }
+    void setAudioOutputDevice(const QString &value);
+    bool saveSearchHistory() const { return m_saveSearchHistory; }
+    void setSaveSearchHistory(bool value);
+    /// typed searches, newest first (LibraryStore keeps them while saveSearchHistory is on)
+    QStringList recentSearches() const;
+    void setRecentSearches(const QStringList &terms);
     bool crossfadeEnabled() const { return m_crossfadeEnabled; }
     void setCrossfadeEnabled(bool value);
     int crossfadeDurationSeconds() const { return m_crossfadeDurationSeconds; }
@@ -246,6 +265,10 @@ signals:
     void streamingQualityChanged();
     void normalizeVolumeChanged();
     void externalLyricsEnabledChanged();
+    void externalLyricsSecondaryChanged();
+    void youtubeAudioQualityChanged();
+    void audioOutputDeviceChanged();
+    void saveSearchHistoryChanged();
     void crossfadeEnabledChanged();
     void crossfadeDurationSecondsChanged();
     void songCacheMegabytesChanged();
@@ -295,6 +318,10 @@ private:
     int m_streamingQuality = 160;
     bool m_normalizeVolume = false;
     bool m_externalLyricsEnabled = false;
+    bool m_externalLyricsSecondary = true;
+    QString m_youtubeAudioQuality = QStringLiteral("auto");
+    QString m_audioOutputDevice;
+    bool m_saveSearchHistory = true;
     bool m_crossfadeEnabled = false;
     int m_crossfadeDurationSeconds = 5;
     int m_songCacheMegabytes = 1000;

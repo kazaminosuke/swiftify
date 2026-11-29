@@ -127,6 +127,14 @@ StyledMenu {
         }
     }
     StyledMenuItem {
+        visible: Library.page === Library.Page.History && Library.collectionBusy >= 0
+                 && Library.canRemoveFromPlayHistory(root.song)
+        height: visible ? implicitHeight : 0
+        text: qsTr("Remove from History")
+        symbol: "history_toggle_off"
+        onTriggered: Library.removeFromPlayHistory(root.song)
+    }
+    StyledMenuItem {
         visible: root.song.youtubeMusic
         height: visible ? implicitHeight : 0
         text: qsTr("Start Radio")

@@ -269,6 +269,8 @@ Item {
         onAccepted: {
             if (root.searching && Library.searchIsLink)
                 Library.openYoutubeMusicLink(text)
+            else if (root.searching)
+                Library.commitSearch()
         }
         onTextChanged: {
             if (root.searching) {

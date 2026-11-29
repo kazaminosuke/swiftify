@@ -45,7 +45,7 @@ SongListPage {
         kind: "ALBUM"
         title: root.album.name
         description: root.album.artists
-        facts: Format.joined([root.album.releaseDate, Format.songCount(Library.albumSongs.count), Format.totalDuration(Library.albumSongs.totalDurationMs)], "  •  ")
+        facts: Format.joined([Library.currentAlbumFacts.length > 0 ? Library.currentAlbumFacts : root.album.releaseDate, Format.songCount(Library.albumSongs.count), Format.totalDuration(Library.albumSongs.totalDurationMs)], "  •  ")
 
         actions: [
             TextButton {
@@ -58,6 +58,28 @@ SongListPage {
                 text: qsTr("Play")
                 enabled: Library.albumSongs.count > 0
                 onClicked: Player.playFromModel(Library.albumSongs, 0)
+            },
+            TextButton {
+                iconOnly: parent ? parent.compactActions : false
+                compactSize: parent ? parent.actionSize : 48
+                implicitHeight: iconOnly ? compactSize : 48
+                variant: TextButton.Tonal
+                symbol: "shuffle"
+                text: qsTr("Shuffle")
+                enabled: Library.albumSongs.count > 0
+                onClicked: Player.shufflePlay(Library.albumSongs)
+            },
+            TextButton {
+                visible: Library.youtubeSignedIn && Library.currentAlbumSaveKnown
+                iconOnly: parent ? parent.compactActions : false
+                compactSize: parent ? parent.actionSize : 48
+                implicitHeight: iconOnly ? compactSize : 48
+                variant: TextButton.Tonal
+                symbol: Library.currentAlbumSaved ? "library_add_check" : "library_add"
+                text: Library.currentAlbumSaved ? qsTr("Saved to Library") : qsTr("Save to Library")
+                busy: Library.collectionBusy
+                enabled: !Library.collectionBusy
+                onClicked: Library.toggleCurrentAlbumSaved()
             }
         ]
     }

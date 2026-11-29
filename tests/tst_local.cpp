@@ -638,6 +638,154 @@ private slots:
         core.reset();
     }
 
+    void youtubeCollectionsSavesAndLongPlaylists()
+    {
+        QTemporaryDir storage;
+        Settings settings(storage.filePath(QStringLiteral("swiftify.conf")));
+        ErrorCenter errors {nullptr};
+        QNetworkAccessManager network;
+        testing::FakeCore core;
+        SpotifySession session(&core, nullptr, &network, &errors, nullptr, false);
+        LibraryStore store(&session, &settings, &errors, nullptr, true);
+        const auto payload = [](const auto &call) {
+            return QJsonDocument::fromJson(call->argument.toUtf8()).object();
+        };
+        const auto request = [&](QLatin1StringView operation) -> std::shared_ptr<testing::PendingCall> {
+            for (qsizetype i = 0; i < core.pending.size(); ++i) {
+                const auto &call = core.pending.at(i);
+                if (call->name == QLatin1StringView("youtubeRequest")
+                    && payload(call).value(QStringLiteral("operation")).toString() == operation) {
+                    return core.pending.takeAt(i);
+                }
+            }
+            return {};
+        };
+
+        store.setYoutubeSignedIn(true);
+        auto account = request(QLatin1StringView("account"));
+        QVERIFY(account);
+        account->succeed(QStringLiteral(R"({"name":"Listener","handle":"@listener","photoURL":null})"));
+        QTRY_COMPARE(store.profileName(), QStringLiteral("Listener"));
+        QCOMPARE(store.accountHandle(), QStringLiteral("@listener"));
+        auto list = request(QLatin1StringView("playlists"));
+        QVERIFY(list);
+        list->succeed(QStringLiteral(R"({"items":[
+            {"id":"PLsaved","name":"Shared","owned":false},
+            {"id":"PLmine","name":"Mine","owned":true}]})"));
+        QTRY_COMPARE(store.playlists()->count(), 2);
+        store.setCollectionSort(1);
+        QCOMPARE(store.displayedPlaylists()->at(0).name, QStringLiteral("Mine"));
+        store.setCollectionFilter(QStringLiteral("shar"));
+        QCOMPARE(store.displayedPlaylists()->count(), 1);
+        store.setCollectionFilter({});
+        store.setCollectionSort(0);
+
+        // a long playlist shows its first page at once, and the rest follow
+        store.selectPlaylist(store.playlists()->at(0));
+        QVERIFY(store.canSaveSelectedPlaylist());
+        QVERIFY(store.selectedPlaylistSaved());
+        auto page = request(QLatin1StringView("playlist"));
+        QVERIFY(page);
+        page->succeed(QStringLiteral(R"({"owned":false,"completePlaylistOrder":true,"continuation":"next-page","items":[
+            {"name":"One","uri":"youtube:track:NPdgPZ0u3zQ"}]})"));
+        QTRY_COMPARE(store.playlistSongs()->count(), 1);
+        QVERIFY(store.playlistPagesLoading());
+        page.reset();
+        QTRY_VERIFY(page || (page = request(QLatin1StringView("playlist"))));
+        QCOMPARE(payload(page).value(QStringLiteral("continuation")).toString(), QStringLiteral("next-page"));
+        page->succeed(QStringLiteral(R"({"completePlaylistOrder":true,"items":[
+            {"name":"Two","uri":"youtube:track:Pk9vPMurHVo"}]})"));
+        QTRY_VERIFY(!store.playlistPagesLoading());
+        QCOMPARE(store.playlistSongs()->count(), 2);
+        QCOMPARE(store.selectedPlaylist().songCount, 2);
+
+        // removing someone else's playlist from the library reads the list again
+        store.toggleSelectedPlaylistSaved();
+        auto unsave = request(QLatin1StringView("playlistUnsave"));
+        QVERIFY(unsave);
+        QCOMPARE(payload(unsave).value(QStringLiteral("id")).toString(), QStringLiteral("PLsaved"));
+        QVERIFY(store.collectionBusy());
+        unsave->succeed(QStringLiteral(R"({"saved":false,"confirmed":null})"));
+        list.reset();
+        QTRY_VERIFY(list || (list = request(QLatin1StringView("playlists"))));
+        QVERIFY(!store.collectionBusy());
+        list->succeed(QStringLiteral(R"({"items":[{"id":"PLmine","name":"Mine","owned":true}]})"));
+        QTRY_VERIFY(!store.selectedPlaylistSaved());
+
+        // an album's library state, kind and year come with the album
+        Album album;
+        album.id = QStringLiteral("MPREb_sample");
+        album.name = QStringLiteral("Sample");
+        store.selectAlbum(album);
+        QVERIFY(!store.currentAlbumSaveKnown());
+        auto albumPage = request(QLatin1StringView("album"));
+        QVERIFY(albumPage);
+        albumPage->succeed(QStringLiteral(R"({"saved":false,"category":"single","year":"2020","items":[]})"));
+        QTRY_VERIFY(store.currentAlbumSaveKnown());
+        QVERIFY(!store.currentAlbumSaved());
+        QCOMPARE(store.currentAlbumFacts(), QStringLiteral("Single  •  2020"));
+        store.toggleCurrentAlbumSaved();
+        auto save = request(QLatin1StringView("albumSave"));
+        QVERIFY(save);
+        save->succeed(QStringLiteral(R"({"saved":true,"confirmed":true})"));
+        QTRY_VERIFY(store.currentAlbumSaved());
+        QVERIFY(request(QLatin1StringView("libraryAlbums")));
+        // accepted but not shown by a fresh read: the old state stays, and says so
+        store.toggleCurrentAlbumSaved();
+        auto unsaveAlbum = request(QLatin1StringView("albumUnsave"));
+        QVERIFY(unsaveAlbum);
+        unsaveAlbum->succeed(QStringLiteral(R"({"saved":false,"confirmed":false})"));
+        QTRY_VERIFY(!store.collectionBusy());
+        QVERIFY(store.currentAlbumSaved());
+        QVERIFY(!errors.message().isEmpty());
+
+        // an artist: subscription, every song and every release
+        Artist artist;
+        artist.id = QStringLiteral("UCsample");
+        artist.name = QStringLiteral("Artist");
+        store.selectArtist(artist);
+        auto artistPage = request(QLatin1StringView("artist"));
+        QVERIFY(artistPage);
+        artistPage->succeed(QStringLiteral(R"({"subscribed":false,"subscribers":"1.2M","songsPlaylistID":"VLOLAKsongs",
+            "albumsParams":"albums-params","items":[],"albums":[{"id":"MPREb_one","name":"One"}]})"));
+        QTRY_VERIFY(store.currentArtistSubscribeKnown());
+        QCOMPARE(store.currentArtistSubscribers(), QStringLiteral("1.2M"));
+        QVERIFY(store.currentArtistHasAllSongs());
+        QVERIFY(store.currentArtistHasMoreReleases());
+        store.loadAllArtistReleases();
+        auto releases = request(QLatin1StringView("artistReleases"));
+        QVERIFY(releases);
+        QCOMPARE(payload(releases).value(QStringLiteral("params")).toString(), QStringLiteral("albums-params"));
+        releases->succeed(QStringLiteral(R"({"items":[{"id":"MPREb_two","name":"Two"},{"id":"MPREb_one","name":"One"}]})"));
+        QTRY_VERIFY(!store.currentArtistHasMoreReleases());
+        QCOMPARE(store.artistAlbums()->count(), 2);
+        store.toggleCurrentArtistSubscribed();
+        auto subscribe = request(QLatin1StringView("artistSubscribe"));
+        QVERIFY(subscribe);
+        subscribe->succeed(QStringLiteral(R"({"subscribed":true,"confirmed":true})"));
+        QTRY_VERIFY(store.currentArtistSubscribed());
+        store.showArtistAllSongs();
+        QCOMPARE(store.selectedPlaylistId(), QStringLiteral("OLAKsongs"));
+
+        // typed searches, newest first, and forgotten when turned off
+        store.setSearchQuery(QStringLiteral("初音ミク"));
+        store.commitSearch();
+        store.setSearchQuery(QStringLiteral("DECO*27"));
+        store.commitSearch();
+        store.setSearchQuery(QStringLiteral("初音ミク"));
+        store.commitSearch();
+        QCOMPARE(store.recentSearches(), (QStringList {QStringLiteral("初音ミク"), QStringLiteral("DECO*27")}));
+        QCOMPARE(settings.recentSearches(), store.recentSearches());
+        store.removeRecentSearch(QStringLiteral("DECO*27"));
+        QCOMPARE(store.recentSearches(), QStringList {QStringLiteral("初音ミク")});
+        settings.setSaveSearchHistory(false);
+        QVERIFY(store.recentSearches().isEmpty());
+        QVERIFY(settings.recentSearches().isEmpty());
+        store.commitSearch();
+        QVERIFY(store.recentSearches().isEmpty());
+        core.reset();
+    }
+
     void youtubeAccountReplacementKeepsAnActiveLocalTrack()
     {
         QTemporaryDir storage;

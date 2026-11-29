@@ -97,6 +97,33 @@ Item {
             }
             NavigationItem {
                 width: parent.width
+                visible: Library.youtubeMusic && Library.youtubeSignedIn
+                text: qsTr("Albums")
+                iconShape: "cookie6"
+                symbol: "album"
+                selected: root.isSelected(Library.Page.Albums)
+                onClicked: Library.showLibraryAlbums()
+            }
+            NavigationItem {
+                width: parent.width
+                visible: Library.youtubeMusic && Library.youtubeSignedIn
+                text: qsTr("Artists")
+                iconShape: "puffy"
+                symbol: "person"
+                selected: root.isSelected(Library.Page.Artists)
+                onClicked: Library.showLibraryArtists()
+            }
+            NavigationItem {
+                width: parent.width
+                visible: Library.youtubeMusic && Library.youtubeSignedIn
+                text: qsTr("History")
+                iconShape: "ghostish"
+                symbol: "history"
+                selected: root.isSelected(Library.Page.History)
+                onClicked: Library.showPlayHistory()
+            }
+            NavigationItem {
+                width: parent.width
                 text: qsTr("Local Files")
                 iconShape: "clamShell"
                 symbol: "folder_open"

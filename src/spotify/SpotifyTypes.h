@@ -119,6 +119,9 @@ public:
     // YouTube Music supplies a different identifier for each occurrence in a playlist.
     // This stays with live playlist rows and is omitted from persisted song JSON.
     QString playlistItemId;
+    // The service's token for removing this entry from the signed-in watch history.
+    // Live history rows only; never persisted.
+    QString historyToken;
 
     bool isValid() const { return !uri.isEmpty(); }
     /// its uri is the file's own url, file:///...

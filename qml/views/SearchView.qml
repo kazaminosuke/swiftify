@@ -61,10 +61,87 @@ Flickable {
         width: root.width
         spacing: 0
 
-        // nothing typed: what was played from here, and categories
+        // nothing typed: recent searches, what was played from here, and categories
         Column {
             width: root.width
             Reveal.shown: root.empty
+
+            Item {
+                x: root.margin
+                width: root.width - 2 * root.margin
+                height: 48
+                Reveal.shown: Library.recentSearches.length > 0
+
+                TitleText {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("Recent Searches")
+                    font.pixelSize: Appearance.fontSize.title
+                    font.weight: Font.Bold
+                }
+                TextButton {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    variant: TextButton.Text
+                    text: qsTr("Clear")
+                    onClicked: Library.clearRecentSearches()
+                }
+            }
+
+            Flow {
+                x: root.margin
+                width: root.width - 2 * root.margin
+                spacing: 8
+                bottomPadding: Library.recentSearches.length > 0 ? 18 : 0
+                visible: Library.recentSearches.length > 0
+
+                Repeater {
+                    model: root.empty ? Library.recentSearches : []
+
+                    Rectangle {
+                        id: chip
+                        required property string modelData
+                        height: 36
+                        width: chipLabel.implicitWidth + 16 + 36
+                        radius: 18
+                        color: chipArea.containsMouse ? Appearance.colors.surfaceContainerHigh : Appearance.colors.surfaceContainer
+                        border.width: 1
+                        border.color: Appearance.colors.outlineVariant
+
+                        MouseArea {
+                            id: chipArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: Library.useRecentSearch(chip.modelData)
+                        }
+                        MaterialSymbol {
+                            x: 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "history"
+                            iconSize: 18
+                            color: Appearance.colors.onSurfaceVariant
+                        }
+                        StyledText {
+                            id: chipLabel
+                            x: 34
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Math.min(implicitWidth, 260)
+                            text: chip.modelData
+                            elide: Text.ElideRight
+                        }
+                        IconButton {
+                            anchors.right: parent.right
+                            anchors.rightMargin: 4
+                            anchors.verticalCenter: parent.verticalCenter
+                            size: 28
+                            symbol: "close"
+                            iconSize: 16
+                            tooltip: qsTr("Remove from recent searches")
+                            onClicked: Library.removeRecentSearch(chip.modelData)
+                        }
+                    }
+                }
+            }
 
             Item {
                 x: root.margin

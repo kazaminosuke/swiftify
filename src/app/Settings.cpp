@@ -152,6 +152,16 @@ void Settings::load()
     }
     m_normalizeVolume = stored<bool>(m_store, "normalizeVolume", m_normalizeVolume);
     m_externalLyricsEnabled = stored<bool>(m_store, "externalLyricsEnabled", m_externalLyricsEnabled);
+    m_externalLyricsSecondary = stored<bool>(m_store, "externalLyricsSecondary", m_externalLyricsSecondary);
+    {
+        const QString quality = stored<QString>(m_store, "youtubeAudioQuality", m_youtubeAudioQuality);
+        if (quality == QLatin1StringView("aac") || quality == QLatin1StringView("low")) m_youtubeAudioQuality = quality;
+    }
+    {
+        const QString device = stored<QString>(m_store, "audioOutputDevice", QString());
+        if (device.size() <= 512 && !device.contains(QChar(0))) m_audioOutputDevice = device;
+    }
+    m_saveSearchHistory = stored<bool>(m_store, "saveSearchHistory", m_saveSearchHistory);
     m_crossfadeEnabled = stored<bool>(m_store, "crossfadeEnabled", m_crossfadeEnabled);
     m_crossfadeDurationSeconds = std::clamp(
         stored<int>(m_store, "crossfadeDurationSeconds", m_crossfadeDurationSeconds), 1, 12);
@@ -348,6 +358,58 @@ void Settings::setExternalLyricsEnabled(bool value)
     m_externalLyricsEnabled = value;
     m_store.setValue(QStringLiteral("externalLyricsEnabled"), value);
     emit externalLyricsEnabledChanged();
+}
+
+void Settings::setExternalLyricsSecondary(bool value)
+{
+    if (m_externalLyricsSecondary == value) return;
+    m_externalLyricsSecondary = value;
+    m_store.setValue(QStringLiteral("externalLyricsSecondary"), value);
+    emit externalLyricsSecondaryChanged();
+}
+
+void Settings::setYoutubeAudioQuality(const QString &value)
+{
+    const QString quality = value == QLatin1StringView("aac") || value == QLatin1StringView("low")
+        ? value : QStringLiteral("auto");
+    if (m_youtubeAudioQuality == quality) return;
+    m_youtubeAudioQuality = quality;
+    m_store.setValue(QStringLiteral("youtubeAudioQuality"), quality);
+    emit youtubeAudioQualityChanged();
+}
+
+void Settings::setAudioOutputDevice(const QString &value)
+{
+    if (m_audioOutputDevice == value || value.size() > 512 || value.contains(QChar(0))) return;
+    m_audioOutputDevice = value;
+    m_store.setValue(QStringLiteral("audioOutputDevice"), value);
+    emit audioOutputDeviceChanged();
+}
+
+void Settings::setSaveSearchHistory(bool value)
+{
+    if (m_saveSearchHistory == value) return;
+    m_saveSearchHistory = value;
+    m_store.setValue(QStringLiteral("saveSearchHistory"), value);
+    if (!value) m_store.remove(QStringLiteral("recentSearches"));
+    emit saveSearchHistoryChanged();
+}
+
+QStringList Settings::recentSearches() const
+{
+    QStringList terms;
+    for (const QString &term : m_store.value(QStringLiteral("recentSearches")).toStringList()) {
+        const QString clean = term.simplified();
+        if (!clean.isEmpty() && clean.size() <= 256 && !terms.contains(clean)) terms.append(clean);
+        if (terms.size() == 20) break;
+    }
+    return terms;
+}
+
+void Settings::setRecentSearches(const QStringList &terms)
+{
+    if (terms.isEmpty()) m_store.remove(QStringLiteral("recentSearches"));
+    else m_store.setValue(QStringLiteral("recentSearches"), terms.mid(0, 20));
 }
 
 void Settings::setSongCacheMegabytes(int megabytes)

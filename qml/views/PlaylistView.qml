@@ -49,6 +49,7 @@ Item {
         Reveal.shown: root.playlist.valid
         songs: Library.displayedPlaylistSongs
         loading: Library.loadingSongs
+        loadingMore: Library.playlistPagesLoading
         allowsPlaylistRemoval: Library.selectedPlaylistEditable
         reorderable: Library.canReorderPlaylist
         showsEmpty: Library.playlistSongs.count === 0 || Library.displayedPlaylistSongs.count === 0
@@ -107,6 +108,19 @@ Item {
                 },
                 // a playlist made here takes tracks from anywhere: copies,
                 // so the originals can move or go
+                // someone else's playlist, kept in (or taken out of) the library
+                TextButton {
+                    visible: Library.canSaveSelectedPlaylist
+                    iconOnly: parent ? parent.compactActions : false
+                    compactSize: parent ? parent.actionSize : 48
+                    implicitHeight: iconOnly ? compactSize : 48
+                    variant: TextButton.Tonal
+                    symbol: Library.selectedPlaylistSaved ? "library_add_check" : "library_add"
+                    text: Library.selectedPlaylistSaved ? qsTr("Saved to Library") : qsTr("Save to Library")
+                    busy: Library.collectionBusy
+                    enabled: !Library.collectionBusy
+                    onClicked: Library.toggleSelectedPlaylistSaved()
+                },
                 TextButton {
                     visible: root.playlist.isLocal
                     iconOnly: parent ? parent.compactActions : false

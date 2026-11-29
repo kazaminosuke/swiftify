@@ -40,6 +40,9 @@ ListView {
     property string emptyDescription
     property bool allowsPlaylistRemoval: false
     property bool reorderable: false
+    /// more rows are on their way below the ones shown (a long playlist)
+    property bool loadingMore: false
+    property string loadingMoreText: qsTr("Loading more songs…")
 
     readonly property real margin: Appearance.sizes.pageMargin
 
@@ -96,6 +99,23 @@ ListView {
                 symbol: root.emptySymbol
                 title: root.emptyTitle
                 description: root.emptyDescription
+            }
+        }
+    }
+
+    footer: Item {
+        width: root.width
+        height: root.loadingMore ? 72 : 0
+
+        Row {
+            anchors.centerIn: parent
+            spacing: 12
+            visible: root.loadingMore
+            LoadingSpinner { anchors.verticalCenter: parent.verticalCenter }
+            StyledText {
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.loadingMoreText
+                color: Appearance.colors.onSurfaceVariant
             }
         }
     }
