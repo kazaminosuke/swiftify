@@ -79,6 +79,13 @@ char *swiftify_core_preload_track(const SwiftifyCore *core, const char *spotify_
 /* starts the preloaded track and overlaps it with the current one for duration_ms. */
 void swiftify_core_crossfade_track(const SwiftifyCore *core, uint64_t request_id,
                                    const char *spotify_uri, uint32_t duration_ms);
+/* YouTube Music credentials are used in memory. An empty session signs out. */
+void swiftify_core_youtube_set_session(const SwiftifyCore *core, uint64_t request_id, const char *json);
+void swiftify_core_youtube_request(const SwiftifyCore *core, uint64_t request_id, const char *json);
+/* The play completion payload is the audio format's numeric itag. */
+void swiftify_core_youtube_play_track(const SwiftifyCore *core, uint64_t request_id,
+                                     const char *uri, bool prefer_aac);
+void swiftify_core_youtube_preload(const SwiftifyCore *core, const char *uri);
 void swiftify_core_restart_audio_output(const SwiftifyCore *core, uint64_t request_id);
 void swiftify_core_lyrics_json(const SwiftifyCore *core, uint64_t request_id,
                                const char *spotify_uri);
@@ -144,6 +151,7 @@ enum {
     SWIFTIFY_CLOCK_LOCAL = 1u,
     SWIFTIFY_CLOCK_LATENCY_VALID = 2u,
     SWIFTIFY_CLOCK_DRAINED = 4u,
+    SWIFTIFY_CLOCK_INPUT_ERROR = 8u,
 };
 
 bool swiftify_core_playback_clock(const SwiftifyCore *core, SwiftifyPlaybackClock *output);

@@ -31,7 +31,8 @@ use std::{
 
 use rodio::source::UniformSourceIterator;
 use swiftify_native_audio::{
-    decode::FileSource,
+    decode::{FileSource, open_media},
+    media::{MediaCancellation, MediaProvider, ReadFailure, open_regular_file},
     render::{PcmFrame, RenderQueue},
 };
 
@@ -40,12 +41,64 @@ use crate::spectrum::{AnalysisWindow, RateConverter, SAMPLE_RATE, SharedSpectrum
 
 #[derive(Clone)]
 pub(crate) struct LocalPlayback {
-    pub(crate) path: PathBuf,
+    pub(crate) media: PlaybackMedia,
     pub(crate) duration_ms: u64,
     pub(crate) queue: Arc<RenderQueue>,
     pub(crate) base_position_ms: u64,
     pub(crate) replay_gain: f32,
     pub(crate) revision: u64,
+}
+
+/// One recording with a reopenable input for seeks and device recovery.
+#[derive(Clone)]
+pub(crate) enum PlaybackMedia {
+    File(PathBuf),
+    Provider(Arc<dyn MediaProvider>),
+}
+
+pub(crate) struct OpenedMedia {
+    pub(crate) decoder: FileSource,
+    pub(crate) cancellation: MediaCancellation,
+    pub(crate) failure: ReadFailure,
+    pub(crate) seek_failure: ReadFailure,
+}
+
+impl PlaybackMedia {
+    pub(crate) fn is_local(&self) -> bool {
+        matches!(self, Self::File(_))
+    }
+
+    pub(crate) fn open(&self, cancellation: MediaCancellation) -> Result<OpenedMedia, String> {
+        let input = match self {
+            Self::File(path) => open_regular_file(path),
+            Self::Provider(provider) => provider.open_cancellable(cancellation.clone()),
+        }
+        .map_err(|error| format!("could not open audio input: {}", error.kind()))?;
+        let failure = input.read_failure();
+        let seek_failure = input.seek_failure();
+        let opened = open_media(input.with_cancellation(cancellation.clone()));
+        if let Some(kind) = failure.kind() {
+            return Err(format!("could not read audio input: {kind}"));
+        }
+        let label = if self.is_local() {
+            "local track"
+        } else {
+            "audio stream"
+        };
+        let decoder = opened.map_err(|error| match seek_failure.kind() {
+            Some(kind) => format!("could not seek audio input: {kind}"),
+            None => format!("failed to decode {label}: {error}"),
+        })?;
+        // A successful format probe may have recovered from an optional seek.
+        // Keep the tracker clear for the next explicit seek.
+        seek_failure.clear();
+        Ok(OpenedMedia {
+            decoder,
+            cancellation,
+            failure,
+            seek_failure,
+        })
+    }
 }
 
 const DSP_BLOCK: usize = 4_096;

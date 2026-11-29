@@ -44,7 +44,7 @@ use std::{
 
 use tokio::{runtime::{Builder, Runtime}, sync::watch};
 
-use crate::{SpotifyCore, equalizer_frequencies};
+use crate::{SpotifyCore, equalizer_frequencies, youtube::{self, YoutubeMusic}};
 
 /// two workers are plenty for one session's network traffic, and keep the
 /// process from starting a thread per core for a music player.
@@ -145,6 +145,7 @@ impl CompletionQueue {
 /// the handle the front end holds.
 pub struct SwiftifyCore {
     core: Arc<SpotifyCore>,
+    music: Option<Arc<YoutubeMusic>>,
     completions: Arc<CompletionQueue>,
     closing: watch::Sender<bool>,
 }
@@ -228,9 +229,19 @@ pub extern "C" fn swiftify_core_new() -> *mut SwiftifyCore {
     };
     Box::into_raw(Box::new(SwiftifyCore {
         core: Arc::new(SpotifyCore::new()),
+        music: YoutubeMusic::new(youtube_cache()).ok().map(Arc::new),
         completions: Arc::new(completions),
         closing: watch::Sender::new(false),
     }))
+}
+
+fn youtube_cache() -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+    let cache = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(PathBuf::from)
+            .filter(|path| path.is_absolute()).map(|home| home.join(".cache")))?;
+    Some(cache.join("swiftify").join("youtube-player"))
 }
 
 /// # Safety
@@ -387,16 +398,119 @@ async_call!(
         core.connect_stored(login, client_id).await
     }
 );
-async_call!(
-    /// loads a track and waits until it is playing, unavailable or stopped.
-    /// a play call made after it replaces it: it then completes with an
-    /// error and leaves the newer call's song alone.
-    swiftify_core_play_track(spotify_uri) => |core| prepare {
-        let ticket = core.begin_playback_request();
-    } run {
-        core.play_track_as(spotify_uri, ticket).await.map(|()| Unit)
-    }
-);
+/// Plays a Spotify or YouTube Music track through the native audio engine.
+///
+/// # Safety
+/// `core` is null or live; `uri` is null or a valid nul-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_play_track(
+    core: *const SwiftifyCore, request_id: u64, uri: *const c_char,
+) {
+    unsafe { play_track(core, request_id, uri, false, false) }
+}
+
+/// Plays a YouTube Music track, optionally preferring AAC at the highest offered quality.
+///
+/// # Safety
+/// `core` is null or live; `uri` is null or a valid nul-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_youtube_play_track(
+    core: *const SwiftifyCore, request_id: u64, uri: *const c_char, prefer_aac: bool,
+) {
+    unsafe { play_track(core, request_id, uri, prefer_aac, true) }
+}
+
+unsafe fn play_track(
+    core: *const SwiftifyCore, request_id: u64, uri: *const c_char, prefer_aac: bool, youtube_only: bool,
+) {
+    let Some(handle) = (unsafe { handle(core) }) else { return };
+    let uri = match unsafe { read_str(uri) } {
+        Ok(uri) => uri,
+        Err(error) => return handle.completions.push(request_id, Err(error)),
+    };
+    let music = handle.music.clone();
+    let ticket = handle.core.begin_playback_request();
+    handle.spawn(request_id, move |core| async move {
+        if youtube_only || uri.starts_with("youtube:") {
+            let video_id = youtube::track_id(&uri).ok_or_else(|| youtube::YoutubeError::InvalidRequest.to_string())?;
+            let music = music.ok_or_else(|| youtube::YoutubeError::Network.to_string())?;
+            let itag = core.play_youtube_as(&music, video_id, ticket, prefer_aac).await?;
+            Ok(if youtube_only { itag.to_string() } else { String::new() })
+        } else {
+            if let Some(music) = music { music.begin_prefetch(); }
+            core.play_track_as(uri, ticket).await?;
+            Ok(String::new())
+        }
+    });
+}
+
+/// Warms the next queued YouTube Music track, or cancels warming on null.
+///
+/// # Safety
+/// `core` is null or live; `uri` is null or a valid nul-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_youtube_preload(
+    core: *const SwiftifyCore, uri: *const c_char,
+) {
+    let Some(handle) = (unsafe { handle(core) }) else { return };
+    let Some(music) = handle.music.clone() else { return };
+    let ticket = music.begin_prefetch();
+    let Some(id) = (unsafe { read_str(uri) }).ok().and_then(|uri| youtube::track_id(&uri).map(str::to_owned))
+        else { return };
+    let mut closing = handle.closing.subscribe();
+    runtime().spawn(async move {
+        if *closing.borrow_and_update() { return; }
+        tokio::select! {
+            biased;
+            _ = closing.changed() => {},
+            _ = music.prefetch(id, ticket) => {},
+        }
+    });
+}
+
+/// Executes a catalogue operation and returns its normalized JSON.
+///
+/// # Safety
+/// `core` is null or live; `json` is null or a valid nul-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_youtube_request(
+    core: *const SwiftifyCore, request_id: u64, json: *const c_char,
+) {
+    let Some(handle) = (unsafe { handle(core) }) else { return };
+    let input = match unsafe { read_str(json) } {
+        Ok(input) if input.len() <= 32_768 => input,
+        _ => return handle.completions.push(request_id, Err(youtube::YoutubeError::InvalidRequest.to_string())),
+    };
+    let music = handle.music.clone();
+    handle.spawn(request_id, move |_| async move {
+        let music = music.ok_or_else(|| youtube::YoutubeError::Network.to_string())?;
+        let body = serde_json::from_str(&input).map_err(|_| youtube::YoutubeError::InvalidRequest.to_string())?;
+        music.catalogue(body).await.map(|result| result.to_string()).map_err(|error| error.to_string())
+    });
+}
+
+/// Validates and sets a consented YouTube Music session in this process. The
+/// empty string signs out. The caller owns any OS keychain storage.
+///
+/// # Safety
+/// `core` is null or live; `json` is null or a valid nul-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_youtube_set_session(
+    core: *const SwiftifyCore, request_id: u64, json: *const c_char,
+) {
+    let Some(handle) = (unsafe { handle(core) }) else { return };
+    let input = match unsafe { read_str(json) } {
+        Ok(input) if input.len() <= 32_768 => input,
+        _ => return handle.completions.push(request_id, Err(youtube::YoutubeError::InvalidRequest.to_string())),
+    };
+    let music = handle.music.clone();
+    handle.spawn(request_id, move |core| async move {
+        let music = music.ok_or_else(|| youtube::YoutubeError::Network.to_string())?;
+        music.set_session(&input).await.map_err(|error| error.to_string())?;
+        core.stop_youtube();
+        Ok(Unit)
+    });
+}
 async_call!(
     /// rebuilds the audio output and keeps the session.
     swiftify_core_restart_audio_output() => |core| {
@@ -714,7 +828,8 @@ pub unsafe extern "C" fn swiftify_core_playback_clock(
     let clock = handle.core.playback_clock();
     let flags = u32::from(clock.local)
         | (u32::from(clock.latency_ms.is_some()) << 1)
-        | (u32::from(clock.drained) << 2);
+        | (u32::from(clock.drained) << 2)
+        | (u32::from(clock.input_error) << 3);
     // SAFETY: the caller supplies writable memory and need not initialize it.
     unsafe {
         output.write(SwiftifyPlaybackClock {

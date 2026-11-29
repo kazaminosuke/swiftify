@@ -33,8 +33,7 @@ impl MediaCancellation {
         self.0.load(Ordering::Acquire)
     }
 
-    #[cfg(feature = "player")]
-    pub(crate) fn cancel(&self) {
+    pub fn cancel(&self) {
         self.0.store(true, Ordering::Release);
     }
 
@@ -77,8 +76,16 @@ impl MediaInput {
         }
     }
 
-    #[cfg(feature = "player")]
-    pub(crate) fn with_cancellation(mut self, cancellation: MediaCancellation) -> Self {
+    /// Observe a decoder's terminal read errors without retaining input details.
+    pub fn read_failure(&self) -> ReadFailure {
+        self.failure.clone()
+    }
+
+    pub fn seek_failure(&self) -> ReadFailure {
+        self.seek_failure.clone()
+    }
+
+    pub fn with_cancellation(mut self, cancellation: MediaCancellation) -> Self {
         self.cancellation = cancellation;
         self
     }
@@ -117,7 +124,7 @@ impl symphonia::core::io::MediaSource for MediaInput {
 
 /// Keeps the first terminal failure without copying credential-bearing details.
 #[derive(Clone, Default)]
-pub(crate) struct ReadFailure(Arc<Mutex<Option<io::ErrorKind>>>);
+pub struct ReadFailure(Arc<Mutex<Option<io::ErrorKind>>>);
 
 impl ReadFailure {
     pub(crate) fn record(&self, kind: io::ErrorKind) {
@@ -126,13 +133,11 @@ impl ReadFailure {
         }
     }
 
-    #[cfg(feature = "player")]
-    pub(crate) fn kind(&self) -> Option<io::ErrorKind> {
+    pub fn kind(&self) -> Option<io::ErrorKind> {
         self.0.lock().ok().and_then(|failure| *failure)
     }
 
-    #[cfg(feature = "player")]
-    pub(crate) fn clear(&self) {
+    pub fn clear(&self) {
         if let Ok(mut failure) = self.0.lock() {
             *failure = None;
         }
@@ -149,7 +154,7 @@ impl MediaProvider for FileMedia {
     }
 }
 
-pub(crate) fn open_regular_file(path: &Path) -> io::Result<MediaInput> {
+pub fn open_regular_file(path: &Path) -> io::Result<MediaInput> {
     if !fs::metadata(path)?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,

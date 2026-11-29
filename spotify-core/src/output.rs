@@ -32,7 +32,10 @@ use rodio::{
     Source,
     cpal::{self, traits::StreamTrait},
 };
-use swiftify_native_audio::render::{PcmFrame, RenderPosition, RenderQueue, frame_time};
+use swiftify_native_audio::{
+    media::{MediaCancellation, ReadFailure},
+    render::{PcmFrame, RenderPosition, RenderQueue, frame_time},
+};
 
 pub(crate) fn open_stereo_stream<F>(mut fill: F) -> Option<(rodio::cpal::Stream, u32)>
 where
@@ -82,10 +85,12 @@ struct Slot {
 pub(crate) struct OutputSource {
     pub(crate) queue: Arc<RenderQueue>,
     worker: Option<JoinHandle<()>>,
+    cancellation: MediaCancellation,
 }
 
 impl Drop for OutputSource {
     fn drop(&mut self) {
+        self.cancellation.cancel();
         self.queue.cancel();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
@@ -184,15 +189,33 @@ impl LocalOutput {
         capacity_frames: usize,
         read: impl FnMut(&mut [PcmFrame]) -> usize + Send + 'static,
     ) -> Result<OutputSource, String> {
+        self.prepare_media(
+            offset,
+            capacity_frames,
+            read,
+            MediaCancellation::default(),
+            ReadFailure::default(),
+        )
+    }
+
+    pub(crate) fn prepare_media(
+        &self,
+        offset: Duration,
+        capacity_frames: usize,
+        read: impl FnMut(&mut [PcmFrame]) -> usize + Send + 'static,
+        cancellation: MediaCancellation,
+        failure: ReadFailure,
+    ) -> Result<OutputSource, String> {
         let queue = Arc::new(RenderQueue::new(self.rate, capacity_frames, offset));
         let producer = Arc::clone(&queue);
         let worker = thread::Builder::new()
             .name("swiftify-local-pcm".to_owned())
-            .spawn(move || producer.produce(read, || None))
+            .spawn(move || producer.produce(read, || failure.kind()))
             .map_err(|err| format!("could not start audio worker: {err}"))?;
         Ok(OutputSource {
             queue,
             worker: Some(worker),
+            cancellation,
         })
     }
 
@@ -283,8 +306,11 @@ impl LocalOutput {
                 .source
                 .as_ref()
                 .is_none_or(|source| !Arc::ptr_eq(queue, &source.queue))
-            || !queue.position(slot.paused_at).drained
         {
+            return false;
+        }
+        let position = queue.position(slot.paused_at);
+        if !position.drained || position.input_error.is_some() {
             return false;
         }
         slot.reported_end = true;

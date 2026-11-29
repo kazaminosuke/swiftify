@@ -1,0 +1,440 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+mod catalogue;
+mod resolver;
+mod transport;
+
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use reqwest::Url;
+use serde_json::{Value, json};
+use swiftify_native_audio::media::MediaCancellation;
+use tokio::{runtime::Handle, sync::watch};
+
+use crate::{
+    file_playback::PlaybackMedia,
+    http_audio::{HttpAudio, valid_cdn_url},
+};
+use resolver::{Resolver, challenge_token, signature_token};
+use transport::{Auth, Bundle, Transport};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum YoutubeError {
+    InvalidRequest,
+    Credentials,
+    Denied,
+    Unavailable,
+    Response,
+    HttpStatus(u16),
+    Locator,
+    Network,
+    Player,
+}
+
+impl std::fmt::Display for YoutubeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Self::HttpStatus(code) = self {
+            return write!(f, "YouTube Music returned HTTP {code}.");
+        }
+        f.write_str(match self {
+            Self::InvalidRequest => "Invalid YouTube Music request.",
+            Self::Credentials => "YouTube Music did not confirm the supplied signed-in session.",
+            Self::Denied => "YouTube Music refused this request.",
+            Self::Unavailable => "This item is unavailable on YouTube Music.",
+            Self::Response => "YouTube Music returned an unexpected response.",
+            Self::Locator => "YouTube Music returned an unsupported audio locator.",
+            Self::HttpStatus(_) => unreachable!("handled above"),
+            Self::Network => "Could not communicate with YouTube Music.",
+            Self::Player => "Swiftify could not read the current YouTube Music player.",
+        })
+    }
+}
+
+const TRACK_PREFIX: &str = "youtube:track:";
+
+pub(super) fn is_video_id(id: &str) -> bool {
+    id.len() == 11
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+pub(super) fn track_id(uri: &str) -> Option<&str> {
+    uri.strip_prefix(TRACK_PREFIX).filter(|id| is_video_id(id))
+}
+
+struct ResolvedMedia {
+    provider: HttpAudio,
+    duration: u64,
+    itag: u64,
+}
+
+struct WarmMedia {
+    id: String,
+    loaded: Instant,
+    result: Result<ResolvedMedia, YoutubeError>,
+}
+
+pub(super) struct CancelInput(pub Option<MediaCancellation>);
+
+impl Drop for CancelInput {
+    fn drop(&mut self) {
+        if let Some(input) = &self.0 {
+            input.cancel();
+        }
+    }
+}
+
+pub(super) struct YoutubeMusic {
+    transport: Arc<Transport>,
+    sessions: watch::Sender<Arc<Session>>,
+    resolver: Resolver,
+    session_changes: tokio::sync::Mutex<()>,
+    prefetch_generation: watch::Sender<u64>,
+    warm: Mutex<Option<WarmMedia>>,
+}
+
+impl YoutubeMusic {
+    pub(super) fn new(cache: Option<PathBuf>) -> Result<Self, YoutubeError> {
+        let transport = Arc::new(Transport::new()?);
+        let anonymous = Arc::new(Session::new(Arc::clone(&transport), None));
+        Ok(Self {
+            transport,
+            sessions: watch::Sender::new(anonymous),
+            resolver: Resolver::new(cache),
+            session_changes: tokio::sync::Mutex::new(()),
+            prefetch_generation: watch::Sender::new(0),
+            warm: Mutex::new(None),
+        })
+    }
+
+    pub(super) async fn set_session(&self, raw: &str) -> Result<(), YoutubeError> {
+        let _guard = self.session_changes.lock().await;
+        let auth = if raw.is_empty() {
+            None
+        } else {
+            Some(Auth::parse(raw)?)
+        };
+        let next = Arc::new(Session::new(Arc::clone(&self.transport), auth));
+        if next.is_authenticated() {
+            next.bootstrap(None).await?;
+        }
+        self.sessions.send_replace(next);
+        self.begin_prefetch();
+        Ok(())
+    }
+
+    pub(super) async fn catalogue(&self, body: Value) -> Result<Value, YoutubeError> {
+        let mut sessions = self.sessions.subscribe();
+        let active = sessions.borrow_and_update().clone();
+        tokio::select! {
+            biased;
+            _ = sessions.changed() => Err(YoutubeError::Credentials),
+            result = active.catalogue(body) => result,
+        }
+    }
+
+    pub(super) fn begin_prefetch(&self) -> u64 {
+        let mut warm = self.warm.lock().unwrap_or_else(|error| error.into_inner());
+        warm.take();
+        let mut ticket = 0;
+        self.prefetch_generation.send_modify(|generation| {
+            *generation = generation.wrapping_add(1);
+            ticket = *generation;
+        });
+        ticket
+    }
+
+    pub(super) async fn prefetch(&self, id: String, ticket: u64) {
+        let mut sessions = self.sessions.subscribe();
+        let session = sessions.borrow_and_update().clone();
+        let mut generation = self.prefetch_generation.subscribe();
+        let input = MediaCancellation::default();
+        let _cancel_input = CancelInput(Some(input.clone()));
+        let result = tokio::select! {
+            biased;
+            _ = generation.wait_for(|active| *active != ticket) => return,
+            _ = sessions.changed() => return,
+            result = async {
+                let resolved = self.resolve_media(&session, &id, false).await?;
+                tokio::task::spawn_blocking(move || {
+                    resolved.provider.prebuffer(&input).map_err(|error| match error.kind() {
+                        std::io::ErrorKind::PermissionDenied => YoutubeError::Denied,
+                        _ => YoutubeError::Network,
+                    })?;
+                    Ok(resolved)
+                }).await.map_err(|_| YoutubeError::Network)?
+            } => result,
+        };
+        if matches!(result, Err(YoutubeError::Network)) {
+            return;
+        }
+        let mut warm = self.warm.lock().unwrap_or_else(|error| error.into_inner());
+        if *generation.borrow() == ticket && !sessions.has_changed().unwrap_or(true) {
+            *warm = Some(WarmMedia {
+                id,
+                loaded: Instant::now(),
+                result,
+            });
+        }
+    }
+
+    pub(super) async fn media(
+        &self,
+        video_id: &str,
+        prefer_aac: bool,
+    ) -> Result<(PlaybackMedia, u64, u64), YoutubeError> {
+        let mut sessions = self.sessions.subscribe();
+        let active = sessions.borrow_and_update().clone();
+        let ready = {
+            let mut warm = self.warm.lock().unwrap_or_else(|error| error.into_inner());
+            let found = warm.take().filter(|item| {
+                item.id == video_id
+                    && (matches!(item.result, Err(YoutubeError::Denied))
+                        || (!prefer_aac && item.loaded.elapsed() < Duration::from_secs(600)))
+            });
+            self.prefetch_generation
+                .send_modify(|generation| *generation = generation.wrapping_add(1));
+            found
+        };
+        let resolved = if let Some(warm) = ready {
+            warm.result?
+        } else {
+            tokio::select! {
+                biased;
+                _ = sessions.changed() => return Err(YoutubeError::Credentials),
+                result = self.resolve_media(&active, video_id, prefer_aac) => result?,
+            }
+        };
+        if sessions.has_changed().unwrap_or(true) {
+            return Err(YoutubeError::Credentials);
+        }
+        Ok((
+            PlaybackMedia::Provider(Arc::new(resolved.provider)),
+            resolved.duration,
+            resolved.itag,
+        ))
+    }
+
+    async fn resolve_media(
+        &self,
+        session: &Session,
+        video_id: &str,
+        prefer_aac: bool,
+    ) -> Result<ResolvedMedia, YoutubeError> {
+        if !is_video_id(video_id) {
+            return Err(YoutubeError::InvalidRequest);
+        }
+        let config = session.bootstrap(Some(video_id)).await?;
+        let bundle = self.transport.bundle(&config).await?;
+        let result = session
+            .post_with(
+                &config,
+                "player",
+                &[],
+                json!({
+                    "videoId": video_id,
+                    "playbackContext": {"contentPlaybackContext": {
+                        "html5Preference": "HTML5_PREF_WANTS",
+                        "lactMilliseconds": "-1",
+                        "signatureTimestamp": bundle.timestamp,
+                        "splay": false,
+                        "vis": 0
+                    }}
+                }),
+                Some(video_id),
+                false,
+            )
+            .await?;
+        match result
+            .pointer("/playabilityStatus/status")
+            .and_then(Value::as_str)
+        {
+            Some("OK") => {}
+            Some(
+                "LOGIN_REQUIRED"
+                | "AGE_CHECK_REQUIRED"
+                | "CONTENT_CHECK_REQUIRED"
+                | "AGE_VERIFICATION_REQUIRED",
+            ) => return Err(YoutubeError::Denied),
+            Some(_) => return Err(YoutubeError::Unavailable),
+            None => return Err(YoutubeError::Response),
+        }
+
+        let offers = result
+            .pointer("/streamingData/adaptiveFormats")
+            .and_then(Value::as_array)
+            .ok_or(YoutubeError::Unavailable)?;
+        // Preserve the service's quality ladder. Match the decoder and the MIME
+        // offer together, so an unknown container is never treated as AAC.
+        let order = if prefer_aac {
+            [141, 774, 140, 251, 250, 249]
+        } else {
+            [774, 141, 251, 140, 250, 249]
+        };
+        let offer = order
+            .into_iter()
+            .find_map(|itag| offers.iter().find_map(|row| Offer::from_row(row, itag)))
+            .ok_or(YoutubeError::Unavailable)?;
+        let url = self.resolve_url(offer.row, &bundle).await?;
+        let media = HttpAudio::new(
+            self.transport.client.clone(),
+            url,
+            offer.length,
+            offer.extension,
+            Handle::current(),
+            offer.index,
+        )
+        .map_err(|_| YoutubeError::Response)?;
+        Ok(ResolvedMedia {
+            provider: media,
+            duration: offer.duration,
+            itag: offer.itag,
+        })
+    }
+
+    async fn resolve_url(&self, row: &Value, bundle: &Bundle) -> Result<Url, YoutubeError> {
+        let (mut url, cipher) = if let Some(url) = row.get("url").and_then(Value::as_str) {
+            (parse_media_url(url)?, None)
+        } else {
+            let data = row
+                .get("signatureCipher")
+                .or_else(|| row.get("cipher"))
+                .and_then(Value::as_str)
+                .filter(|s| s.len() <= 16_384)
+                .ok_or(YoutubeError::Locator)?;
+            let mut url = None;
+            let mut signature = None;
+            let mut parameter = None;
+            for (key, value) in reqwest::Url::parse(&format!("https://invalid.invalid/?{data}"))
+                .map_err(|_| YoutubeError::Locator)?
+                .query_pairs()
+            {
+                match key.as_ref() {
+                    "url" if url.is_none() => url = Some(parse_media_url(&value)?),
+                    "s" if signature.is_none() && signature_token(&value) => {
+                        signature = Some(value.into_owned());
+                    }
+                    "sp" if parameter.is_none()
+                        && matches!(value.as_ref(), "sig" | "signature") =>
+                    {
+                        parameter = Some(value.into_owned());
+                    }
+                    _ => return Err(YoutubeError::Locator),
+                }
+            }
+            (
+                url.ok_or(YoutubeError::Locator)?,
+                Some((
+                    signature.ok_or(YoutubeError::Locator)?,
+                    parameter.unwrap_or_else(|| "signature".into()),
+                )),
+            )
+        };
+
+        let mut n = None;
+        let mut unsigned = Vec::new();
+        for (key, value) in url.query_pairs() {
+            if key == "n" {
+                if n.is_some() || !challenge_token(&value) {
+                    return Err(YoutubeError::Locator);
+                }
+                n = Some(value.into_owned());
+            } else {
+                if cipher
+                    .as_ref()
+                    .is_some_and(|(_, parameter)| key == parameter.as_str())
+                {
+                    return Err(YoutubeError::Locator);
+                }
+                unsigned.push((key.into_owned(), value.into_owned()));
+            }
+        }
+        if cipher.is_none() && n.is_none() {
+            return Ok(url);
+        }
+        let (signature, parameter) = cipher.unwrap_or_else(|| (String::new(), "signature".into()));
+        let has_signature = !signature.is_empty();
+        let (signature, n) = self
+            .resolver
+            .solve(Arc::clone(&bundle.source), signature, parameter.clone(), n)
+            .await
+            .map_err(|_| YoutubeError::Player)?;
+        url.query_pairs_mut().clear().extend_pairs(unsigned);
+        if has_signature {
+            url.query_pairs_mut().append_pair(&parameter, &signature);
+        }
+        if let Some(n) = n {
+            url.query_pairs_mut().append_pair("n", &n);
+        }
+        Ok(url)
+    }
+}
+
+struct Offer<'a> {
+    itag: u64,
+    row: &'a Value,
+    extension: &'static str,
+    length: u64,
+    duration: u64,
+    index: Option<(u64, u64)>,
+}
+
+fn decimal(value: Option<&Value>) -> Option<u64> {
+    let value = value?;
+    value.as_u64().or_else(|| value.as_str()?.parse().ok())
+}
+
+impl<'a> Offer<'a> {
+    fn from_row(row: &'a Value, itag: u64) -> Option<Self> {
+        if row["itag"].as_u64()? != itag {
+            return None;
+        }
+        let mime = row["mimeType"].as_str()?;
+        let extension = if [141, 140].contains(&itag)
+            && mime.starts_with("audio/mp4;")
+            && mime.contains("mp4a.")
+        {
+            "m4a"
+        } else if ![141, 140].contains(&itag)
+            && mime.starts_with("audio/webm;")
+            && mime.contains("opus")
+        {
+            "webm"
+        } else {
+            return None;
+        };
+        let length = decimal(row.get("contentLength")).filter(|n| *n != 0)?;
+        let duration = decimal(row.get("approxDurationMs")).unwrap_or(0);
+        let index = (extension == "m4a")
+            .then(|| {
+                let start = decimal(row.pointer("/indexRange/start"))?;
+                let end = decimal(row.pointer("/indexRange/end"))?;
+                (start <= end && end < length && end - start < 256 * 1024).then_some((start, end))
+            })
+            .flatten();
+        Some(Self {
+            itag,
+            row,
+            extension,
+            length,
+            duration,
+            index,
+        })
+    }
+}
+
+fn parse_media_url(raw: &str) -> Result<Url, YoutubeError> {
+    let url = Url::parse(raw).map_err(|_| YoutubeError::Locator)?;
+    if raw.len() <= 16_384 && raw.bytes().all(|b| b.is_ascii_graphic()) && valid_cdn_url(&url) {
+        Ok(url)
+    } else {
+        Err(YoutubeError::Locator)
+    }
+}
+
+use transport::Session;

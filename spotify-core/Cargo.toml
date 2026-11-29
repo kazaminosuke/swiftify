@@ -10,6 +10,7 @@ swiftify-native-audio = { path = "../native-audio", default-features = false, fe
 env_logger = "=0.11.11"
 # a playlist read through the session (playlist.rs), as librespot reads it
 http = { version = "=1.5.0", optional = true }
+libc = { version = "0.2", optional = true }
 librespot = { version = "=0.8.0", optional = true }
 rustfft = "=6.4.1"
 # local music: mp3, flac, ogg vorbis, wav and aiff, and aac or apple lossless
@@ -20,13 +21,19 @@ rodio = { version = "=0.21.1", default-features = false, features = ["playback",
 # writes a local file's tags and cover art, which symphonia only reads
 lofty = "=0.25.4"
 protobuf = { version = "=3.7.2", optional = true }
+regex = { version = "1", optional = true }
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls", "json", "query", "stream", "http2"], optional = true }
+rquickjs = { version = "=0.14.0", optional = true }
 serde = { version = "1", features = ["derive"] }
 # reads a local file's tags and cover art (local.rs)
 symphonia = { version = "=0.5.5", default-features = false, features = ["mp3", "flac", "ogg", "vorbis", "wav", "pcm", "aiff", "isomp4", "aac", "alac"] }
 serde_json = "1"
+sha1 = { version = "0.11", optional = true }
+sha2 = { version = "0.10", optional = true }
 tempfile = "3"
 swift-bridge = { version = "=0.1.59", features = ["async"], optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+ytmapi-rs = { git = "https://github.com/nick42d/youtui", rev = "d381ea4ce9ec4eb667c7bf8b484bc2db94931c76", default-features = false, features = ["rustls", "serde_json"], optional = true }
 
 [dev-dependencies]
 hound = "3.5.1"
@@ -40,7 +47,8 @@ default = ["swift"]
 swift = ["spotify", "dep:swift-bridge", "dep:swift-bridge-build"]
 spotify = ["dep:librespot", "dep:http", "dep:protobuf"]
 # a plain c abi for the linux qt front end (include/swiftify_core.h).
-capi = []
+capi = ["youtube-music"]
+youtube-music = ["dep:libc", "dep:regex", "dep:reqwest", "dep:rquickjs", "dep:sha1", "dep:sha2", "dep:ytmapi-rs"]
 
 [lib]
 crate-type = ["staticlib"]

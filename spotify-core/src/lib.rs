@@ -49,6 +49,10 @@ use tokio::time::timeout;
 mod artist;
 mod dsp;
 mod file_playback;
+#[cfg(feature = "youtube-music")]
+mod http_audio;
+#[cfg(feature = "youtube-music")]
+mod youtube;
 pub mod live_input;
 pub mod local;
 mod output;
@@ -58,6 +62,8 @@ mod spectrum;
 
 use dsp::{EQ_BAND_COUNT, SharedDsp};
 use rodio::Source;
+use swiftify_native_audio::media::MediaCancellation;
+use file_playback::{OpenedMedia, PlaybackMedia};
 use spectrum::{OutputHealth, SharedSpectrum};
 #[cfg(feature = "spotify")]
 use spectrum::SpectrumSink;
@@ -230,6 +236,7 @@ pub(crate) struct PlaybackClock {
     pub(crate) latency_ms: Option<u32>,
     pub(crate) local: bool,
     pub(crate) drained: bool,
+    pub(crate) input_error: bool,
 }
 
 pub struct SpotifyCore {
@@ -250,6 +257,7 @@ pub struct SpotifyCore {
     #[cfg(feature = "spotify")]
     session_generation: AtomicU64,
     seek_generation: AtomicU64,
+    seek_input: Mutex<Option<(u64, MediaCancellation)>>,
     spectrum: SharedSpectrum,
     dsp: SharedDsp,
     timeline: Arc<Mutex<PlaybackTimeline>>,
@@ -286,6 +294,7 @@ impl SpotifyCore {
             #[cfg(feature = "spotify")]
             session_generation: AtomicU64::new(0),
             seek_generation: AtomicU64::new(0),
+            seek_input: Mutex::new(None),
             spectrum: SharedSpectrum::new(),
             dsp: SharedDsp::new(),
             timeline: Arc::new(Mutex::new(PlaybackTimeline::default())),
@@ -635,7 +644,53 @@ impl SpotifyCore {
             *generation += 1;
             ticket = *generation;
         });
+        self.cancel_seek_input();
         ticket
+    }
+
+    #[cfg(feature = "youtube-music")]
+    async fn until_replaced(&self, ticket: u64) {
+        let mut generation = self.playback_generation.subscribe();
+        let _ = generation.wait_for(|current| *current != ticket).await;
+    }
+
+    #[cfg(feature = "youtube-music")]
+    async fn play_youtube_as(
+        self: &Arc<Self>, music: &youtube::YoutubeMusic, id: &str, ticket: u64, prefer_aac: bool,
+    ) -> Result<u64, String> {
+        let (media, duration, itag) = tokio::select! {
+            biased;
+            _ = self.until_replaced(ticket) => return Err(SUPERSEDED.to_owned()),
+            offer = music.media(id, prefer_aac) => offer.map_err(|error| error.to_string())?,
+        };
+        let core = Arc::clone(self);
+        // A cancelled coroutine also has to stop the decoder's blocking open.
+        let input = MediaCancellation::default();
+        let mut guard = youtube::CancelInput(Some(input.clone()));
+        let open = tokio::task::spawn_blocking(move || {
+            let opened = media.open(input)?;
+            core.install_media(media, opened, duration, 1.0, ticket)
+        });
+        let result = tokio::select! {
+            biased;
+            _ = self.until_replaced(ticket) => return Err(SUPERSEDED.to_owned()),
+            result = open => result.map_err(|_| "YouTube Music audio worker failed".to_owned())?,
+        };
+        if result.is_ok() {
+            guard.0 = None;
+        }
+        result.map(|()| itag)
+    }
+
+    #[cfg(feature = "youtube-music")]
+    fn stop_youtube(&self) {
+        self.begin_playback_request();
+        let _switching = self.lock_switching();
+        if self.lock_state().is_ok_and(|state| state.local_playback.as_ref()
+            .is_some_and(|playback| !playback.media.is_local()))
+        {
+            self.clear_local_playback();
+        }
     }
 
     fn is_latest_request(&self, ticket: u64) -> bool {
@@ -871,6 +926,7 @@ impl SpotifyCore {
     /// behind a file, or the other way round, must not start up
     /// and play over it
     pub fn pause(&self) -> Result<(), String> {
+        self.begin_playback_request();
         let local = self.local_active()?;
         #[cfg(feature = "spotify")]
         let (active, standby, sink) = {
@@ -912,7 +968,16 @@ impl SpotifyCore {
 
     pub(crate) fn begin_seek(&self) -> (u64, u64) {
         let sequence = self.seek_generation.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+        self.cancel_seek_input();
         (sequence, *self.playback_generation.borrow())
+    }
+
+    fn cancel_seek_input(&self) {
+        if let Ok(mut pending) = self.seek_input.lock()
+            && let Some((_, token)) = pending.take()
+        {
+            token.cancel();
+        }
     }
 
     fn current_seek(&self, (sequence, playback): (u64, u64)) -> bool {
@@ -974,6 +1039,7 @@ impl SpotifyCore {
                 latency_ms: latency,
                 local: true,
                 drained,
+                input_error: snapshot.is_some_and(|snap| snap.input_error.is_some()),
             };
         }
         self.timeline.lock().map_or_else(|_| PlaybackClock::default(), |timeline| {
@@ -1005,7 +1071,7 @@ impl SpotifyCore {
 
     pub fn is_playing_local(&self) -> bool {
         self.lock_state()
-            .map(|state| state.local_playback.is_some())
+            .map(|state| state.local_playback.as_ref().is_some_and(|source| source.media.is_local()))
             .unwrap_or(false)
     }
 
@@ -1146,26 +1212,32 @@ impl SpotifyCore {
         self.play_path_as(path, ticket)
     }
 
-    fn open_decoder(path: &std::path::Path) -> Result<swiftify_native_audio::decode::FileSource, String> {
-        swiftify_native_audio::decode::open_file(path)
-            .map_err(|error| format!("failed to decode local track: {error}"))
-    }
-
     fn play_path_as(&self, path: PathBuf, ticket: u64) -> Result<(), String> {
-        // Prepare the decoder and metadata before changing the active source.
-        let decoder = Self::open_decoder(&path)?;
-        let duration_ms = decoder.total_duration()
+        let media = PlaybackMedia::File(path.clone());
+        let opened = media.open(MediaCancellation::default())?;
+        let duration_ms = opened.decoder.total_duration()
             .map(|d| d.as_millis() as u64)
             .or_else(|| local::measure_duration_ms(&path))
             .unwrap_or(0);
         let replay_gain = local::replay_gain(&path);
+        self.install_media(media, opened, duration_ms, replay_gain, ticket)
+    }
 
+    fn install_media(
+        &self, media: PlaybackMedia, opened: OpenedMedia, duration_ms: u64, replay_gain: f32, ticket: u64,
+    ) -> Result<(), String> {
+        let duration_ms = if duration_ms == 0 {
+            opened.decoder.total_duration().map_or(0, |duration| duration.as_millis() as u64)
+        } else { duration_ms };
         let _switching = self.lock_switching();
-        if !self.is_latest_request(ticket) {
+        if !self.is_latest_request(ticket) || opened.cancellation.is_cancelled() {
             return Err(SUPERSEDED.to_owned());
         }
         let sink = self.resolve_live_sink()?;
-        let source = self.prepare_local(&sink, decoder, Duration::ZERO, replay_gain)?;
+        let source = self.prepare_local(&sink, opened, Duration::ZERO, replay_gain, media.is_local())?;
+        if !self.is_latest_request(ticket) {
+            return Err(SUPERSEDED.to_owned());
+        }
         self.local_playback_active.store(true, Ordering::Release);
         #[cfg(feature = "spotify")]
         if let Ok((active, standby)) = self.player_slots() {
@@ -1184,7 +1256,7 @@ impl SpotifyCore {
                 cancel.store(true, Ordering::Release);
             }
             state.local_playback = Some(file_playback::LocalPlayback {
-                path,
+                media,
                 duration_ms,
                 queue: Arc::clone(&source.queue),
                 base_position_ms: 0,
@@ -1206,16 +1278,20 @@ impl SpotifyCore {
     fn prepare_local(
         &self,
         sink: &output::LocalOutput,
-        decoder: swiftify_native_audio::decode::FileSource,
+        opened: OpenedMedia,
         offset: Duration,
         replay_gain: f32,
+        local: bool,
     ) -> Result<output::OutputSource, String> {
         let rate = sink.rate();
         let mut source = file_playback::LocalTrackSource::new(
-            decoder, self.spectrum.clone(), rate, offset, self.dsp.clone(), replay_gain,
+            opened.decoder, self.spectrum.clone(), rate, offset, self.dsp.clone(), replay_gain,
             Arc::clone(&self.volume_normalization),
         );
-        sink.prepare(offset, rate as usize / 16, move |frames| source.read(frames))
+        sink.prepare_media(
+            offset, rate as usize / if local { 16 } else { 2 },
+            move |frames| source.read(frames), opened.cancellation, opened.failure,
+        )
     }
 
     pub fn set_volume(&self, volume: f32) -> Result<(), String> {
@@ -1485,32 +1561,62 @@ impl SpotifyCore {
             .ok_or_else(|| "no local playback is active".to_owned())?;
         let duration = playback.duration_ms;
         let target = if duration == 0 { u64::from(position_ms) } else { u64::from(position_ms).min(duration) };
-        let mut decoder = Self::open_decoder(&playback.path)?;
         let offset = Duration::from_millis(target);
-        if target != 0 && decoder.try_seek(offset).is_err() {
-            // A failed demuxer seek need not preserve its cursor. Check for
-            // superseding requests between bounded blocks of sequential reads.
-            decoder = Self::open_decoder(&playback.path)?;
-            let mut remaining = target * u64::from(decoder.sample_rate()) / 1_000
-                * u64::from(decoder.channels());
+        let input = MediaCancellation::default();
+        {
+            let mut pending = self.seek_input.lock().map_err(|_| "audio seek is unavailable".to_owned())?;
+            if !self.current_seek(ticket) {
+                return Err(SUPERSEDED.to_owned());
+            }
+            if let Some((_, previous)) = pending.replace((ticket.0, input.clone())) {
+                previous.cancel();
+            }
+        }
+        let local = playback.media.is_local();
+        let opened = (|| {
+            let mut opened = playback.media.open(input.clone())?;
+            if target == 0 {
+                return Ok(opened);
+            }
+            let seek = opened.decoder.try_seek(offset);
+            if seek.is_ok() && opened.seek_failure.kind().is_none() && opened.failure.kind().is_none() {
+                return Ok(opened);
+            }
+            if !local {
+                return Err("Could not seek within the YouTube Music stream.".to_owned());
+            }
+            // A failed local demuxer seek need not preserve its cursor.
+            let mut opened = playback.media.open(input)?;
+            let mut remaining = target * u64::from(opened.decoder.sample_rate()) / 1_000
+                * u64::from(opened.decoder.channels());
             while remaining > 0 {
                 if !self.current_seek(ticket) {
                     return Err(SUPERSEDED.to_owned());
                 }
                 let count = remaining.min(8_192) as usize;
-                if decoder.by_ref().take(count).count() < count {
+                if opened.decoder.by_ref().take(count).count() < count {
                     return Err("local seek exceeds the end of the file".to_owned());
                 }
                 remaining -= count as u64;
             }
+            Ok(opened)
+        })();
+        if let Ok(mut pending) = self.seek_input.lock()
+            && pending.as_ref().is_some_and(|(sequence, _)| *sequence == ticket.0)
+        {
+            pending.take();
         }
+        if !self.current_seek(ticket) {
+            return Err(SUPERSEDED.to_owned());
+        }
+        let opened = opened?;
 
         let _switching = self.lock_switching();
         if !self.current_seek(ticket) {
             return Err(SUPERSEDED.to_owned());
         }
         let sink = self.resolve_live_sink()?;
-        let source = self.prepare_local(&sink, decoder, offset, playback.replay_gain)?;
+        let source = self.prepare_local(&sink, opened, offset, playback.replay_gain, local)?;
         let mut state = self.lock_state()?;
         if !self.current_seek(ticket) || state.local_playback.as_ref()
             .is_none_or(|current| current.revision != playback.revision)
