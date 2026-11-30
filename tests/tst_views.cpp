@@ -42,6 +42,7 @@
 #include <QDesktopServices>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QInputMethodEvent>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QUrlQuery>
@@ -3524,6 +3525,11 @@ private slots:
         Rig::settle();
         QCOMPARE(inspector->width(), 320.0);
         QVERIFY(divider->isVisible());
+        for (const QQuickItem *child : divider->childItems()) {
+            const QString cls = QString::fromLatin1(child->metaObject()->className());
+            QVERIFY2(!cls.contains(QLatin1StringView("Rectangle")) || !child->isVisible(),
+                     "Right lyrics divider must have no visible handle pill.");
+        }
 
         const QPoint grab = divider->mapToScene({divider->width() / 2, divider->height() / 2}).toPoint();
         QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, grab);
@@ -3892,6 +3898,222 @@ private slots:
         rig.stats.setPeriod(3);
         Rig::settle();
         QCOMPARE(rig.stats.plays(), 12);
+    }
+
+    void playlistsFilterKeepsFocusAcrossContinuousTyping()
+    {
+        Rig rig(false, true);
+        rig.library.setYoutubeSignedIn(true, false);
+        rig.library.showPlaylists();
+        QTRY_VERIFY(std::any_of(rig.core.pending.cbegin(), rig.core.pending.cend(), [](const auto &call) {
+            return call->name == QLatin1StringView("youtubeRequest");
+        }));
+        while (auto req = rig.core.take(QStringLiteral("youtubeRequest"))) {
+            const QJsonObject payload = QJsonDocument::fromJson(req->argument.toUtf8()).object();
+            if (payload.value(QStringLiteral("operation")).toString() == QLatin1StringView("playlists")) {
+                req->succeed(QStringLiteral(
+                    "{\"items\":["
+                    "{\"id\":\"PL1\",\"name\":\"Alpha Mix\",\"songCount\":12},"
+                    "{\"id\":\"PL2\",\"name\":\"Beta Mix\",\"songCount\":5},"
+                    "{\"id\":\"PL3\",\"name\":\"Gamma\",\"songCount\":1}"
+                    "]}"));
+            } else {
+                req->succeed(QStringLiteral("{}"));
+            }
+        }
+        QTRY_COMPARE(rig.library.displayedPlaylists()->count(), 3);
+        QCOMPARE(rig.library.displayedPlaylists()->at(0).songCount, 12);
+
+        const auto view = rig.show(QStringLiteral("PlaylistsView"));
+        QVERIFY(view);
+        auto *filterField = view->findChild<QQuickItem *>(QStringLiteral("playlistsFilterField"));
+        QVERIFY(filterField);
+        auto *input = filterField->property("inputItem").value<QQuickItem *>();
+        QVERIFY(input);
+        const QPoint center = filterField->mapToScene({filterField->width() / 2.0, filterField->height() / 2.0}).toPoint();
+        QTest::mouseClick(rig.window.get(), Qt::LeftButton, Qt::NoModifier, center);
+        input->forceActiveFocus(Qt::MouseFocusReason);
+        Rig::settle();
+        QVERIFY(input->hasActiveFocus());
+
+        rig.window->requestActivate();
+        QTest::keyClick(rig.window.get(), Qt::Key_A);
+        QTest::keyClick(rig.window.get(), Qt::Key_L);
+        QTest::keyClick(rig.window.get(), Qt::Key_P);
+        Rig::settle();
+
+        QCOMPARE(rig.library.collectionFilter(), QStringLiteral("alp"));
+        QCOMPARE(rig.library.displayedPlaylists()->count(), 1);
+        QVERIFY(input->hasActiveFocus());
+    }
+
+    void imePreeditHidesPlaceholdersAndChipCloseAvoidsText()
+    {
+        Rig rig(false, true);
+        const auto search = rig.show(QStringLiteral("SearchField"));
+        QVERIFY(search);
+        auto *searchPlaceholder = search->findChild<QQuickItem *>(QStringLiteral("searchPlaceholder"));
+        QVERIFY(searchPlaceholder);
+        QCOMPARE(searchPlaceholder->property("opacity").toReal() > 0.5 || searchPlaceholder->isVisible(), true);
+        QQuickItem *searchInput = nullptr;
+        for (QQuickItem *child : search->findChildren<QQuickItem *>()) {
+            if (QString::fromLatin1(child->metaObject()->className()).contains(QLatin1StringView("TextInput"))) {
+                searchInput = child;
+                break;
+            }
+        }
+        QVERIFY(searchInput);
+        searchInput->forceActiveFocus(Qt::MouseFocusReason);
+        QInputMethodEvent preedit(QStringLiteral("nihongo"), {});
+        QCoreApplication::sendEvent(searchInput, &preedit);
+        Rig::settle();
+        QCOMPARE(searchInput->property("preeditText").toString(), QStringLiteral("nihongo"));
+        QTRY_VERIFY(!searchPlaceholder->isVisible() || searchPlaceholder->property("opacity").toReal() < 0.05);
+
+        rig.settings.setSaveSearchHistory(true);
+        rig.library.showSearch();
+        rig.library.setSearchQuery(QStringLiteral("Vocaloid Hits"));
+        rig.library.commitSearch();
+        QCOMPARE(rig.library.recentSearches().size(), 1);
+        while (rig.core.take(QStringLiteral("youtubeRequest"))) {
+        }
+        rig.library.setSearchQuery(QString());
+        Rig::settle();
+        const auto searchView = rig.show(QStringLiteral("SearchView"));
+        QVERIFY(searchView);
+        std::function<QQuickItem *(QQuickItem *, const QString &)> findVisual =
+            [&](QQuickItem *rootItem, const QString &name) -> QQuickItem * {
+            if (!rootItem) return nullptr;
+            if (rootItem->objectName() == name) return rootItem;
+            for (QQuickItem *child : rootItem->childItems()) {
+                if (auto *hit = findVisual(child, name)) return hit;
+            }
+            return nullptr;
+        };
+        QQuickItem *chipLabel = nullptr;
+        QQuickItem *chipClose = nullptr;
+        QTRY_VERIFY((chipLabel = findVisual(searchView.get(), QStringLiteral("recentChipLabel"))) != nullptr
+                    && (chipClose = findVisual(searchView.get(), QStringLiteral("recentChipClose"))) != nullptr);
+        const qreal labelRight = chipLabel->mapToItem(searchView.get(), QPointF(chipLabel->width(), 0)).x();
+        const qreal closeLeft = chipClose->mapToItem(searchView.get(), QPointF(0, 0)).x();
+        QVERIFY2(closeLeft >= labelRight + 2.0,
+                 qPrintable(QStringLiteral("closeLeft=%1 labelRight=%2").arg(closeLeft).arg(labelRight)));
+    }
+
+    void lyricsPanelSimplifiedAndUsesCleanWordStyling()
+    {
+        Rig rig(false, true);
+        rig.settings.setExternalLyricsEnabled(true);
+        Song song;
+        song.name = QStringLiteral("千本桜");
+        song.artists = QStringLiteral("黒うさP");
+        song.uri = QStringLiteral("youtube:track:senbonzakura");
+        song.durationMs = 240'000;
+        rig.player.play(song, {song});
+        if (auto playReq = rig.core.take(QStringLiteral("playTrack"))) playReq->succeed();
+        if (auto lyricReq = rig.core.take(QStringLiteral("youtubeRequest"))) {
+            lyricReq->succeed(QStringLiteral(R"({"lines":[],"timed":false})"));
+        }
+        Rig::settle();
+        if (auto altReq = rig.core.take(QStringLiteral("youtubeRequest"))) {
+            altReq->succeed(QStringLiteral(
+                "{\"provider\":\"PetitLyrics\",\"syncedLyrics\":"
+                "\"<tt xmlns=\\\"http://www.w3.org/ns/ttml\\\"><body><div>"
+                "<p begin=\\\"0ms\\\" end=\\\"3000ms\\\">"
+                "<span begin=\\\"0ms\\\" end=\\\"1000ms\\\">大</span>"
+                "<span begin=\\\"1000ms\\\" end=\\\"3000ms\\\">胆不敵</span>"
+                "</p><p begin=\\\"4000ms\\\" end=\\\"7000ms\\\">次の行</p>"
+                "</div></body></tt>\"}"));
+        }
+        QTRY_VERIFY(rig.player.hasLyrics());
+
+        const auto panel = rig.show(QStringLiteral("LyricsPanel"));
+        QVERIFY(panel);
+        // Delay controls / FileDialog / Edit dialogs were removed from standard LyricsPanel
+        for (QObject *child : panel->findChildren<QObject *>()) {
+            const QString cls = QString::fromLatin1(child->metaObject()->className());
+            QVERIFY(!cls.contains(QLatin1StringView("FileDialog")));
+        }
+        auto *list = panel->findChild<QQuickItem *>(QStringLiteral("lyricsList"));
+        QVERIFY(list);
+        QQuickItem *firstLine = nullptr;
+        QVERIFY(QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, firstLine), Q_ARG(int, 0)));
+        QVERIFY(firstLine);
+        const QQuickItem *textItem = firstLine->findChild<QQuickItem *>();
+        QVERIFY(textItem);
+        const QString rendered = textItem->property("text").toString();
+        QVERIFY(rendered.contains(QStringLiteral("<font color=")));
+        QVERIFY(!rendered.contains(QStringLiteral("<u>")));
+    }
+
+    void queueDragDropAndLikeButtonAndClickableArtistWork()
+    {
+        Rig rig(false, true);
+        rig.library.setYoutubeSignedIn(true, false);
+        while (rig.core.take(QStringLiteral("youtubeRequest"))) {
+        }
+        QList<Song> queue;
+        for (int i = 0; i < 3; ++i) {
+            Song song;
+            song.name = QStringLiteral("Track %1").arg(i);
+            song.artists = QStringLiteral("Artist %1").arg(i);
+            Artist artist;
+            artist.id = QStringLiteral("UCartist%1").arg(i);
+            artist.name = song.artists;
+            song.artistItems = {artist};
+            song.uri = QStringLiteral("youtube:track:id_%1").arg(i);
+            song.durationMs = 180'000;
+            queue.append(song);
+        }
+        rig.player.play(queue[0], queue);
+        if (auto playReq = rig.core.take(QStringLiteral("playTrack"))) playReq->succeed();
+        if (auto lyricReq = rig.core.take(QStringLiteral("youtubeRequest"))) lyricReq->succeed(QStringLiteral("{}"));
+        Rig::settle();
+
+        const auto playerBar = rig.show(QStringLiteral("PlayerBar"));
+        QVERIFY(playerBar);
+        auto *barLike = playerBar->findChild<QQuickItem *>(QStringLiteral("playerBarLikeButton"));
+        QVERIFY(barLike && barLike->isVisible());
+
+        const auto queuePanel = rig.show(QStringLiteral("QueuePanel"));
+        QVERIFY(queuePanel);
+        auto *queueList = queuePanel->findChild<QQuickItem *>(QStringLiteral("queueList"));
+        QVERIFY(queueList);
+        QQuickItem *row0 = nullptr;
+        QQuickItem *row1 = nullptr;
+        QTRY_VERIFY(QMetaObject::invokeMethod(queueList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row0), Q_ARG(int, 0))
+                    && row0
+                    && QMetaObject::invokeMethod(queueList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row1), Q_ARG(int, 1))
+                    && row1);
+        const QPoint start = row1->mapToScene({row1->width() / 2.0, row1->height() / 2.0}).toPoint();
+        const QPoint end = row0->mapToScene({row0->width() / 2.0, row0->height() * 0.2}).toPoint();
+        QTest::mousePress(rig.window.get(), Qt::LeftButton, Qt::NoModifier, start);
+        QTest::mouseMove(rig.window.get(), start + QPoint(0, -10));
+        QTest::mouseMove(rig.window.get(), end);
+        QTest::mouseRelease(rig.window.get(), Qt::LeftButton, Qt::NoModifier, end);
+        Rig::settle();
+        QCOMPARE(rig.player.upNext()->at(0).uri, queue[2].uri);
+        QCOMPARE(rig.player.upNext()->at(1).uri, queue[1].uri);
+        QCOMPARE(rig.player.currentSong().uri, queue[0].uri);
+
+        const auto immersive = rig.show(QStringLiteral("ImmersivePlayer"));
+        QVERIFY(immersive);
+        auto *immLike = immersive->findChild<QQuickItem *>(QStringLiteral("immersiveLikeButton"));
+        auto *artistClick = immersive->findChild<QQuickItem *>(QStringLiteral("immersiveArtistClick"));
+        QVERIFY(immLike && immLike->isVisible());
+        QVERIFY(artistClick && artistClick->isEnabled());
+        const QPoint artistPt = artistClick->mapToScene({artistClick->width() / 2.0, artistClick->height() / 2.0}).toPoint();
+        QTest::mouseClick(rig.window.get(), Qt::LeftButton, Qt::NoModifier, artistPt);
+        Rig::settle();
+        QCOMPARE(rig.library.page(), LibraryStore::Page::Artist);
+        QTRY_VERIFY(std::any_of(rig.core.pending.cbegin(), rig.core.pending.cend(), [](const auto &call) {
+            return call->name == QLatin1StringView("youtubeRequest");
+        }));
+        const auto artistReq = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(artistReq);
+        const QJsonObject payload = QJsonDocument::fromJson(artistReq->argument.toUtf8()).object();
+        QCOMPARE(payload.value(QStringLiteral("operation")).toString(), QStringLiteral("artist"));
+        QCOMPARE(payload.value(QStringLiteral("id")).toString(), QStringLiteral("UCartist0"));
     }
 };
 

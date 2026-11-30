@@ -17,6 +17,8 @@
  */
 
 #include "app/Settings.h"
+#include "FakeCore.h"
+#include "spotify/SpotifySession.h"
 #include "stats/PlayHistory.h"
 #include "stats/StatsAggregator.h"
 #include "stats/StatsFmClient.h"
@@ -25,9 +27,13 @@
 
 #include "StatsFixtures.h"
 
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QScopeGuard>
 #include <QSignalSpy>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
@@ -407,6 +413,59 @@ private slots:
         QVERIFY(!store.isLoading());
         store.setUsername(QStringLiteral("not a name"));
         QVERIFY(store.username().isEmpty());
+    }
+
+    void youtubeArtistArtworksPopulateLocalStats()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        const QString cacheFile = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation)
+            + QStringLiteral("/Swiftify/artist-genres.json");
+        QFile::remove(cacheFile);
+        const auto cleanup = qScopeGuard([&] {
+            QFile::remove(cacheFile);
+            QStandardPaths::setTestModeEnabled(false);
+        });
+        QTemporaryDir directory;
+        Settings settings(directory.filePath(QStringLiteral("swiftify.conf")));
+        QNetworkAccessManager network;
+        testing::FakeCore core;
+        SpotifySession session(&core, nullptr, &network, nullptr, nullptr, false);
+        PlayHistory history(QString {});
+        PlayTracker tracker(nullptr, &history);
+        StatsStore store(&settings, &session, &network, &history, &tracker);
+
+        Song one = makeSong(QStringLiteral("vid1"), QStringLiteral("Song 1"), QStringLiteral("UCartist1"), QStringLiteral("Yorushika"));
+        one.uri = QStringLiteral("youtube:track:vid1");
+        Song two = makeSong(QStringLiteral("vid2"), QStringLiteral("Song 2"), QString(), QStringLiteral("YOASOBI"));
+        two.uri = QStringLiteral("youtube:track:vid2");
+        QVERIFY(history.record(one, QDateTime::currentDateTimeUtc(), 120'000));
+        QVERIFY(history.record(two, QDateTime::currentDateTimeUtc(), 120'000));
+
+        QTRY_VERIFY(std::any_of(core.pending.cbegin(), core.pending.cend(), [](const auto &call) {
+            return call->name == QLatin1StringView("youtubeRequest");
+        }));
+        const auto req = core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(req);
+        const QJsonObject payload = QJsonDocument::fromJson(req->argument.toUtf8()).object();
+        QCOMPARE(payload.value(QStringLiteral("operation")).toString(), QStringLiteral("artistArtworks"));
+        req->succeed(QStringLiteral(
+            "{\"items\":["
+            "{\"id\":\"UCartist1\",\"name\":\"Yorushika\",\"artworkURL\":\"https://yt3.googleusercontent.com/yorushika=w226\"},"
+            "{\"id\":\"UCyoasobi\",\"name\":\"YOASOBI\",\"artworkURL\":\"https://lh3.googleusercontent.com/yoasobi=w226\"}"
+            "]}"));
+
+        QTRY_COMPARE(store.topArtists()->count(), 2);
+        QTRY_VERIFY(store.topArtists()->data(store.topArtists()->index(0), StatsListModel::ArtworkUrlRole).toUrl().isValid()
+                    && store.topArtists()->data(store.topArtists()->index(1), StatsListModel::ArtworkUrlRole).toUrl().isValid());
+
+        // Cached artist artwork survives reload without issuing another network lookup.
+        testing::FakeCore core2;
+        SpotifySession session2(&core2, nullptr, &network, nullptr, nullptr, false);
+        StatsStore store2(&settings, &session2, &network, &history, &tracker);
+        QTRY_COMPARE(store2.topArtists()->count(), 2);
+        QVERIFY(store2.topArtists()->data(store2.topArtists()->index(0), StatsListModel::ArtworkUrlRole).toUrl().isValid());
+        QVERIFY(store2.topArtists()->data(store2.topArtists()->index(1), StatsListModel::ArtworkUrlRole).toUrl().isValid());
+        QVERIFY(core2.pending.isEmpty());
     }
 };
 

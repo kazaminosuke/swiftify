@@ -240,6 +240,8 @@ private slots:
         Translations translations(&settings);
         QCOMPARE(QCoreApplication::translate("test", "Settings"), QStringLiteral("設定"));
         QCOMPARE(QCoreApplication::translate("LyricsProvider", "TTML file"), QStringLiteral("TTML ファイル"));
+        QCOMPARE(QCoreApplication::translate("CollectionKind", "HISTORY"), QStringLiteral("履歴"));
+        QCOMPARE(QCoreApplication::translate("LyricsProvider", "PetitLyrics"), QStringLiteral("PetitLyrics"));
         QCOMPARE(QCoreApplication::translate("Errors", "could not write the tags of /tmp/music.flac: Connection refused"),
                  QStringLiteral("/tmp/music.flac のタグを書き込めませんでした：接続が拒否されました"));
     }

@@ -141,6 +141,37 @@ env -u WAYLAND_DISPLAY -u DISPLAY -u AT_SPI_BUS_ADDRESS \
 
 未検証: 認証済みの製品 UI での保存・登録・履歴削除・アカウント名の表示（実アカウントへの書き込みは承認後に実施）、Premium での音質選択と表示、物理デバイスでの出力切替と再接続、実回線断からの自動再開、実デスクトップでの新しい画面の表示と操作。
 
+### 2026-11-30 実機不具合修正・UX改善後の検証
+
+CachyOS、Qt 6.12.1、Rust 1.100.0 の Spotify 無効 Release 構成で、全修正反映後に `--parallel 4`（Cargo は `CARGO_BUILD_JOBS=4`）でビルドし、試験は重ねず逐次実行した。
+
+#### 日本語・ボカロ・カバー歌詞ソース再評価（30曲実測）とロケール影響
+
+| 取得元 | 同期取得率（30曲） | 単語同期 | レイテンシ（p50 / p95） | 採否・備考 |
+| --- | --- | --- | --- | --- |
+| LRCLIB | 26 / 30 | 0 | 325 ms / 656 ms | 主ソース維持（高安定・バイリンガル検索強化） |
+| PetitLyrics | 25 / 30 | **25 / 30 (`<wsy>`)** | 168 ms / 354 ms | **副ソースとして新規採用**（`ロキ` 等を補完、日本語強い） |
+| Kugou | 18 / 30 | 0 | 270 ms / 1029 ms | 副ソースフォールバック維持（カバー・中華圏補完） |
+| LyricsPlus (`prjktla`) | 0 / 30（ミラー変動） | 0 | — | ミラー不安定のため見送り |
+| BetterLyrics / SimpMusic | HTTP 401/Turnstile / 403 | — | — | 実環境からの直接利用不可のため見送り |
+| NetEase | 0 / 30 | 0 | 358 ms | 未認証検索制限・訳詞混入のため見送り |
+
+YouTube Music ロケール比較では、`hl=en, gl=US` だと `千本桜 - Senbonzakura (feat. Hatsune Miku)` 等の英日併記・ローマ字化により照合が外れやすかったが、アプリ言語に合わせた `hl=ja, gl=JP`（および日本語セクション名に対応した生 JSON フォールバック）で本来の日本語メタデータ・検索・コレクションが取得できるようになった。
+
+#### 長大プレイリスト更新と PipeWire / Bluetooth 計測
+
+- `tst_playback::incrementalPlaylistAppendScalesCleanly`: `1,000 → 2,000` 曲単発追加で `setSongs` **596 µs** に対し `appendSongs` **231 µs**。さらに `LibraryStore::appendPlaylistSongs` により毎回発生していた全配列コピー・全行 `dataChanged`・再ソート/再フィルタを回避し、`ArtworkCache` を LIFO 優先・待機上限 256 件・デコード 16 MB / エンコード 8 MB / 同時 6 本へ拡張。
+- PipeWire / Bluetooth HFP 調査: `pactl info` / `pactl list cards` / `pactl list source-outputs` 実測により、`Discord` (`discord-capture`) が `bluez_input` を保持すると `bluez_card.00_7F_1D_8B_50_22` が `headset-head-unit` (`s16le 1ch 16000Hz`) へ切り替わることを確認。Swiftify は入力ストリームを開かず 48kHz stereo 出力のみ行うため、環境側のプロファイル切替が主因と特定（システム設定・Discord 設定は無変更）。
+
+| 範囲 | 結果 |
+| --- | --- |
+| Rust `spotify-core` (`cargo test --locked --no-default-features --features capi`) | **89 passed**, 0 failed, 2 ignored（ALSA 出力・手動性能試験） |
+| Rust `native-audio` (`cargo test --locked`) | **5 + 3 passed**, 0 failed, 3 ignored（実音声デバイス試験） |
+| CTest オフスクリーン (`-E '^tst_views$' --parallel 1`) | **17 / 17 Passed**（`tst_playback`・`tst_stats`・`tst_translations`・静的検証 3 種を含む） |
+| CTest `tst_views` (隔離 `cage` + `llvmpipe`、`--parallel 1`) | **1 / 1 Passed** (`86.51s`。ディバイダ非表示・フィルタフォーカス維持・IME 未確定文字・Chips 間隔・歌詞文字装飾・キュー D&D・高評価ボタン・アーティスト遷移の回帰を含む) |
+
+未検証（デスクトップ実運用・承認外事項）: 実アカウントへの `recordHistory`・いいね・プレイリスト/履歴書き込み反映、CachyOS 実デスクトップ上での長時間スクロール・Hyprland リサイズ目視確認、Bluetooth 再接続時の実聴確認。将来候補（独立ログイン WebView、YouTube Music コメント・返信表示）はドキュメント化のみで未実装。
+
 ## SABR
 
 独立した試験を継続しており、製品版の Range 入力と依存関係を共有しない。今回のオフライン試験では、ModernTube 由来の組み立てを通した有限 WebM と直接ファイル入力を、4つのシーク点とテンポ 1.0／1.25 倍で比較した。8組すべてで PCM、時計のハッシュ、フレーム数と最終位置が一致した。実機の既存記録では 3 POST が HTTP 200 を返し、約80秒の Opus を Rust と PipeWire で再生した。全曲ストリーミング中の切り替え、ABR、リモートシーク、高音質 774 は未確認。 [SABR の実機記録](youtube-music-cachyos-followup.md)

@@ -1096,7 +1096,7 @@ private slots:
         const auto synced = QStringLiteral(R"({"lines":[{"text":"primary lyric","startMs":500}],"timed":true,"source":"Primary"})");
         const auto alternate = QStringLiteral(R"({"syncedLyrics":"[00:01.00]alternate lyric"})");
         QTest::newRow("disabled") << false << absent << QString{} << QString{} << false << true;
-        QTest::newRow("primary denied") << true << QString{} << QString{} << QString{} << false << true;
+        QTest::newRow("primary denied") << true << QString{} << alternate << QStringLiteral("LRCLIB") << true << true;
         QTest::newRow("primary timed") << true << synced << QString{} << QStringLiteral("Primary") << true << true;
         QTest::newRow("alternate timed") << true << plain << alternate << QStringLiteral("LRCLIB") << true << true;
         QTest::newRow("alternate plaintext") << true << absent << QStringLiteral(R"({"plainLyrics":"alternate lyric"})")
@@ -1144,7 +1144,7 @@ private slots:
                                        {QStringLiteral("album"), song.albumName},
                                        {QStringLiteral("durationMs"), song.durationMs},
                                        {QStringLiteral("providers"), secondary
-                                            ? QJsonArray {QStringLiteral("lrclib"), QStringLiteral("kugou")}
+                                            ? QJsonArray {QStringLiteral("lrclib"), QStringLiteral("petitlyrics"), QStringLiteral("kugou")}
                                             : QJsonArray {QStringLiteral("lrclib")}}};
             QCOMPARE(payload, expected);
             request->succeed(fallback);
@@ -1338,6 +1338,205 @@ private slots:
         QCOMPARE(mpris.playbackStatus(), QStringLiteral("Playing"));
     }
 #endif
+
+    void externalLyricsReloadsCachedAndStylesWordsWithoutUnderlines()
+    {
+        const QByteArray ttmlJson = QByteArrayLiteral(
+            "{\"provider\":\"PetitLyrics\",\"syncedLyrics\":"
+            "\"<tt xmlns=\\\"http://www.w3.org/ns/ttml\\\"><body><div>"
+            "<p begin=\\\"1000ms\\\" end=\\\"2500ms\\\">"
+            "<span begin=\\\"1000ms\\\" end=\\\"1500ms\\\">夢</span>"
+            "<span begin=\\\"1500ms\\\" end=\\\"2500ms\\\">を見る</span>"
+            "</p></div></body></tt>\"}");
+        const auto parsed = Lyrics::fromLrclib(ttmlJson, 200'000);
+        QVERIFY(parsed.has_value());
+        QCOMPARE(parsed->provider, QStringLiteral("PetitLyrics"));
+        QVERIFY(parsed->synchronized);
+        QCOMPARE(parsed->lines.size(), 1);
+        QCOMPARE(parsed->lines.first().timings.size(), 2);
+
+        LyricsModel model;
+        model.setLines(parsed->lines);
+        const QString styled = model.styledWords(0, 1200, QColor(QStringLiteral("#ffffff")), QColor(QStringLiteral("#80ffffff")));
+        QVERIFY(styled.contains(QStringLiteral("<font color=")));
+        QVERIFY(!styled.contains(QStringLiteral("<u>")));
+        QCOMPARE(model.data(model.index(0), LyricsModel::HasWordTimingsRole).toBool(), true);
+
+        RadioRig rig;
+        rig.settings.setExternalLyricsEnabled(true);
+        rig.settings.setExternalLyricsSecondary(false);
+        Song song = youtubeSong(7);
+        rig.player.play(song, {song});
+
+        auto primary = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(primary);
+        primary->succeed(QStringLiteral(R"({"lines":[{"text":"Plain only"}],"timed":false,"source":"YouTube Music"})"));
+        Rig::settle();
+        auto fallback1 = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(fallback1);
+        fallback1->succeed(QStringLiteral(R"({"plainLyrics":"Plain alt","provider":"LRCLIB"})"));
+        QTRY_VERIFY(!rig.player.isLoadingLyrics());
+        QCOMPARE(rig.player.lyricsSynchronized(), false);
+
+        // Turning secondary providers on reloads even when LRCLIB had answered before.
+        rig.settings.setExternalLyricsSecondary(true);
+        Rig::settle();
+        auto primary2 = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(primary2);
+        primary2->succeed(QStringLiteral(R"({"lines":[{"text":"Plain only"}],"timed":false,"source":"YouTube Music"})"));
+        Rig::settle();
+        auto fallback2 = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(fallback2);
+        fallback2->succeed(QString::fromUtf8(ttmlJson));
+        QTRY_COMPARE(rig.player.lyricsProvider(), QStringLiteral("PetitLyrics"));
+        QVERIFY(rig.player.lyricsSynchronized());
+
+        // Playing the same song again reuses in-memory cache without re-querying providers.
+        Song other = youtubeSong(8);
+        rig.player.play(other, {other});
+        if (auto pOther = rig.core.take(QStringLiteral("youtubeRequest"))) pOther->succeed(QStringLiteral("{}"));
+        Rig::settle();
+        if (auto fOther = rig.core.take(QStringLiteral("youtubeRequest"))) fOther->succeed(QStringLiteral("{}"));
+        QTRY_VERIFY(!rig.player.isLoadingLyrics());
+
+        rig.player.play(song, {song});
+        Rig::settle();
+        QVERIFY(!rig.core.take(QStringLiteral("youtubeRequest")));
+        QCOMPARE(rig.player.lyricsProvider(), QStringLiteral("PetitLyrics"));
+        QVERIFY(rig.player.lyricsSynchronized());
+    }
+
+    void moveQueuedSongToReordersUpcomingPreservingShuffleAndCurrent()
+    {
+        Rig rig;
+        const QList<Song> queue = makeQueue(4);
+        rig.player.play(queue[0], queue);
+        rig.finishLoading();
+
+        QCOMPARE(rig.player.upNext()->count(), 3);
+        QVERIFY(rig.player.canMoveQueuedSongTo(queue[3], 0));
+        rig.player.moveQueuedSongTo(queue[3], 0);
+        QCOMPARE(rig.player.currentSong().instanceId, queue[0].instanceId);
+        QCOMPARE(rig.player.upNext()->at(0).instanceId, queue[3].instanceId);
+        QCOMPARE(rig.player.upNext()->at(1).instanceId, queue[1].instanceId);
+        QCOMPARE(rig.player.upNext()->at(2).instanceId, queue[2].instanceId);
+
+        const QList<Song> baseOrder = rig.player.activeQueue();
+        rig.player.toggleShuffle();
+        QVERIFY(rig.player.isShuffleEnabled());
+        const Song lastUpNext = rig.player.upNext()->at(2);
+        rig.player.moveQueuedSongTo(lastUpNext, 0);
+        QCOMPARE(rig.player.upNext()->at(0).instanceId, lastUpNext.instanceId);
+        QCOMPARE(rig.player.currentSong().instanceId, queue[0].instanceId);
+        // Editing the shuffled order leaves the underlying linear queue intact.
+        rig.player.toggleShuffle();
+        QCOMPARE(rig.player.activeQueue(), baseOrder);
+    }
+
+    void youtubePlaybackArtworkUpgradeAndHistoryTracking()
+    {
+        RadioRig rig;
+        rig.player.setYoutubeSignedIn(true);
+        rig.player.setYoutubeHistoryDelayMs(25);
+        Song song = youtubeSong(42);
+        song.artworkUrl = QUrl(QStringLiteral("https://i.ytimg.com/vi/video_42/default.jpg"));
+        QSignalSpy songChanged(&rig.player, &PlaybackController::currentSongChanged);
+        QSignalSpy artworkChanged(&rig.player, &PlaybackController::currentArtworkChanged);
+        QSignalSpy historyRecorded(&rig.player, &PlaybackController::youtubeHistoryRecorded);
+
+        rig.player.play(song, {song});
+        QCOMPARE(songChanged.count(), 1);
+        QCOMPARE(rig.player.currentArtworkUrl(), song.artworkUrl);
+
+        if (auto lyricReq = rig.core.take(QStringLiteral("youtubeRequest"))) {
+            lyricReq->succeed(QStringLiteral("{}"));
+        }
+        rig.core.streamFormat = QJsonObject {
+            {QStringLiteral("codec"), QStringLiteral("Opus")},
+            {QStringLiteral("bitrate"), 135000},
+            {QStringLiteral("sampleRate"), 48000},
+            {QStringLiteral("itag"), 251},
+            {QStringLiteral("artworkUrl"), QStringLiteral("https://lh3.googleusercontent.com/hi-res=w544-h544-l90-rj")},
+        };
+        const auto playCall = rig.core.take(QStringLiteral("playTrack"));
+        QVERIFY(playCall);
+        playCall->succeed();
+        Rig::settle();
+
+        QCOMPARE(songChanged.count(), 1);
+        QVERIFY(artworkChanged.count() >= 2);
+        QCOMPARE(rig.player.currentArtworkUrl(),
+                 QUrl(QStringLiteral("https://lh3.googleusercontent.com/hi-res=w544-h544-l90-rj")));
+
+        QTRY_VERIFY(std::any_of(rig.core.pending.cbegin(), rig.core.pending.cend(), [](const auto &call) {
+            return call->name == QLatin1StringView("youtubeRequest");
+        }));
+        const auto historyReq = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(historyReq);
+        const QJsonObject payload = QJsonDocument::fromJson(historyReq->argument.toUtf8()).object();
+        QCOMPARE(payload.value(QStringLiteral("operation")).toString(), QStringLiteral("recordHistory"));
+        QCOMPARE(payload.value(QStringLiteral("id")).toString(), song.spotifyId());
+        historyReq->succeed(QStringLiteral(R"({"recorded":true})"));
+        QTRY_COMPARE(historyRecorded.count(), 1);
+
+        // Pausing and resuming the same playback instance must not record twice.
+        rig.player.pause();
+        rig.player.resume();
+        QTest::qWait(40);
+        QCOMPARE(historyRecorded.count(), 1);
+    }
+
+    void incrementalPlaylistAppendScalesCleanly()
+    {
+        QList<Song> initial;
+        QList<Song> extra;
+        for (int i = 0; i < 1000; ++i) initial.append(makeSong(QStringLiteral("A%1").arg(i)));
+        for (int i = 0; i < 1000; ++i) extra.append(makeSong(QStringLiteral("B%1").arg(i)));
+
+        SongListModel resetModel;
+        resetModel.setSongs(initial);
+        QElapsedTimer resetTimer;
+        resetTimer.start();
+        resetModel.setSongs(initial + extra);
+        const qint64 resetNs = resetTimer.nsecsElapsed();
+        QCOMPARE(resetModel.count(), 2000);
+
+        SongListModel appendModel;
+        appendModel.setSongs(initial);
+        QSignalSpy insertSpy(&appendModel, &QAbstractItemModel::rowsInserted);
+        QSignalSpy appendResetSpy(&appendModel, &QAbstractItemModel::modelReset);
+        QElapsedTimer appendTimer;
+        appendTimer.start();
+        appendModel.appendSongs(extra);
+        const qint64 appendNs = appendTimer.nsecsElapsed();
+        qInfo().nospace() << "Playlist 1k->2k update: setSongs=" << resetNs / 1000 << "us, appendSongs=" << appendNs / 1000 << "us";
+        SongListModel resetPages;
+        QElapsedTimer resetPageTimer;
+        resetPageTimer.start();
+        QList<Song> cumulative;
+        for (int p = 0; p < 20; ++p) {
+            for (int j = 0; j < 100; ++j) cumulative.append(makeSong(QStringLiteral("P%1").arg(p * 100 + j)));
+            resetPages.setSongs(cumulative);
+        }
+        const qint64 multiPageResetUs = resetPageTimer.nsecsElapsed() / 1000;
+
+        SongListModel appendPages;
+        QElapsedTimer appendPageTimer;
+        appendPageTimer.start();
+        for (int p = 0; p < 20; ++p) {
+            QList<Song> page;
+            for (int j = 0; j < 100; ++j) page.append(makeSong(QStringLiteral("Q%1").arg(p * 100 + j)));
+            appendPages.appendSongs(page);
+        }
+        const qint64 multiPageAppendUs = appendPageTimer.nsecsElapsed() / 1000;
+        qInfo().nospace() << "Playlist 20x100->2k pages: setSongs=" << multiPageResetUs << "us, appendSongs=" << multiPageAppendUs << "us";
+        QCOMPARE(resetPages.count(), 2000);
+        QCOMPARE(appendPages.count(), 2000);
+        QCOMPARE(appendModel.count(), 2000);
+        QCOMPARE(insertSpy.count(), 1);
+        QCOMPARE(appendResetSpy.count(), 0);
+        QCOMPARE(appendModel.at(1999).name, QStringLiteral("B999"));
+    }
 };
 
 QTEST_GUILESS_MAIN(PlaybackTest)

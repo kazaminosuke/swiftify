@@ -64,9 +64,9 @@ struct ViewRig {
     QNetworkAccessManager network;
     FakeCore core;
     SpotifySession session;
-    PlaybackController player {&core, &session, &settings, &errors};
+    PlaybackController player;
     DiscordPresence discord {&player, &settings};
-    LibraryStore library {&session, &settings, &errors};
+    LibraryStore library;
     AudioShaping sound {&core, &settings, &session};
     LocalLibrary localFiles {&settings, nullptr, directory.path()};
     AppController app {nullptr};
@@ -88,8 +88,10 @@ struct ViewRig {
     std::unique_ptr<QRhiRenderPassDescriptor> pass;
     bool gpu = false;
 
-    explicit ViewRig(bool spotifyEnabled = true)
+    explicit ViewRig(bool spotifyEnabled = true, bool youtubeMusic = false)
         : session(&core, &credentials, &network, &errors, nullptr, spotifyEnabled)
+        , player(&core, &session, &settings, &errors, nullptr, youtubeMusic)
+        , library(&session, &settings, &errors, nullptr, youtubeMusic)
     {
         // the tray's menu is native, and the platform tests run on has none
         settings.setTrayIcon(false);
