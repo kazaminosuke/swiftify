@@ -168,9 +168,13 @@ YouTube Music ロケール比較では、`hl=en, gl=US` だと `千本桜 - Senb
 | Rust `spotify-core` (`cargo test --locked --no-default-features --features capi`) | **89 passed**, 0 failed, 2 ignored（ALSA 出力・手動性能試験） |
 | Rust `native-audio` (`cargo test --locked`) | **5 + 3 passed**, 0 failed, 3 ignored（実音声デバイス試験） |
 | CTest オフスクリーン (`-E '^tst_views$' --parallel 1`) | **17 / 17 Passed**（`tst_playback`・`tst_stats`・`tst_translations`・静的検証 3 種を含む） |
-| CTest `tst_views` (隔離 `cage` + `llvmpipe`、`--parallel 1`) | **1 / 1 Passed** (`86.51s`。ディバイダ非表示・フィルタフォーカス維持・IME 未確定文字・Chips 間隔・歌詞文字装飾・キュー D&D・高評価ボタン・アーティスト遷移の回帰を含む) |
+| CTest `tst_views` (隔離 `cage` + `llvmpipe`、`--parallel 1`) | **1 / 1 Passed** (`86.30s`。ディバイダ非表示・フィルタフォーカス維持・IME 未確定文字・Chips 間隔・歌詞文字装飾・キュー D&D・高評価ボタン・アーティスト遷移の回帰を含む) |
 
-未検証（デスクトップ実運用・承認外事項）: 実アカウントへの `recordHistory`・いいね・プレイリスト/履歴書き込み反映、CachyOS 実デスクトップ上での長時間スクロール・Hyprland リサイズ目視確認、Bluetooth 再接続時の実聴確認。将来候補（独立ログイン WebView、YouTube Music コメント・返信表示）はドキュメント化のみで未実装。
+実機ログで判明した追加修正（本検証で Rust・CTest・Cage を再実行済み）:
+- `spotify-core/src/youtube/transport.rs`: `s.youtube.com/api/stats/playback` が成功時に返す HTTP `204 No Content` をエラー扱いしていたため、`send_allow_no_content` を追加して `204` を正常終了として扱うよう修正。
+- `spotify-core/src/youtube/catalogue.rs`: `catalogue_save` も `fetch_album` 経由で日本語ロケールの `"アルバム"` / `"シングル"` ヘッダ正規化を通すようにし、`rating_acknowledged` が `addToToastAction` を伴わない `responseContext` 成功応答を受け入れるよう修正。
+
+未検証（デスクトップ実運用・承認外事項）: 実アカウントへの `recordHistory`（HTTP 204 許容修正後の再確認を含む）・いいね・プレイリスト/履歴書き込み反映、CachyOS 実デスクトップ上での長時間スクロール・Hyprland リサイズ目視確認、Bluetooth 再接続時の実聴確認。将来候補（独立ログイン WebView、YouTube Music コメント・返信表示）はドキュメント化のみで未実装。
 
 ## SABR
 

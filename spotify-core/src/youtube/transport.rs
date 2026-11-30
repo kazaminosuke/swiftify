@@ -571,8 +571,9 @@ impl Session {
         if let Some(visitor) = config.client["visitorData"].as_str() {
             request = request.header("X-Goog-Visitor-Id", sensitive_header(visitor)?);
         }
-        let response = send(request).await?;
-        let _ = read_bounded(response, 64 * 1024).await?;
+        if let Some(response) = send_allow_no_content(request).await? {
+            let _ = read_bounded(response, 64 * 1024).await?;
+        }
         Ok(())
     }
 
@@ -669,15 +670,24 @@ fn player_url(path: &str) -> Option<Url> {
     }
 }
 
-async fn send(request: RequestBuilder) -> Result<reqwest::Response, YoutubeError> {
+async fn send_allow_no_content(
+    request: RequestBuilder,
+) -> Result<Option<reqwest::Response>, YoutubeError> {
     let response = request.send().await.map_err(|_| YoutubeError::Network)?;
     match response.status().as_u16() {
-        200 => Ok(response),
+        200 => Ok(Some(response)),
+        204 => Ok(None),
         300..=399 | 401 | 403 | 429 | 451 => Err(YoutubeError::Denied),
         404 | 410 => Err(YoutubeError::Unavailable),
         500..=599 => Err(YoutubeError::Network),
         code => Err(YoutubeError::HttpStatus(code)),
     }
+}
+
+async fn send(request: RequestBuilder) -> Result<reqwest::Response, YoutubeError> {
+    send_allow_no_content(request)
+        .await?
+        .ok_or(YoutubeError::HttpStatus(204))
 }
 
 pub(super) async fn read_bounded(

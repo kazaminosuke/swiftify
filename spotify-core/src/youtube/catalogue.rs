@@ -942,20 +942,27 @@ fn history_song(row: HistoryItem) -> Option<Song> {
     }
 }
 
-fn rating_acknowledged(operation: &str, response: &Value) -> bool {
-    if operation == "unlike" {
-        return response
-            .get("responseContext")
-            .is_some_and(Value::is_object);
+fn rating_acknowledged(_operation: &str, response: &Value) -> bool {
+    if response.get("error").is_some_and(Value::is_object) {
+        return false;
+    }
+    if let Some(actions) = response.get("actions").and_then(Value::as_array) {
+        if actions
+            .iter()
+            .any(|action| action.get("addToToastAction").is_some_and(Value::is_object))
+        {
+            return true;
+        }
+        if actions
+            .iter()
+            .any(|action| action.get("runAttestationCommand").is_some_and(Value::is_object))
+        {
+            return false;
+        }
     }
     response
-        .get("actions")
-        .and_then(Value::as_array)
-        .is_some_and(|actions| {
-            actions
-                .iter()
-                .any(|action| action.get("addToToastAction").is_some_and(Value::is_object))
-        })
+        .get("responseContext")
+        .is_some_and(Value::is_object)
 }
 
 fn radio_song(row: WatchPlaylistTrack) -> Option<Song> {
@@ -1208,7 +1215,7 @@ impl Session {
         Ok(json!({ "items": items, "continuation": next }))
     }
 
-    async fn catalogue_album(&self, id: &str) -> Result<Value, YoutubeError> {
+    async fn fetch_album(&self, id: &str) -> Result<ytmapi_rs::parse::GetAlbum, YoutubeError> {
         let query = GetAlbumQuery::new(AlbumID::from_raw(id));
         let mut raw = self.catalogue_response(&query, None).await?;
         // Normalize localized release labels (e.g. Japanese UI responses) so AlbumType parses cleanly.
@@ -1222,7 +1229,11 @@ impl Session {
                 _ => {}
             }
         }
-        let album = parse_query(&query, raw).map_err(|_| YoutubeError::Response)?;
+        parse_query(&query, raw).map_err(|_| YoutubeError::Response)
+    }
+
+    async fn catalogue_album(&self, id: &str) -> Result<Value, YoutubeError> {
+        let album = self.fetch_album(id).await?;
         let cover = thumbnail(&album.thumbnails);
         let items: Vec<_> = album
             .tracks
@@ -1626,9 +1637,7 @@ impl Session {
         album_id: &str,
         desired: bool,
     ) -> Result<Value, YoutubeError> {
-        let album = self
-            .catalogue_query(&GetAlbumQuery::new(AlbumID::from_raw(album_id)))
-            .await?;
+        let album = self.fetch_album(album_id).await?;
         let manager = album
             .tracks
             .into_iter()
@@ -1872,6 +1881,18 @@ mod tests {
         assert!(!rating_acknowledged(
             "dislike",
             &json!({"actions":[{"runAttestationCommand":{}}]})
+        ));
+        assert!(rating_acknowledged(
+            "like",
+            &json!({"responseContext": {}})
+        ));
+        assert!(rating_acknowledged(
+            "dislike",
+            &json!({"responseContext": {}})
+        ));
+        assert!(!rating_acknowledged(
+            "like",
+            &json!({"error": {"code": 400}, "responseContext": {}})
         ));
         assert!(rating_acknowledged(
             "unlike",
