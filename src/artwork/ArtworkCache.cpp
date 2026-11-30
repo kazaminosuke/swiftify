@@ -56,10 +56,10 @@ constexpr qint64 kDiskCacheBytes = 200LL * 1024 * 1024;
 // its decoded pixels let go once there (QSG_TRANSIENT_IMAGES), so decoded
 // covers kept here would only be kept twice. what reads a cover's bytes
 // again (another size of it, its colours) does so within moments
-constexpr int kEncodedCacheBytes = 2 * 1024 * 1024;
-constexpr int kDecodedCacheBytes = 4 * 1024 * 1024;
-constexpr int kMaxDownloads = 4;
-constexpr int kMaxPending = 128;
+constexpr int kEncodedCacheBytes = 8 * 1024 * 1024;
+constexpr int kDecodedCacheBytes = 16 * 1024 * 1024;
+constexpr int kMaxDownloads = 6;
+constexpr int kMaxPending = 256;
 constexpr int kMaxWaiters = 32;
 constexpr qint64 kMaxRemoteBytes = 8 * 1024 * 1024;
 constexpr qint64 kMaxDecodingBytes = 64 * 1024 * 1024;
@@ -123,8 +123,10 @@ bool ArtworkCache::allowsRemote(const QUrl &url, Remote remote)
     const QString host = url.host();
     switch (remote) {
     case Remote::YouTube:
-        return host.endsWith(QLatin1StringView(".ytimg.com")) || host == QLatin1StringView("yt3.ggpht.com")
-            || host == QLatin1StringView("yt3.googleusercontent.com");
+        return host == QLatin1StringView("ytimg.com") || host.endsWith(QLatin1StringView(".ytimg.com"))
+            || host == QLatin1StringView("ggpht.com") || host.endsWith(QLatin1StringView(".ggpht.com"))
+            || host == QLatin1StringView("googleusercontent.com")
+            || host.endsWith(QLatin1StringView(".googleusercontent.com"));
     case Remote::Playback:
         return host.endsWith(QLatin1StringView(".scdn.co")) || host.endsWith(QLatin1StringView(".spotifycdn.com"))
             || host.endsWith(QLatin1StringView(".stats.fm"));
@@ -147,13 +149,21 @@ void ArtworkCache::bytes(const QUrl &url, BytesCallback callback)
         return;
     }
     if (auto pending = m_downloads.find(url); pending != m_downloads.end()) {
+        if (m_waiting.removeOne(url)) {
+            m_waiting.enqueue(url);
+        }
         if (pending->size() >= kMaxWaiters) callback({});
         else pending->append(std::move(callback));
         return;
     }
     if (m_downloads.size() >= kMaxPending) {
-        callback({});
-        return;
+        if (!m_waiting.isEmpty()) {
+            const QUrl evicted = m_waiting.dequeue();
+            deliver(evicted, {});
+        } else {
+            callback({});
+            return;
+        }
     }
     m_downloads.insert(url, {std::move(callback)});
     m_waiting.enqueue(url);
@@ -163,7 +173,7 @@ void ArtworkCache::bytes(const QUrl &url, BytesCallback callback)
 void ArtworkCache::pumpDownloads()
 {
     while (m_active < kMaxDownloads && !m_waiting.isEmpty()) {
-        const QUrl url = m_waiting.dequeue();
+        const QUrl url = m_waiting.takeLast();
         ++m_active;
         if (url.isLocalFile()) {
             QtConcurrent::run(&m_workers, [path = url.toLocalFile()] {

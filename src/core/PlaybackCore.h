@@ -65,6 +65,7 @@ public:
     virtual void preloadYoutubeTrack(const QString &) {}
     /// 0 automatic (highest offered, Opus first), 1 AAC first, 2 smallest stream
     virtual void setYoutubeAudioQuality(int) {}
+    virtual void setYoutubeLocale(const QString &) {}
     /// the last YouTube Music track's streamed format (itag, codec, container,
     /// bitrate, sampleRate, channels), empty for other sources
     virtual QJsonObject youtubeStreamFormat() const { return {}; }

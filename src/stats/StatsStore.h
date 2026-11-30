@@ -186,6 +186,7 @@ private:
     void computeLocal();
     QCoro::Task<> loadStatsFm(CancelToken token);
     QCoro::Task<> fillGenres(QStringList artistIds, CancelToken token);
+    QCoro::Task<> fillYoutubeArtistArtworks(QList<Artist> artists, CancelToken token);
     void loadGenreCache();
     void saveGenreCache() const;
 
@@ -225,6 +226,7 @@ private:
     QHash<QString, QStringList> m_genres;
     QHash<QString, QUrl> m_artistArtwork;
     QSet<QString> m_genresAsked;
+    QSet<QString> m_artistArtworkAsked;
 };
 
 } // namespace swiftify

@@ -26,8 +26,11 @@
 
 #include <QDateTime>
 #include <QDeadlineTimer>
+#include <QElapsedTimer>
+#include <QHash>
 #include <QObject>
 #include <QTimer>
+#include <QUrl>
 #include <QtQml/qqmlregistration.h>
 
 #include <limits>
@@ -55,6 +58,7 @@ class PlaybackController : public QObject {
     QML_SINGLETON
 
     Q_PROPERTY(swiftify::Song currentSong READ currentSong NOTIFY currentSongChanged FINAL)
+    Q_PROPERTY(QUrl currentArtworkUrl READ currentArtworkUrl NOTIFY currentArtworkChanged FINAL)
     Q_PROPERTY(bool hasSong READ hasSong NOTIFY currentSongChanged FINAL)
     /// how long the crossfade into the current song lasts, 0 when it started without one
     Q_PROPERTY(int crossfadeMs READ crossfadeMs NOTIFY currentSongChanged FINAL)
@@ -116,11 +120,14 @@ public:
                        QObject *parent = nullptr, bool youtubeMusic = false);
     ~PlaybackController() override;
     void youtubeSessionChanged(bool explicitChange);
+    void setYoutubeSignedIn(bool signedIn);
+    void setYoutubeHistoryDelayMs(int delayMs);
 
     static PlaybackController *instance();
     static PlaybackController *create(QQmlEngine *, QJSEngine *);
 
     Song currentSong() const { return m_currentSong.value_or(Song {}); }
+    QUrl currentArtworkUrl() const { return m_currentArtworkUrl; }
     bool hasSong() const { return m_currentSong.has_value(); }
     int crossfadeMs() const { return int(m_crossfadeMs); }
     /// what is left of the crossfade into the current song
@@ -197,6 +204,8 @@ public:
     Q_INVOKABLE void playLast(const swiftify::Song &song);
     Q_INVOKABLE bool canMoveQueuedSong(const swiftify::Song &song, int direction) const;
     Q_INVOKABLE void moveQueuedSong(const swiftify::Song &song, int direction);
+    Q_INVOKABLE bool canMoveQueuedSongTo(const swiftify::Song &song, int upcomingIndex) const;
+    Q_INVOKABLE void moveQueuedSongTo(const swiftify::Song &song, int upcomingIndex);
     Q_INVOKABLE void removeQueuedSong(const swiftify::Song &song);
     /// Extend the radio queue only while it is still the queue that requested the page.
     void appendRadioTracks(quint64 queueRevision, const QList<Song> &tracks);
@@ -252,6 +261,8 @@ public:
 signals:
     void streamFormatChanged();
     void currentSongChanged();
+    void currentArtworkChanged();
+    void youtubeHistoryRecorded(const swiftify::Song &song);
     void playingChanged();
     void pauseRequested();
     void loadingChanged();
@@ -409,6 +420,22 @@ private:
     double m_sleepTimerDurationSeconds = 0;
     double m_volumeBeforeSleepTimer = -1;
     SleepFade m_sleepFade = SleepFade::None;
+
+    QHash<QString, Lyrics> m_lyricsCache;
+    void invalidateLyricsCache(const QString &uri);
+    void updateYoutubeHistoryTimer();
+    void triggerYoutubeHistoryReport();
+    QCoro::Task<> runRecordYoutubeHistory(Song song, quint64 playSerial);
+
+    bool m_youtubeSignedIn = false;
+    quint64 m_playInstanceSerial = 0;
+    bool m_youtubeHistoryRecorded = false;
+    bool m_youtubeHistoryInFlight = false;
+    qint64 m_youtubeHeardMs = 0;
+    int m_youtubeHistoryDelayMs = 3000;
+    QElapsedTimer m_ytHeardElapsed;
+    QTimer m_ytHistoryTimer;
+    QUrl m_currentArtworkUrl;
 
     bool m_visualizersEnabled = true;
     bool m_presentationActive = true;

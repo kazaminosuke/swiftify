@@ -254,6 +254,7 @@ Item {
     SearchField {
         id: search
         objectName: "toolbarSearch"
+        property bool animateWidth: false
         x: root.searchRightEdge - width
         anchors.verticalCenter: parent.verticalCenter
         z: editing ? 9 : 0
@@ -262,6 +263,15 @@ Item {
             if (!visible)
                 return 0;
             return editing ? Math.max(40, Math.min(340, root.searchRightEdge - root.searchLeftEdge)) : root.reservedSearchWidth;
+        }
+        onEditingChanged: {
+            animateWidth = true
+            searchWidthTimer.restart()
+        }
+        Timer {
+            id: searchWidthTimer
+            interval: 260
+            onTriggered: search.animateWidth = false
         }
         placeholder: root.searching ? (Library.youtubeMusic ? qsTr("Search YouTube Music") : qsTr("Search Spotify"))
                                     : qsTr("Find in Playlist")
@@ -281,6 +291,7 @@ Item {
         }
 
         Behavior on width {
+            enabled: !Appearance.performanceMode && search.animateWidth
             ElementMoveSmall {}
         }
     }

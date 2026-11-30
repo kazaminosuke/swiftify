@@ -79,7 +79,34 @@ Item {
         // was to its new place, the ones nearest the sung line first, so the
         // column arrives as a wave rather than a block
         signal stepped(real delta)
+        property bool manualBrowsing: false
 
+        Timer {
+            id: resumeFollowTimer
+            interval: 4500
+            onTriggered: {
+                list.manualBrowsing = false
+                list.follow(true)
+            }
+        }
+
+        onDragStarted: {
+            manualBrowsing = true
+            resumeFollowTimer.restart()
+        }
+        onFlickStarted: {
+            manualBrowsing = true
+            resumeFollowTimer.restart()
+        }
+
+        WheelHandler {
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            onWheel: (event) => {
+                list.manualBrowsing = true
+                resumeFollowTimer.restart()
+                event.accepted = false
+            }
+        }
 
         layer.enabled: true
         layer.textureSize: Qt.size(Math.ceil(width * (Settings.zoom > 0 ? Settings.zoom : 1) * (Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1)),
@@ -93,7 +120,7 @@ Item {
 
         function follow(animated: bool) {
             const index = Player.activeLyricIndex
-            if (index < 0) {
+            if (index < 0 || list.manualBrowsing) {
                 return
             }
             const item = list.itemAtIndex(index)
@@ -102,9 +129,10 @@ Item {
                 list.positionViewAtIndex(index, ListView.Center)
                 return
             }
+            const maxY = Math.max(list.originY - list.topMargin,
+                                  list.contentHeight + list.originY - list.height + list.bottomMargin)
             const target = Math.max(list.originY - list.topMargin,
-                                    Math.min(item.y + item.height / 2 - list.height / 2,
-                                             list.contentHeight + list.originY - list.height + list.bottomMargin))
+                                    Math.min(item.y + item.height / 2 - list.height * 0.34, maxY))
             const delta = target - list.contentY
             scroll.stop()
             // with reduced motion the column scrolls there on a plain ease
@@ -140,6 +168,7 @@ Item {
             required property int index
             required property string words
             required property int startTimeMs
+            required property bool hasWordTimings
             readonly property bool active: !Player.lyricsSynchronized || Player.activeLyricIndex === index
             property bool highlighted: false
             property real glowStrength: active ? 1 : 0
@@ -216,10 +245,14 @@ Item {
                 rightPadding: 24
                 topPadding: 14
                 bottomPadding: 14
-                readonly property bool wordHighlight: line.active && Player.activeLyricWord >= 0
+                readonly property bool wordHighlight: Player.lyricsSynchronized && line.active && line.hasWordTimings
                 textFormat: wordHighlight ? Text.StyledText : Text.PlainText
-                text: wordHighlight ? Player.lyrics.highlightedWords(line.index, Player.activeLyricWord)
-                                    : line.words.length > 0 ? line.words : "♪"
+                text: wordHighlight
+                    ? Player.lyrics.styledWords(line.index,
+                                                Math.max(0, Player.livePositionMs - Player.lyricsDelayMs),
+                                                "white",
+                                                Qt.rgba(1, 1, 1, 0.45))
+                    : (line.words.length > 0 ? line.words : "♪")
                 wrapMode: Text.Wrap
                 font.pixelSize: 30
                 font.weight: Font.Bold
@@ -253,6 +286,8 @@ Item {
                 enabled: Player.lyricsSynchronized
                 cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                 onClicked: {
+                    list.manualBrowsing = false
+                    resumeFollowTimer.stop()
                     line.highlighted = true
                     flash.restart()
                     Player.seekToLyricLine(line.index)
@@ -264,6 +299,7 @@ Item {
             leftPadding: 18
             topPadding: 46
             text: qsTr("Lyrics provided by ") + qsTranslate("LyricsProvider", Player.lyricsProvider)
+                  + (Player.lyricsSynchronized ? "" : " · " + qsTr("Unsynced"))
             Accessible.role: Accessible.StaticText
             Accessible.name: text
             font.pixelSize: Appearance.fontSize.smaller

@@ -112,7 +112,8 @@ Rectangle {
         Keys.onEnterPressed: root.accepted()
 
         StyledText {
-            Reveal.shown: input.text.length === 0
+            objectName: "fieldPlaceholder"
+            Reveal.shown: input.text.length === 0 && input.preeditText.length === 0
             text: root.placeholder
             color: Appearance.colors.onSurfaceVariant
             font.pixelSize: Appearance.fontSize.small

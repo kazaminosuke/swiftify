@@ -19,6 +19,7 @@
 #pragma once
 
 #include <QAbstractListModel>
+#include <QColor>
 #include <QString>
 #include <QtQml/qqmlregistration.h>
 
@@ -76,6 +77,7 @@ public:
         WordsRole = Qt::UserRole + 1,
         StartTimeMsRole,
         EndTimeMsRole,
+        HasWordTimingsRole,
     };
 
     explicit LyricsModel(QObject *parent = nullptr);
@@ -87,6 +89,7 @@ public:
     int count() const { return int(m_lines.size()); }
     void setLines(const QList<LyricLine> &lines);
     Q_INVOKABLE QString highlightedWords(int row, int word) const;
+    Q_INVOKABLE QString styledWords(int row, int positionMs, const QColor &sung, const QColor &upcoming) const;
     quint32 startTimeMs(int row) const { return row >= 0 && row < m_lines.size() ? m_lines.at(row).startTimeMs : 0; }
 
 signals:

@@ -69,6 +69,21 @@ QString trackLyricsDelayKey(const Song &song)
     const auto id = QCryptographicHash::hash(song.uri.toUtf8(), QCryptographicHash::Sha256).toHex();
     return QStringLiteral("trackLyricsDelayMs/") + QString::fromLatin1(id);
 }
+
+bool isExternalLyricsProvider(const QString &provider)
+{
+    return provider == QLatin1StringView("LRCLIB")
+        || provider == QLatin1StringView("PetitLyrics")
+        || provider == QLatin1StringView("Kugou");
+}
+
+QString lyricsCacheKey(const Song &song, bool externalEnabled, bool secondaryEnabled)
+{
+    return song.uri + QLatin1Char('|') + (externalEnabled ? QLatin1Char('1') : QLatin1Char('0'))
+        + QLatin1Char('|') + (secondaryEnabled ? QLatin1Char('1') : QLatin1Char('0'))
+        + QLatin1Char('|') + QString::number(song.durationMs);
+}
+
 const QString kPlaybackStateKey = QStringLiteral("lastPlaybackState");
 
 /// a restart is offered after this much of a song has played
@@ -94,6 +109,8 @@ PlaybackController::PlaybackController(PlaybackCore *core, SpotifySession *sessi
 
     m_pollTimer.setInterval(250);
     connect(&m_pollTimer, &QTimer::timeout, this, &PlaybackController::pollPlayback);
+    m_ytHistoryTimer.setSingleShot(true);
+    connect(&m_ytHistoryTimer, &QTimer::timeout, this, &PlaybackController::triggerYoutubeHistoryReport);
     m_networkRetryTimer.setSingleShot(true);
     connect(&m_networkRetryTimer, &QTimer::timeout, this, [this] {
         emit streamFormatChanged();
@@ -127,12 +144,14 @@ PlaybackController::PlaybackController(PlaybackCore *core, SpotifySession *sessi
     connect(m_settings, &Settings::playerBarVisualizerChanged, this, updateVisualizers);
     connect(m_settings, &Settings::trackListVisualizerChanged, this, updateVisualizers);
     connect(m_settings, &Settings::immersiveVisualizerChanged, this, updateVisualizers);
-    connect(m_settings, &Settings::externalLyricsEnabledChanged, this, [this] {
-        if (m_currentSong && m_currentSong->isYoutubeMusic() && !m_restoredPlayback
-            && (!m_lyrics || !m_lyrics->synchronized || m_lyrics->provider == QLatin1StringView("LRCLIB"))) {
+    const auto reloadExternalLyrics = [this] {
+        if (m_currentSong && m_currentSong->isYoutubeMusic() && !hasLocalLyrics()
+            && (!m_lyrics || !m_lyrics->synchronized || isExternalLyricsProvider(m_lyrics->provider))) {
             loadLyrics(*m_currentSong);
         }
-    });
+    };
+    connect(m_settings, &Settings::externalLyricsEnabledChanged, this, reloadExternalLyrics);
+    connect(m_settings, &Settings::externalLyricsSecondaryChanged, this, reloadExternalLyrics);
     connect(m_session, &SpotifySession::playbackConnected, this, [this] {
         try {
             m_core->setVolume(float(m_volume));
@@ -202,6 +221,7 @@ void PlaybackController::restorePlaybackState()
     m_shuffle = state->shuffle;
     m_repeatMode = RepeatMode(state->repeat);
     m_currentSong = current;
+    m_currentArtworkUrl = current.artworkUrl;
     m_livePositionMs = m_publishedPositionMs = state->positionMs;
     m_durationMs = state->durationMs;
     m_resumePositionMs = state->positionMs;
@@ -272,6 +292,13 @@ void PlaybackController::adoptRemoteSong(const Song &song)
     // what comes next is up to whoever started it; swiftify's own up next
     // would only be wrong about it
     ++m_queueRevision;
+    ++m_playInstanceSerial;
+    m_youtubeHistoryRecorded = false;
+    m_youtubeHistoryInFlight = false;
+    m_youtubeHeardMs = 0;
+    m_ytHeardElapsed.invalidate();
+    m_ytHistoryTimer.stop();
+    m_lyricsCache.clear();
     m_resumeQueueAtTail = false;
     m_queue = {song};
     m_shuffledQueue = {song};
@@ -320,11 +347,17 @@ void PlaybackController::setCurrentSong(const std::optional<Song> &song, quint32
     const bool changed = song.has_value() != m_currentSong.has_value()
         || (song && m_currentSong && !song->isSameInstance(*m_currentSong));
     m_currentSong = song;
+    const QUrl nextArt = song ? song->artworkUrl : QUrl();
+    const bool artChanged = m_currentArtworkUrl != nextArt;
+    m_currentArtworkUrl = nextArt;
     restoreLyricsDelay();
     m_crossfadeMs = crossfadeMs;
     m_crossfadeDeadline.setRemainingTime(qint64(crossfadeMs));
     if (changed) {
         emit currentSongChanged();
+    }
+    if (changed || artChanged) {
+        emit currentArtworkChanged();
     }
 }
 
@@ -341,6 +374,7 @@ void PlaybackController::setPlaying(bool playing)
     m_playing = playing;
     emit playingChanged();
     updatePlaybackWorkers();
+    updateYoutubeHistoryTimer();
     if (m_playing) {
         preloadNextTrack();
     }
@@ -351,6 +385,7 @@ void PlaybackController::setLoading(bool loading)
     if (m_loading != loading) {
         m_loading = loading;
         emit loadingChanged();
+        updateYoutubeHistoryTimer();
     }
 }
 
@@ -536,7 +571,12 @@ void PlaybackController::refreshSongDetails(const QList<Song> &fresh)
         queueDidChange();
     }
     if (m_currentSong && update(*m_currentSong)) {
+        const bool artChanged = m_currentArtworkUrl != m_currentSong->artworkUrl;
+        m_currentArtworkUrl = m_currentSong->artworkUrl;
         emit currentSongChanged();
+        if (artChanged) {
+            emit currentArtworkChanged();
+        }
         syncMediaSession();
     }
 }
@@ -742,6 +782,32 @@ void PlaybackController::moveQueuedSong(const Song &song, int direction)
     syncMediaSession();
 }
 
+bool PlaybackController::canMoveQueuedSongTo(const Song &song, int upcomingIndex) const
+{
+    const int current = currentQueueIndex();
+    if (current < 0 || m_remote || upcomingIndex < 0) return false;
+    const qsizetype at = upcomingQueueIndex(song);
+    if (at < 0) return false;
+    const qsizetype clamped = std::clamp<qsizetype>(current + 1 + qsizetype(upcomingIndex),
+                                                    current + 1, activeQueue().size() - 1);
+    return clamped != at;
+}
+
+void PlaybackController::moveQueuedSongTo(const Song &song, int upcomingIndex)
+{
+    if (!canMoveQueuedSongTo(song, upcomingIndex)) return;
+    const int current = currentQueueIndex();
+    const qsizetype at = upcomingQueueIndex(song);
+    auto &queue = m_shuffle && !m_shuffledQueue.isEmpty() ? m_shuffledQueue : m_queue;
+    const qsizetype target = std::clamp<qsizetype>(current + 1 + qsizetype(upcomingIndex),
+                                                   current + 1, queue.size() - 1);
+    if (target == at) return;
+    queue.move(at, target);
+    m_resumeQueueAtTail = false;
+    queueDidChange();
+    syncMediaSession();
+}
+
 void PlaybackController::removeQueuedSong(const Song &song)
 {
     if (upcomingQueueIndex(song) < 0) return;
@@ -826,6 +892,12 @@ void PlaybackController::startPlayback(const Song &song, bool recordHistory, boo
     const bool steppingBack = std::exchange(m_steppingBack, false);
     m_crossfadeStarted = crossfadeDurationMs > 0;
     const quint64 crossfadeSerial = ++m_crossfadeSerial;
+    ++m_playInstanceSerial;
+    m_youtubeHistoryRecorded = false;
+    m_youtubeHistoryInFlight = false;
+    m_youtubeHeardMs = 0;
+    m_ytHeardElapsed.invalidate();
+    m_ytHistoryTimer.stop();
     m_playbackNeedsLoad = true;
     m_restoredPlayback = false;
     m_resumePositionMs = initialPositionMs;
@@ -1549,6 +1621,13 @@ void PlaybackController::updateStreamFormat(const Song &song)
         return;
     }
     const QJsonObject format = m_core->youtubeStreamFormat();
+    const QUrl hiRes(format.value(QStringLiteral("artworkUrl")).toString());
+    if (hiRes.isValid() && hiRes != m_currentArtworkUrl && m_currentSong && m_currentSong->isSameInstance(song)) {
+        m_currentArtworkUrl = hiRes;
+        m_currentSong->artworkUrl = hiRes;
+        emit currentArtworkChanged();
+        syncMediaSession();
+    }
     const QString codec = format.value(QStringLiteral("codec")).toString();
     if (codec.isEmpty()) {
         setStreamFormat({});
@@ -1633,6 +1712,9 @@ void PlaybackController::loadLyrics(const Song &song)
 QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
 {
     std::optional<Lyrics> lyrics;
+    const bool externalEnabled = m_settings->externalLyricsEnabled();
+    const bool secondaryEnabled = m_settings->externalLyricsSecondary();
+    const QString cacheKey = lyricsCacheKey(song, externalEnabled, secondaryEnabled);
     if (song.uri == QLatin1StringView(kLoadingTestUri)) {
         // nothing to ask anyone for
     } else if (song.isLocalFile()) {
@@ -1641,19 +1723,29 @@ QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
         lyrics = Lyrics::besideFile(song.localPath());
     } else if (song.isYoutubeMusic() && (lyrics = Lyrics::besideFile(youtubeLyricsBase(song)))) {
         // the person's own file for this song comes before every provider
+    } else if (song.isYoutubeMusic() && m_lyricsCache.contains(cacheKey)) {
+        lyrics = m_lyricsCache.value(cacheKey);
     } else {
-        try {
-            if (song.isYoutubeMusic()) {
+        if (song.isYoutubeMusic()) {
+            try {
                 const QJsonObject query{{QStringLiteral("operation"), QStringLiteral("lyrics")},
                                         {QStringLiteral("id"), song.spotifyId()}};
                 const QString response = co_await m_core->youtubeRequest(
                     QString::fromUtf8(QJsonDocument(query).toJson(QJsonDocument::Compact)));
                 if (isCancelled(token) || !isCurrent(song)) co_return;
                 lyrics = Lyrics::fromYoutubeMusic(response.toUtf8());
-                if (m_settings->externalLyricsEnabled() && (!lyrics || !lyrics->synchronized)
-                    && song.durationMs > 0 && !song.name.trimmed().isEmpty() && !song.artists.trimmed().isEmpty()) {
+            } catch (const Cancelled &) {
+                co_return;
+            } catch (const SpotifyError &) {
+            }
+            if (externalEnabled && (!lyrics || !lyrics->synchronized)
+                && song.durationMs > 0 && !song.name.trimmed().isEmpty() && !song.artists.trimmed().isEmpty()) {
+                try {
                     QJsonArray providers {QStringLiteral("lrclib")};
-                    if (m_settings->externalLyricsSecondary()) providers.append(QStringLiteral("kugou"));
+                    if (secondaryEnabled) {
+                        providers.append(QStringLiteral("petitlyrics"));
+                        providers.append(QStringLiteral("kugou"));
+                    }
                     const QJsonObject fallback{{QStringLiteral("operation"), QStringLiteral("fallback_lyrics")},
                                                {QStringLiteral("title"), song.name},
                                                {QStringLiteral("artist"), song.artists},
@@ -1667,13 +1759,24 @@ QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
                         parsed && (!lyrics || parsed->synchronized)) {
                         lyrics = std::move(parsed);
                     }
+                } catch (const Cancelled &) {
+                    co_return;
+                } catch (const SpotifyError &) {
                 }
-            } else {
-                lyrics = Lyrics::fromJson((co_await m_core->lyricsJson(song.uri)).toUtf8());
             }
-        } catch (const Cancelled &) {
-            co_return;
-        } catch (const SpotifyError &) {
+            if (lyrics && !lyrics->lines.isEmpty()) {
+                if (m_lyricsCache.size() >= 64) {
+                    m_lyricsCache.clear();
+                }
+                m_lyricsCache.insert(cacheKey, *lyrics);
+            }
+        } else {
+            try {
+                lyrics = Lyrics::fromJson((co_await m_core->lyricsJson(song.uri)).toUtf8());
+            } catch (const Cancelled &) {
+                co_return;
+            } catch (const SpotifyError &) {
+            }
         }
     }
     if (isCancelled(token) || !isCurrent(song)) {
@@ -1689,6 +1792,18 @@ QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
     m_lyricsRequest.finish(token);
     emit lyricsChanged();
     updateActiveLyricLine();
+}
+
+void PlaybackController::invalidateLyricsCache(const QString &uri)
+{
+    const QString prefix = uri + QLatin1Char('|');
+    for (auto it = m_lyricsCache.begin(); it != m_lyricsCache.end();) {
+        if (it.key().startsWith(prefix)) {
+            it = m_lyricsCache.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 void PlaybackController::restoreLyricsDelay()
@@ -1803,6 +1918,7 @@ bool PlaybackController::attachLyricsFile(const QUrl &file)
         reportError(QStringLiteral("Attaching lyrics"), tr("The lyrics file could not be saved."));
         return false;
     }
+    invalidateLyricsCache(m_currentSong->uri);
     loadLyrics(*m_currentSong);
     return true;
 }
@@ -1816,6 +1932,7 @@ void PlaybackController::detachLocalLyrics()
     for (const char *suffix : {".swiftify.ttml", ".lrc", ".ttml"}) {
         QFile::remove(info.dir().filePath(info.completeBaseName() + QLatin1StringView(suffix)));
     }
+    invalidateLyricsCache(m_currentSong->uri);
     loadLyrics(*m_currentSong);
 }
 
@@ -1854,6 +1971,7 @@ bool PlaybackController::saveLyricLine(int index, QString timeMs, QString text)
         return false;
     }
     edited.provider = QStringLiteral("TTML file");
+    invalidateLyricsCache(m_currentSong->uri);
     m_lyrics = std::move(edited);
     m_lyricsModel->setLines(m_lyrics->lines);
     updateActiveLyricLine();
@@ -1979,6 +2097,88 @@ void PlaybackController::cancelSleepTimer()
 
 // --- logout ------------------------------------------------------------------------
 
+void PlaybackController::setYoutubeSignedIn(bool signedIn)
+{
+    if (m_youtubeSignedIn == signedIn) return;
+    m_youtubeSignedIn = signedIn;
+    updateYoutubeHistoryTimer();
+}
+
+void PlaybackController::setYoutubeHistoryDelayMs(int delayMs)
+{
+    m_youtubeHistoryDelayMs = std::max(0, delayMs);
+    updateYoutubeHistoryTimer();
+}
+
+void PlaybackController::updateYoutubeHistoryTimer()
+{
+    const bool eligible = m_youtubeMusic && m_youtubeSignedIn && m_currentSong
+        && m_currentSong->isYoutubeMusic() && !m_currentSong->spotifyId().isEmpty()
+        && m_playing && !m_loading && !m_youtubeHistoryRecorded && !m_youtubeHistoryInFlight;
+    if (!eligible) {
+        if (m_ytHeardElapsed.isValid()) {
+            m_youtubeHeardMs += m_ytHeardElapsed.elapsed();
+            m_ytHeardElapsed.invalidate();
+        }
+        m_ytHistoryTimer.stop();
+        return;
+    }
+    const qint64 duration = std::max<qint64>(m_durationMs, m_currentSong->durationMs);
+    const qint64 threshold = (duration > 0 && duration < 6000)
+        ? std::min<qint64>(m_youtubeHistoryDelayMs, std::max<qint64>(250, duration / 2))
+        : qint64(m_youtubeHistoryDelayMs);
+    const qint64 alreadyHeard = m_youtubeHeardMs + (m_ytHeardElapsed.isValid() ? m_ytHeardElapsed.elapsed() : 0);
+    const qint64 remaining = threshold - alreadyHeard;
+    if (remaining <= 0) {
+        triggerYoutubeHistoryReport();
+        return;
+    }
+    if (!m_ytHeardElapsed.isValid()) {
+        m_ytHeardElapsed.start();
+    }
+    m_ytHistoryTimer.start(int(remaining));
+}
+
+void PlaybackController::triggerYoutubeHistoryReport()
+{
+    if (!m_youtubeMusic || !m_youtubeSignedIn || !m_currentSong || !m_currentSong->isYoutubeMusic()
+        || !m_playing || m_loading || m_youtubeHistoryRecorded || m_youtubeHistoryInFlight) {
+        return;
+    }
+    if (m_ytHeardElapsed.isValid()) {
+        m_youtubeHeardMs += m_ytHeardElapsed.elapsed();
+        m_ytHeardElapsed.invalidate();
+    }
+    const QString id = m_currentSong->spotifyId();
+    if (id.isEmpty()) return;
+    m_youtubeHistoryInFlight = true;
+    detach(runRecordYoutubeHistory(*m_currentSong, m_playInstanceSerial));
+}
+
+QCoro::Task<> PlaybackController::runRecordYoutubeHistory(Song song, quint64 playSerial)
+{
+    const QPointer<PlaybackController> owner(this);
+    bool recorded = false;
+    try {
+        const QJsonObject payload {{QStringLiteral("operation"), QStringLiteral("recordHistory")},
+                                   {QStringLiteral("id"), song.spotifyId()}};
+        const QString response = co_await m_core->youtubeRequest(
+            QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Compact)));
+        recorded = QJsonDocument::fromJson(response.toUtf8()).object().value(QStringLiteral("recorded")).toBool(true);
+    } catch (const Cancelled &) {
+    } catch (const SpotifyError &error) {
+        qCDebug(lcPlayer).noquote() << "youtube playback history:" << error.message();
+    }
+    if (!owner) co_return;
+    if (playSerial == m_playInstanceSerial) {
+        m_youtubeHistoryInFlight = false;
+        if (recorded) {
+            m_youtubeHistoryRecorded = true;
+            emit youtubeHistoryRecorded(song);
+        }
+    }
+}
+
 void PlaybackController::youtubeSessionChanged(bool explicitChange)
 {
     const bool streaming = m_currentSong && m_currentSong->isYoutubeMusic();
@@ -2023,6 +2223,13 @@ void PlaybackController::youtubeSessionChanged(bool explicitChange)
 void PlaybackController::reset()
 {
     ++m_queueRevision;
+    ++m_playInstanceSerial;
+    m_youtubeHistoryRecorded = false;
+    m_youtubeHistoryInFlight = false;
+    m_youtubeHeardMs = 0;
+    m_ytHeardElapsed.invalidate();
+    m_ytHistoryTimer.stop();
+    m_lyricsCache.clear();
     m_resumeQueueAtTail = false;
     m_saveTimer.stop();
     m_checkpointTimer.stop();

@@ -96,6 +96,52 @@ signals:
     SWIFTIFY_ITEM_LIST_MODEL(PlaylistListModel, Playlist)
 };
 
+/// Exposes an optional leading utility tile ahead of a PlaylistListModel
+/// without changing GridView.model's object identity (preserving header focus).
+class PlaylistGridModel : public QAbstractListModel {
+    Q_OBJECT
+    QML_ELEMENT
+
+    Q_PROPERTY(swiftify::PlaylistListModel *source READ source WRITE setSource NOTIFY sourceChanged FINAL)
+    Q_PROPERTY(int leading READ leading WRITE setLeading NOTIFY leadingChanged FINAL)
+    Q_PROPERTY(int count READ count NOTIFY countChanged FINAL)
+
+public:
+    enum Role {
+        PlaylistRole = PlaylistListModel::PlaylistRole,
+        IdRole = PlaylistListModel::IdRole,
+        NameRole = PlaylistListModel::NameRole,
+        DescriptionRole = PlaylistListModel::DescriptionRole,
+        SongCountRole = PlaylistListModel::SongCountRole,
+        ArtworkUrlRole = PlaylistListModel::ArtworkUrlRole,
+        OwnerNameRole = PlaylistListModel::OwnerNameRole,
+        IsLeadingRole = Qt::UserRole + 100,
+    };
+    Q_ENUM(Role)
+
+    explicit PlaylistGridModel(QObject *parent = nullptr);
+
+    PlaylistListModel *source() const { return m_source; }
+    void setSource(PlaylistListModel *source);
+    int leading() const { return m_leading; }
+    void setLeading(int leading);
+    int count() const { return rowCount(); }
+
+    int rowCount(const QModelIndex &parent = {}) const override;
+    QVariant data(const QModelIndex &index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+signals:
+    void sourceChanged();
+    void leadingChanged();
+    void countChanged();
+
+private:
+    PlaylistListModel *m_source = nullptr;
+    int m_leading = 0;
+    int m_sourceCount = 0;
+};
+
 class AlbumListModel : public QAbstractListModel {
     Q_OBJECT
     QML_ELEMENT

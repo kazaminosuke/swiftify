@@ -86,10 +86,11 @@ Rectangle {
         }
 
         StyledText {
+            objectName: "searchPlaceholder"
             width: input.width
             elide: Text.ElideRight
             anchors.verticalCenter: parent.verticalCenter
-            Reveal.shown: input.text.length === 0
+            Reveal.shown: input.text.length === 0 && input.preeditText.length === 0
             text: root.placeholder
             color: Appearance.colors.onSurfaceVariant
             font.pixelSize: Appearance.fontSize.small
@@ -101,7 +102,7 @@ Rectangle {
         anchors.right: parent.right
         anchors.rightMargin: 4
         anchors.verticalCenter: parent.verticalCenter
-        Reveal.shown: input.text.length > 0 && root.width >= 100
+        Reveal.shown: (input.text.length > 0 || input.preeditText.length > 0) && root.width >= 100
         symbol: "close"
         size: 32
         iconSize: 18

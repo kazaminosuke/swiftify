@@ -54,6 +54,8 @@ public:
     static QString disabledLanguageMessage();
     static QString disabledLanguageErrorMessage();
 
+    QString effectiveLanguage() const;
+
 signals:
     void languageChanged();
 

@@ -217,7 +217,7 @@ Item {
             ArtworkImage {
                 anchors.fill: parent
                 radius: Appearance.sizes.smallArtworkRadius
-                source: Player.currentSong.artworkUrl
+                source: Player.currentArtworkUrl
                 crossfade: true
             }
 
@@ -293,8 +293,8 @@ Item {
 
             Column {
                 anchors.left: parent.left
-                anchors.right: more.visible ? more.left : parent.right
-                anchors.rightMargin: more.visible ? 4 : 0
+                anchors.right: likeButton.visible ? likeButton.left : (more.visible ? more.left : parent.right)
+                anchors.rightMargin: (likeButton.visible || more.visible) ? 4 : 0
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 1
 
@@ -349,6 +349,26 @@ Item {
                     font.pixelSize: Appearance.fontSize.smaller
                     color: root.scheme.onSurfaceVariant
                 }
+            }
+
+            IconButton {
+                id: likeButton
+                objectName: "playerBarLikeButton"
+                anchors.right: more.left
+                anchors.rightMargin: 2
+                anchors.verticalCenter: parent.verticalCenter
+                Reveal.shown: !root.compact && Library.youtubeMusic && Library.youtubeSignedIn
+                              && Player.hasSong && !Player.currentSong.isLocalFile
+                readonly property bool liked: Library.savedRevision >= 0 && Library.isLiked(Player.currentSong.uri)
+                scheme: root.scheme
+                symbol: "thumb_up"
+                alwaysFilled: liked
+                iconColor: liked ? root.scheme.primary : root.scheme.onSurfaceVariant
+                size: 28
+                iconSize: 17
+                tooltip: liked ? qsTr("Remove Like") : qsTr("Like Song")
+                Accessible.name: tooltip
+                onClicked: Library.toggleLiked(Player.currentSong)
             }
 
             IconButton {

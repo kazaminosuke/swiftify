@@ -101,7 +101,7 @@ Flickable {
                         id: chip
                         required property string modelData
                         height: 36
-                        width: chipLabel.implicitWidth + 16 + 36
+                        width: chipLabel.width + 34 + 38
                         radius: 18
                         color: chipArea.containsMouse ? Appearance.colors.surfaceContainerHigh : Appearance.colors.surfaceContainer
                         border.width: 1
@@ -123,6 +123,7 @@ Flickable {
                         }
                         StyledText {
                             id: chipLabel
+                            objectName: "recentChipLabel"
                             x: 34
                             anchors.verticalCenter: parent.verticalCenter
                             width: Math.min(implicitWidth, 260)
@@ -130,6 +131,8 @@ Flickable {
                             elide: Text.ElideRight
                         }
                         IconButton {
+                            id: chipClose
+                            objectName: "recentChipClose"
                             anchors.right: parent.right
                             anchors.rightMargin: 4
                             anchors.verticalCenter: parent.verticalCenter

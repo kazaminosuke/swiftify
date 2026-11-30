@@ -118,6 +118,18 @@ void RustCore::open()
         swiftify_string_free(swiftify_core_set_audio_cache(m_core, m_cachePath.toUtf8().constData(),
                                                            quint64(std::max<qint64>(0, m_cacheBytes))));
     }
+    if (!m_youtubeLocale.isEmpty()) {
+        swiftify_core_youtube_set_locale(m_core, m_youtubeLocale.toUtf8().constData());
+    }
+}
+
+void RustCore::setYoutubeLocale(const QString &language)
+{
+    const QString next = language.trimmed().isEmpty() ? QStringLiteral("en") : language.trimmed();
+    m_youtubeLocale = next;
+    if (m_core) {
+        swiftify_core_youtube_set_locale(m_core, m_youtubeLocale.toUtf8().constData());
+    }
 }
 
 void RustCore::close()

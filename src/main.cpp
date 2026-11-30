@@ -334,6 +334,9 @@ int main(int argc, char *argv[])
 #else
     PlaybackCore &core = rustCore;
 #endif
+    core.setYoutubeLocale(translations.effectiveLanguage());
+    QObject::connect(&translations, &Translations::languageChanged, &core,
+                     [&] { core.setYoutubeLocale(translations.effectiveLanguage()); });
     // what playback connects with: the streaming quality, and how much of
     // what it streams is kept so a song played again needs no download
     const auto applyStreaming = [&] {
@@ -359,11 +362,14 @@ int main(int argc, char *argv[])
     LibraryStore library(&session, &settings, &errors, nullptr, youtubeMusic);
     library.attachPlayer(&player);
     if (youtubeMusic) {
+        if (youtubeSession.connected()) player.setYoutubeSignedIn(true);
         QObject::connect(&youtubeSession, &YouTubeMusicSession::sessionReplaced, &library, [&](bool explicitChange) {
             library.setYoutubeSignedIn(youtubeSession.connected(), explicitChange);
         });
-        QObject::connect(&youtubeSession, &YouTubeMusicSession::sessionReplaced,
-                         &player, &PlaybackController::youtubeSessionChanged);
+        QObject::connect(&youtubeSession, &YouTubeMusicSession::sessionReplaced, &player, [&](bool explicitChange) {
+            player.setYoutubeSignedIn(youtubeSession.connected());
+            player.youtubeSessionChanged(explicitChange);
+        });
     }
     AudioShaping sound(&core, &settings, &session);
     LocalLibrary localFiles(&settings);

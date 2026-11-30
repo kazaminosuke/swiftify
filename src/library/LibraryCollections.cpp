@@ -598,7 +598,7 @@ QCoro::Task<> LibraryStore::appendPlaylistPages(Playlist playlist, QJsonObject r
             if (!owner || !(m_destination == target)) co_return;
             if (!page.value(QStringLiteral("completePlaylistOrder")).toBool()) completeOrder = false;
             const QList<Song> rows = youtubeSongs(page.value(QStringLiteral("items")).toArray());
-            setSongs(m_songs + rows);
+            appendPlaylistSongs(rows);
             request.insert(QStringLiteral("continuation"), page.value(QStringLiteral("continuation")).toString());
         }
         if (!owner || !(m_destination == target)) co_return;

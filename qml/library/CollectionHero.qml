@@ -132,6 +132,7 @@ Item {
                 MaterialSymbol {
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.kind === "ALBUM" ? "album" : root.kind === "ARTIST" ? "person"
+                        : root.kind === "HISTORY" ? "history"
                         : root.kind === "LOCAL FILES" ? "folder" : "queue_music"
                     iconSize: 15
                     fill: 1

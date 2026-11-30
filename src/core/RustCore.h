@@ -50,6 +50,7 @@ public:
     QCoro::Task<> playTrack(QString spotifyUri) override;
     void preloadYoutubeTrack(const QString &uri) override;
     void setYoutubeAudioQuality(int quality) override { m_youtubeQuality = quality; }
+    void setYoutubeLocale(const QString &language) override;
     QJsonObject youtubeStreamFormat() const override { return m_streamFormat; }
     void preloadTrack(const QString &spotifyUri, bool preloadStandby) override;
     QCoro::Task<> crossfadeTrack(QString spotifyUri, quint32 durationMs) override;
@@ -110,6 +111,7 @@ private:
     bool m_normalizeVolume = false;
     QString m_cachePath;
     qint64 m_cacheBytes = 0;
+    QString m_youtubeLocale = QStringLiteral("en");
 };
 
 } // namespace swiftify

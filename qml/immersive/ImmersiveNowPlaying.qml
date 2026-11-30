@@ -186,7 +186,7 @@ Item {
                 // its edge squiggles with the music, in the cover's colour
                 squiggleFollowsPlayback: true
                 squiggleColor: PlayerStyle.primary
-                source: Player.currentSong.artworkUrl
+                source: Player.currentArtworkUrl
                 crossfade: true
                 revealDuration: Player.crossfadeMs
             }
@@ -255,13 +255,29 @@ Item {
                         objectName: "immersiveArtist"
                         anchors.horizontalCenter: parent.horizontalCenter
                         anchors.verticalCenter: parent.verticalCenter
-                        width: Math.min(implicitWidth + 1, parent.width - (more.width + 6) * 2)
+                        width: Math.min(implicitWidth + 1,
+                                        parent.width - (more.width + (likeButton.visible ? likeButton.width + 2 : 0) + 6) * 2)
                         text: root.shownSong.artists
                         horizontalAlignment: Text.AlignHCenter
                         font.pixelSize: Appearance.fontSize.larger
                         font.weight: Font.Medium
-                        color: Qt.rgba(1, 1, 1, 0.62)
+                        color: artistClick.containsMouse && artistClick.enabled
+                            ? Qt.rgba(1, 1, 1, 0.88) : Qt.rgba(1, 1, 1, 0.62)
                         animateChange: !metadataFade.running
+
+                        Behavior on color {
+                            ElementMoveFastColor {}
+                        }
+                    }
+
+                    MouseArea {
+                        id: artistClick
+                        objectName: "immersiveArtistClick"
+                        anchors.fill: artistText
+                        hoverEnabled: true
+                        enabled: Player.hasSong && root.shownSong.artists.length > 0 && !root.shownSong.isLocalFile
+                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: UiState.goToArtist(root.shownSong)
                     }
 
                     IconButton {
@@ -280,6 +296,28 @@ Item {
                         onClicked: SongMenus.open(Player.currentSong, false)
                         opacity: root.controlsOpacity
                         enabled: root.controlsOpacity > 0
+                    }
+
+                    IconButton {
+                        id: likeButton
+                        objectName: "immersiveLikeButton"
+                        anchors.left: more.right
+                        anchors.leftMargin: 2
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: Library.youtubeMusic && Library.youtubeSignedIn && Player.hasSong && !root.shownSong.isLocalFile
+                        readonly property bool liked: Library.savedRevision >= 0 && Library.isLiked(root.shownSong.uri)
+                        scheme: root.scheme
+                        symbol: "thumb_up"
+                        alwaysFilled: liked
+                        size: 28
+                        iconSize: 18
+                        iconColor: liked ? root.scheme.primary : Qt.rgba(1, 1, 1, 0.62)
+                        colBackgroundHover: Qt.rgba(1, 1, 1, 0.1)
+                        tooltip: liked ? qsTr("Remove Like") : qsTr("Like Song")
+                        Accessible.name: tooltip
+                        onClicked: Library.toggleLiked(root.shownSong)
+                        opacity: root.controlsOpacity
+                        enabled: visible && root.controlsOpacity > 0
                     }
                 }
 

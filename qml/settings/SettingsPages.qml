@@ -379,14 +379,14 @@ Item {
                     onToggledTo: (checked) => Settings.externalLyricsEnabled = checked
                 }
                 ConfigSwitch {
-                    text: qsTr("Also ask Kugou when LRCLIB has none")
+                    text: qsTr("Also ask PetitLyrics and Kugou when LRCLIB has none")
                     enabled: Settings.externalLyricsEnabled
                     checked: Settings.externalLyricsSecondary
                     onToggledTo: (checked) => Settings.externalLyricsSecondary = checked
                 }
                 NoteText {
                     text: qsTr("If YouTube Music has no synced lyrics, LRCLIB receives the song title, artist, album, and duration.")
-                        + " " + qsTr("Kugou is asked only when LRCLIB has no synced match, and receives the title, the first artist and the duration. Each result must match the title, an artist and the length within 3 seconds.")
+                        + " " + qsTr("PetitLyrics and Kugou are asked when enabled, sending the song title, artist, and duration. Results must match the title, an artist, and the length.")
                 }
             }
 

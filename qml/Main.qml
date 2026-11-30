@@ -383,6 +383,7 @@ ApplicationWindow {
             readonly property bool shown: !UiState.immersiveOpen && ((Player.showingLyrics && window.lyricsPanelFits)
                                           || (Player.showingQueue && window.queuePanelFits))
             readonly property int panelWidth: Player.showingLyrics ? window.effectiveLyricsPanelWidth : Appearance.sizes.sideSheetWidth
+            property bool animateToggle: false
             property real animatedWidth: shown ? panelWidth : 0
             anchors.right: parent.right
             anchors.rightMargin: shown ? 8 : 0
@@ -396,9 +397,28 @@ ApplicationWindow {
             // in it went on following the song, unseen
             visible: width > 0.5
 
-            // opens and shuts on a spring, so the page beside it bounces too
+            Timer {
+                id: inspectorSpringTimer
+                interval: 550
+                onTriggered: inspector.animateToggle = false
+            }
+
+            Connections {
+                target: Player
+                function onShowingLyricsChanged() {
+                    inspector.animateToggle = true
+                    inspectorSpringTimer.restart()
+                }
+                function onShowingQueueChanged() {
+                    inspector.animateToggle = true
+                    inspectorSpringTimer.restart()
+                }
+            }
+
+            // opens and shuts on a spring, so the page beside it bounces too,
+            // while window-resize clamps track immediately without bounce
             Behavior on animatedWidth {
-                enabled: !Appearance.performanceMode && !lyricsDrag.pressed
+                enabled: !Appearance.performanceMode && !lyricsDrag.pressed && inspector.animateToggle
                 SpringAnimation { spring: 4; damping: 0.32; epsilon: 0.5 }
             }
 
@@ -467,15 +487,6 @@ ApplicationWindow {
 
             Keys.onLeftPressed: setPreferredWidth(value + stepSize)
             Keys.onRightPressed: setPreferredWidth(value - stepSize)
-
-            Rectangle {
-                anchors.centerIn: parent
-                width: 3
-                height: 40
-                radius: width / 2
-                color: lyricsDivider.activeFocus || lyricsDrag.containsMouse || lyricsDrag.pressed
-                    ? Appearance.colors.primary : Appearance.colors.outlineVariant
-            }
 
             MouseArea {
                 id: lyricsDrag

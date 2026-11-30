@@ -61,7 +61,7 @@ PlayerStyle::PlayerStyle(PlaybackController *player, Theme *theme, ArtworkCache 
     m_from = m_to;
     step(1.0);
 
-    connect(m_player, &PlaybackController::currentSongChanged, this, &PlayerStyle::artworkChanged);
+    connect(m_player, &PlaybackController::currentArtworkChanged, this, &PlayerStyle::artworkChanged);
     // the scheme itself, not the theme's schemeChanged: that only tells of
     // light and dark, and of the desktop's scheme coming or going, not of one
     // theme picked for another
@@ -112,7 +112,7 @@ PlayerStyle::Target PlayerStyle::targetFor(const WeightedPalette &palette, bool 
 
 void PlayerStyle::artworkChanged()
 {
-    const QUrl url = m_player->hasSong() ? m_player->currentSong().artworkUrl : QUrl();
+    const QUrl url = m_player->hasSong() ? m_player->currentArtworkUrl() : QUrl();
     if (url == m_artworkUrl) {
         return;
     }

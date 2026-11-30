@@ -59,8 +59,13 @@ GridView {
     reuseItems: true
     ScrollBar.vertical: StyledScrollBar { topPadding: 3 + Appearance.sizes.topBarHeight }
 
-    // the new-playlist tile comes first on the full grid
-    model: source.count + leading
+    // the new-playlist tile comes first on the full grid; a persistent model
+    // wrapper prevents header destruction (and filter focus loss) while typing.
+    model: PlaylistGridModel {
+        id: gridModel
+        source: root.source
+        leading: root.leading
+    }
 
     header: Item {
         width: root.available
@@ -86,6 +91,7 @@ GridView {
             sourceComponent: Flow {
                 spacing: 12
                 OutlinedTextField {
+                    objectName: "playlistsFilterField"
                     width: Math.min(320, parent.width)
                     placeholder: qsTr("Filter playlists")
                     text: Library.collectionFilter

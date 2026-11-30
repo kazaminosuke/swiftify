@@ -71,6 +71,7 @@ Mpris::Mpris(PlaybackController *player, AudioShaping *sound, QObject *parent)
     connect(m_player, &PlaybackController::mediaStateChanged, this, &Mpris::update);
     connect(m_player, &PlaybackController::durationChanged, this, &Mpris::update);
     connect(m_player, &PlaybackController::currentSongChanged, this, &Mpris::update);
+    connect(m_player, &PlaybackController::currentArtworkChanged, this, &Mpris::update);
     connect(m_player, &PlaybackController::queueChanged, this, &Mpris::update);
     connect(m_player, &PlaybackController::volumeChanged, this, &Mpris::update);
     connect(m_player, &PlaybackController::shuffleChanged, this, &Mpris::update);
@@ -174,8 +175,9 @@ QVariantMap Mpris::metadata() const
     if (durationMs > 0) {
         map.insert(QStringLiteral("mpris:length"), durationMs * 1000);
     }
-    if (song.artworkUrl.isValid()) {
-        map.insert(QStringLiteral("mpris:artUrl"), song.artworkUrl.toString());
+    const QUrl artworkUrl = m_player->currentArtworkUrl();
+    if (artworkUrl.isValid()) {
+        map.insert(QStringLiteral("mpris:artUrl"), artworkUrl.toString());
     }
     return map;
 }

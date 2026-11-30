@@ -463,10 +463,12 @@ std::optional<Lyrics> Lyrics::fromYoutubeMusic(const QByteArray &json)
 std::optional<Lyrics> Lyrics::fromLrclib(const QByteArray &json, int durationMs)
 {
     const QJsonObject data = QJsonDocument::fromJson(json).object();
-    auto timed = fromLrc(data.value(QStringLiteral("syncedLyrics")).toString());
+    const QString syncedText = data.value(QStringLiteral("syncedLyrics")).toString();
+    const bool ttml = syncedText.trimmed().startsWith(QLatin1Char('<'));
+    auto timed = ttml ? fromTtml(syncedText) : fromLrc(syncedText);
     if (timed && timed->synchronized
         && std::any_of(timed->lines.cbegin(), timed->lines.cend(), [](const LyricLine &line) { return !line.words.isEmpty(); })
-        && timed->lines.last().startTimeMs <= qint64(durationMs) + 2000) {
+        && timed->lines.last().startTimeMs <= qint64(durationMs) + 3500) {
         const QString provider = data.value(QStringLiteral("provider")).toString();
         timed->provider = provider.isEmpty() ? QStringLiteral("LRCLIB") : provider;
         return timed;
@@ -534,13 +536,15 @@ QVariant LyricsModel::data(const QModelIndex &index, int role) const
     case WordsRole: return line.words;
     case StartTimeMsRole: return line.startTimeMs;
     case EndTimeMsRole: return line.endTimeMs;
+    case HasWordTimingsRole: return !line.timings.isEmpty();
     default: return {};
     }
 }
 
 QHash<int, QByteArray> LyricsModel::roleNames() const
 {
-    return {{WordsRole, "words"}, {StartTimeMsRole, "startTimeMs"}, {EndTimeMsRole, "endTimeMs"}};
+    return {{WordsRole, "words"}, {StartTimeMsRole, "startTimeMs"}, {EndTimeMsRole, "endTimeMs"},
+            {HasWordTimingsRole, "hasWordTimings"}};
 }
 
 QString LyricsModel::highlightedWords(int row, int word) const
@@ -556,6 +560,39 @@ QString LyricsModel::highlightedWords(int row, int word) const
     return line.words.left(cue.offset).toHtmlEscaped() + QLatin1StringView("<u>")
         + line.words.mid(cue.offset, cue.length).toHtmlEscaped() + QLatin1StringView("</u>")
         + line.words.mid(cue.offset + cue.length).toHtmlEscaped();
+}
+
+QString LyricsModel::styledWords(int row, int positionMs, const QColor &sung, const QColor &upcoming) const
+{
+    if (row < 0 || row >= m_lines.size()) {
+        return {};
+    }
+    const auto &line = m_lines.at(row);
+    if (line.timings.isEmpty()) {
+        return line.words.toHtmlEscaped();
+    }
+    qsizetype litEnd = 0;
+    for (const LyricWord &cue : line.timings) {
+        if (qint64(positionMs) < qint64(cue.startTimeMs)) {
+            break;
+        }
+        litEnd = std::max(litEnd, cue.offset + cue.length);
+    }
+    litEnd = std::min(litEnd, line.words.size());
+    const QString sungHex = sung.name(QColor::HexArgb);
+    const QString upcomingHex = upcoming.name(QColor::HexArgb);
+    if (litEnd <= 0) {
+        return QStringLiteral("<font color=\"") + upcomingHex + QStringLiteral("\">")
+            + line.words.toHtmlEscaped() + QStringLiteral("</font>");
+    }
+    if (litEnd >= line.words.size()) {
+        return QStringLiteral("<font color=\"") + sungHex + QStringLiteral("\">")
+            + line.words.toHtmlEscaped() + QStringLiteral("</font>");
+    }
+    return QStringLiteral("<font color=\"") + sungHex + QStringLiteral("\">")
+        + line.words.left(litEnd).toHtmlEscaped()
+        + QStringLiteral("</font><font color=\"") + upcomingHex + QStringLiteral("\">")
+        + line.words.mid(litEnd).toHtmlEscaped() + QStringLiteral("</font>");
 }
 
 void LyricsModel::setLines(const QList<LyricLine> &lines)

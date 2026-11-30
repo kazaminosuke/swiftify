@@ -473,6 +473,7 @@ private:
     void refreshRecommendations();
     void persistSearchHistory();
     void setSearchHistory(const QList<Song> &songs);
+    void appendPlaylistSongs(const QList<Song> &rows);
     void adjustPlaylistSongCount(const QString &id, int delta);
     void reportError(const QString &context, const QString &message);
     void reset();

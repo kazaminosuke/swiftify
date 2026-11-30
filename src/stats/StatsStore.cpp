@@ -20,6 +20,7 @@
 
 #include "app/Paths.h"
 #include "app/Settings.h"
+#include "core/PlaybackCore.h"
 #include "spotify/SpotifySession.h"
 #include "stats/PlayHistory.h"
 #include "stats/StatsAggregator.h"
@@ -279,18 +280,38 @@ void StatsStore::computeLocal()
     // the artists' pictures, where spotify has given them
     for (StatEntry &entry : snapshot.topArtists) {
         if (!entry.artworkUrl.isValid()) {
-            entry.artworkUrl = m_artistArtwork.value(entry.artist.id);
-            entry.artist.artworkUrl = entry.artworkUrl;
+            const QString key = entry.artist.id.isEmpty()
+                ? QStringLiteral("name:") + entry.name.toLower()
+                : entry.artist.id;
+            QUrl cached = m_artistArtwork.value(entry.artist.id);
+            if (!cached.isValid()) {
+                cached = m_artistArtwork.value(QStringLiteral("name:") + entry.name.toLower());
+            }
+            if (!cached.isValid() && !entry.artist.id.isEmpty()) {
+                cached = m_artistArtwork.value(key);
+            }
+            if (cached.isValid()) {
+                entry.artworkUrl = cached;
+                entry.artist.artworkUrl = cached;
+            }
         }
     }
     apply(snapshot);
 
     // the top artists spotify has not yet been asked about
     QStringList missing;
+    QList<Artist> missingArtwork;
     for (const StatEntry &entry : std::as_const(snapshot.topArtists)) {
         const QString id = entry.artist.id;
         if (!id.isEmpty() && !m_genres.contains(id) && !m_genresAsked.contains(id) && missing.size() < kGenreArtists) {
             missing.append(id);
+        }
+        const QString artKey = id.isEmpty() ? QStringLiteral("name:") + entry.name.toLower() : id;
+        if (!entry.artworkUrl.isValid() && (!id.isEmpty() || !entry.name.trimmed().isEmpty())
+            && !m_artistArtworkAsked.contains(artKey) && missingArtwork.size() < 20) {
+            Artist artist = entry.artist;
+            if (artist.name.isEmpty()) artist.name = entry.name;
+            missingArtwork.append(artist);
         }
     }
     if (!missing.isEmpty() && m_session && m_session->isLibraryConnected() && !m_genreLoad.isRunning()) {
@@ -298,6 +319,69 @@ void StatsStore::computeLocal()
             m_genresAsked.insert(id);
         }
         detach(fillGenres(missing, m_genreLoad.renew()));
+    } else if (!missingArtwork.isEmpty() && m_session && !m_session->isLibraryConnected() && m_session->core()
+               && !m_genreLoad.isRunning()) {
+        for (const Artist &artist : std::as_const(missingArtwork)) {
+            const QString artKey = artist.id.isEmpty()
+                ? QStringLiteral("name:") + artist.name.toLower()
+                : artist.id;
+            m_artistArtworkAsked.insert(artKey);
+        }
+        detach(fillYoutubeArtistArtworks(missingArtwork, m_genreLoad.renew()));
+    }
+}
+
+QCoro::Task<> StatsStore::fillYoutubeArtistArtworks(QList<Artist> artists, CancelToken token)
+{
+    PlaybackCore *core = m_session ? m_session->core() : nullptr;
+    if (!core || artists.isEmpty()) {
+        m_genreLoad.finish(token);
+        co_return;
+    }
+    try {
+        QJsonArray rows;
+        for (const Artist &artist : artists) {
+            rows.append(QJsonObject {
+                {QStringLiteral("id"), artist.id},
+                {QStringLiteral("name"), artist.name},
+            });
+        }
+        const QJsonObject payload {
+            {QStringLiteral("operation"), QStringLiteral("artistArtworks")},
+            {QStringLiteral("artists"), rows},
+        };
+        const QString raw = co_await core->youtubeRequest(
+            QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Compact)));
+        throwIfCancelled(token);
+        const QJsonArray items = QJsonDocument::fromJson(raw.toUtf8()).object()
+                                     .value(QStringLiteral("items")).toArray();
+        bool updated = false;
+        for (const QJsonValue &val : items) {
+            const QJsonObject item = val.toObject();
+            const QString id = item.value(QStringLiteral("id")).toString();
+            const QString name = item.value(QStringLiteral("name")).toString();
+            const QUrl url(item.value(QStringLiteral("artworkURL")).toString());
+            if (!url.isValid()) continue;
+            if (!id.isEmpty()) {
+                m_artistArtwork.insert(id, url);
+                updated = true;
+            }
+            if (!name.isEmpty()) {
+                m_artistArtwork.insert(QStringLiteral("name:") + name.toLower(), url);
+                updated = true;
+            }
+        }
+        if (updated) {
+            saveGenreCache();
+        }
+        m_genreLoad.finish(token);
+        if (updated && !usesStatsFm()) {
+            computeLocal();
+        }
+    } catch (const Cancelled &) {
+    } catch (const SpotifyError &error) {
+        qCInfo(lcStats).noquote() << "youtube artist artworks:" << error.message();
+        m_genreLoad.finish(token);
     }
 }
 
@@ -468,12 +552,23 @@ void StatsStore::loadGenreCache()
 void StatsStore::saveGenreCache() const
 {
     QJsonObject artists;
+    QSet<QString> keys;
+    keys.reserve(m_genres.size() + m_artistArtwork.size());
     for (auto it = m_genres.cbegin(); it != m_genres.cend(); ++it) {
-        QJsonObject artist {{QStringLiteral("genres"), QJsonArray::fromStringList(it.value())}};
-        if (const QUrl image = m_artistArtwork.value(it.key()); image.isValid()) {
+        keys.insert(it.key());
+    }
+    for (auto it = m_artistArtwork.cbegin(); it != m_artistArtwork.cend(); ++it) {
+        keys.insert(it.key());
+    }
+    for (const QString &key : keys) {
+        QJsonObject artist;
+        if (m_genres.contains(key)) {
+            artist.insert(QStringLiteral("genres"), QJsonArray::fromStringList(m_genres.value(key)));
+        }
+        if (const QUrl image = m_artistArtwork.value(key); image.isValid()) {
             artist.insert(QStringLiteral("image"), image.toString());
         }
-        artists.insert(it.key(), artist);
+        artists.insert(key, artist);
     }
     QSaveFile file(genreCachePath());
     if (file.open(QIODevice::WriteOnly)) {

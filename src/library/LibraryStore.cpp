@@ -234,6 +234,11 @@ void LibraryStore::attachPlayer(PlaybackController *player)
     connect(player, &PlaybackController::playedFromSearch, this, &LibraryStore::recordSearchPlayback);
     if (m_youtubeMusic) {
         connect(player, &PlaybackController::queueChanged, this, &LibraryStore::refillYoutubeRadio);
+        connect(player, &PlaybackController::youtubeHistoryRecorded, this, [this](const Song &) {
+            if (m_youtubeSignedIn && m_destination.page == Page::History && !m_loadingPlayHistory) {
+                detach(loadPlayHistory(m_youtubeGeneration));
+            }
+        });
         connect(player, &PlaybackController::pauseRequested, this, [this] {
             if (!m_youtubeRadio) stopYoutubeRadio();
         });
@@ -384,6 +389,35 @@ void LibraryStore::setSongs(const QList<Song> &songs)
     }
     m_playlistSongs->setSongs(songs);
     refreshDisplayedSongs();
+}
+
+void LibraryStore::appendPlaylistSongs(const QList<Song> &rows)
+{
+    if (rows.isEmpty()) {
+        return;
+    }
+    m_songs.append(rows);
+    if (m_destination.page == Page::Playlist) {
+        m_openedPlaylists.insert(m_destination.playlistId, m_songs);
+    }
+    m_playlistSongs->appendSongs(rows);
+    if (m_sortOrder == SortOrder::Playlist && !m_sortReversed) {
+        const QString query = m_playlistFilterQuery.trimmed();
+        if (query.isEmpty()) {
+            m_displayedPlaylistSongs->appendSongs(rows);
+        } else {
+            QList<Song> matched;
+            for (const Song &song : rows) {
+                if (song.name.contains(query, Qt::CaseInsensitive) || song.artists.contains(query, Qt::CaseInsensitive)
+                    || song.albumName.contains(query, Qt::CaseInsensitive)) {
+                    matched.append(song);
+                }
+            }
+            m_displayedPlaylistSongs->appendSongs(matched);
+        }
+    } else {
+        refreshDisplayedSongs();
+    }
 }
 
 void LibraryStore::refreshDisplayedSongs()
@@ -2108,7 +2142,9 @@ QCoro::Task<> LibraryStore::loadPlaylists()
                         playlist.youtubeOwned = playlist.youtubeOwned || existing->youtubeOwned;
                         playlist.youtubePrivacy = existing->youtubePrivacy;
                         playlist.isPublic = existing->isPublic;
-                        playlist.songCount = existing->songCount;
+                        if (playlist.songCount <= 0 && existing->songCount > 0) {
+                            playlist.songCount = existing->songCount;
+                        }
                     }
                 }
                 setPlaylistList(playlists);

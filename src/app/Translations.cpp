@@ -164,6 +164,14 @@ void Translations::apply()
     emit languageChanged();
 }
 
+QString Translations::effectiveLanguage() const
+{
+    if (m_active == &m_japanese) return QStringLiteral("ja");
+    if (m_active == &m_russian) return QStringLiteral("ru");
+    if (m_active == &m_german) return QStringLiteral("de");
+    return QStringLiteral("en");
+}
+
 QString Translations::translatedMessage(const QString &source, int depth) const
 {
     if (!m_active) return {};
