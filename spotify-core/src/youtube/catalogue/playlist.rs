@@ -128,6 +128,27 @@ fn library_continuation_items(response: &Value) -> Result<&[Value], YoutubeError
     Ok(items)
 }
 
+fn subtitle_song_count(card: &Value) -> Option<u32> {
+    let text = card.pointer("/subtitle").map(runs_text)?;
+    for segment in text.split('•').rev() {
+        let part = segment.trim();
+        let digits: String = part.chars().take_while(|ch| ch.is_ascii_digit()).collect();
+        if digits.is_empty() {
+            continue;
+        }
+        let rest = part[digits.len()..].trim().to_ascii_lowercase();
+        if matches!(
+            rest.as_str(),
+            "song" | "songs" | "track" | "tracks" | "video" | "videos" | "曲" | "本の動画"
+        ) {
+            if let Ok(count) = digits.parse::<u32>() {
+                return Some(count);
+            }
+        }
+    }
+    None
+}
+
 fn library_card(item: &Value) -> Result<Option<Value>, YoutubeError> {
     if item.get("musicCreatePlaylistButtonRenderer").is_some()
         || item.get("continuationItemRenderer").is_some()
@@ -197,10 +218,14 @@ fn library_card(item: &Value) -> Result<Option<Value>, YoutubeError> {
         .pointer("/subtitle/runs/0/text")
         .and_then(Value::as_str)
         .filter(|_| card.pointer("/subtitle/runs/2").is_some());
-    Ok(Some(json!({
+    let mut result = json!({
         "kind": "playlist", "id": id, "uri": format!("youtube:playlist:{id}"),
         "name": name, "ownerName": author, "artworkURL": artwork(card), "owned": owns_card(card, id),
-    })))
+    });
+    if let Some(count) = subtitle_song_count(card) {
+        result["songCount"] = json!(count);
+    }
+    Ok(Some(result))
 }
 
 pub(super) fn library_page(response: &Value, continuing: bool) -> Result<Value, YoutubeError> {
@@ -511,6 +536,26 @@ mod tests {
         assert_eq!(page["items"][1]["owned"], false);
         assert!(page["items"][0]["ownerName"].is_null());
         assert!(page["items"][0]["artworkURL"].is_null());
+        assert_eq!(page["items"][0]["songCount"], 0);
+    }
+
+    #[test]
+    fn library_card_reads_track_counts_from_english_and_japanese_subtitles() {
+        let with_subtitle = |runs: Value| {
+            json!({"musicTwoRowItemRenderer":{
+                "navigationEndpoint":{"browseEndpoint":{"browseId":"VLPL123456"}},
+                "title":{"runs":[{"text":"Mix"}]},
+                "subtitle":{"runs":runs}
+            }})
+        };
+        let a = library_card(&with_subtitle(json!([{"text": "Author"}, {"text": " • "}, {"text": "42 songs"}]))).unwrap().unwrap();
+        assert_eq!(a["songCount"], 42);
+        let b = library_card(&with_subtitle(json!([{"text": "1 song"}]))).unwrap().unwrap();
+        assert_eq!(b["songCount"], 1);
+        let c = library_card(&with_subtitle(json!([{"text": "作成者"}, {"text": " • "}, {"text": "18 曲"}]))).unwrap().unwrap();
+        assert_eq!(c["songCount"], 18);
+        let d = library_card(&with_subtitle(json!([{"text": "2024"}]))).unwrap().unwrap();
+        assert!(d.get("songCount").is_none());
     }
 
     #[test]

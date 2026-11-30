@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// External synchronized lyrics. The providers are asked in priority order and the
-// chain stops at the first verified, line-synchronized match:
+// External synchronized lyrics. The providers are asked in priority order and
+// verified on title, artist, duration and version qualifiers:
 //
-//   1. LRCLIB, exact signature (`/api/get`), then its search (`/api/search`)
-//   2. Kugou lyric search (`krcs.kugou.com`), only when enabled by the caller
+//   1. LRCLIB (`/api/get`, then `/api/search` with cleaned title fallbacks)
+//   2. PetitLyrics (`p1.petitlyrics.com`, `<wsy>` word-synced XML -> TTML, when enabled)
+//   3. Kugou lyric search (`krcs.kugou.com`, when enabled)
 //
+// When PetitLyrics is included alongside LRCLIB, both are queried concurrently
+// and verified word-level `<wsy>` timing is preferred over line-only timing.
 // A plain-text match is kept while later providers are asked, and returned only
 // when nobody has synchronized lyrics. Only title, artist, album and duration are
-// sent. Results must agree on title, one of the artists and the duration (±3 s),
-// and live, instrumental, karaoke and remix versions are rejected unless the
-// requested title says so. Selection was measured on a Japanese/Vocaloid-weighted
-// sample (docs/youtube-music-integration.md#外部歌詞).
+// sent. Results must agree on title, one of the artists and the duration (±3 s for
+// LRCLIB/Kugou; PetitLyrics allows up to ±10 s only when final cue fits track end),
+// and live, instrumental, karaoke and remix versions are rejected unless requested.
 
 use std::time::{Duration, Instant};
 
-use reqwest::header::{REFERER, RETRY_AFTER, USER_AGENT};
+use reqwest::header::{CONTENT_TYPE, REFERER, RETRY_AFTER, USER_AGENT};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
@@ -24,11 +26,14 @@ use super::{Transport, YoutubeError, transport::read_bounded};
 
 const LRCLIB_GET: &str = "https://lrclib.net/api/get";
 const LRCLIB_SEARCH: &str = "https://lrclib.net/api/search";
+const PETITLYRICS_URL: &str = "https://p1.petitlyrics.com/api/GetPetitLyricsData.php";
+const PETIT_APP_ID: &str = "p1110417";
 const KUGOU_SEARCH: &str = "https://krcs.kugou.com/search";
 const KUGOU_DOWNLOAD: &str = "https://lyrics.kugou.com/download";
 const MAX_RESPONSE: usize = 512 * 1024;
 const MAX_LYRICS: usize = 64 * 1024;
 const DURATION_TOLERANCE_MS: f64 = 3000.0;
+const PETIT_DURATION_TOLERANCE_MS: f64 = 10_000.0;
 const AGENT: &str = concat!(
     "Swiftify/",
     env!("CARGO_PKG_VERSION"),
@@ -59,7 +64,7 @@ impl Signature<'_> {
                 providers.len() <= 4
                     && providers
                         .iter()
-                        .all(|name| matches!(*name, "lrclib" | "kugou"))
+                        .all(|name| matches!(*name, "lrclib" | "petitlyrics" | "kugou"))
             })
     }
 
@@ -68,6 +73,7 @@ impl Signature<'_> {
         for name in self.providers.as_deref().unwrap_or(&["lrclib"]) {
             let provider = match *name {
                 "kugou" => Provider::Kugou,
+                "petitlyrics" => Provider::PetitLyrics,
                 _ => Provider::Lrclib,
             };
             if !providers.contains(&provider) {
@@ -81,6 +87,7 @@ impl Signature<'_> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Provider {
     Lrclib,
+    PetitLyrics,
     Kugou,
 }
 
@@ -88,6 +95,7 @@ impl Provider {
     fn label(self) -> &'static str {
         match self {
             Self::Lrclib => "LRCLIB",
+            Self::PetitLyrics => "PetitLyrics",
             Self::Kugou => "Kugou",
         }
     }
@@ -145,8 +153,8 @@ fn artists(value: &str) -> Vec<String> {
     names
 }
 
-const VERSION_WORDS: [&str; 7] = [
-    "live", "instrumental", "offvocal", "karaoke", "remix", "inst", "カラオケ",
+const VERSION_WORDS: [&str; 8] = [
+    "live", "instrumental", "offvocal", "karaoke", "remix", "inst", "カラオケ", "tvsize",
 ];
 
 fn version_mismatch(requested: &str, candidate: &str) -> bool {
@@ -157,15 +165,84 @@ fn version_mismatch(requested: &str, candidate: &str) -> bool {
         .any(|word| candidate.contains(word) && !requested.contains(word))
 }
 
-/// Whether a provider's candidate is the requested recording.
-fn same_recording(signature: &Signature<'_>, title: &str, artist: &str, duration_ms: Option<f64>) -> bool {
-    let wanted = normalize(signature.title);
-    let found = normalize(title);
-    if wanted.is_empty() || found.is_empty() || version_mismatch(signature.title, title) {
+fn strip_parens_and_feat(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut depth = 0usize;
+    for ch in text.chars() {
+        match ch {
+            '(' | '[' | '【' | '「' | '『' | '〔' | '（' => depth += 1,
+            ')' | ']' | '】' | '」' | '』' | '〕' | '）' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => out.push(ch),
+            _ => {}
+        }
+    }
+    let lower = out.to_ascii_lowercase();
+    for marker in [" feat.", " feat ", " ft.", " ft "] {
+        if let Some((before, _)) = lower.split_once(marker) {
+            return out[..before.len()].trim().to_owned();
+        }
+    }
+    out.trim().to_owned()
+}
+
+fn title_search_variants(title: &str) -> Vec<String> {
+    let mut variants = Vec::new();
+    let push_unique = |list: &mut Vec<String>, item: String| {
+        let trimmed = item.trim();
+        if !trimmed.is_empty() && !list.iter().any(|existing| existing == trimmed) {
+            list.push(trimmed.to_owned());
+        }
+    };
+    push_unique(&mut variants, title.to_owned());
+    push_unique(&mut variants, strip_parens_and_feat(title));
+    // Split bilingual YTM titles like "千本桜 - Senbonzakura (feat. Hatsune Miku)" -> "千本桜"
+    if let Some((left, right)) = title.split_once(" - ") {
+        let left_clean = strip_parens_and_feat(left);
+        if !left_clean.is_empty() && left_clean != right.trim() {
+            push_unique(&mut variants, left_clean);
+        }
+    }
+    variants
+}
+
+fn first_artist_name(artist: &str) -> &str {
+    artist
+        .split([',', '、', '&'])
+        .next()
+        .unwrap_or(artist)
+        .trim()
+}
+
+fn title_matches_with_variants(requested: &str, candidate: &str) -> bool {
+    let found = normalize(candidate);
+    if found.is_empty() || version_mismatch(requested, candidate) {
         return false;
     }
-    let title_ok = wanted == found
-        || (found.starts_with(&wanted) && found.chars().count() <= wanted.chars().count() + 12);
+    for variant in title_search_variants(requested) {
+        let wanted = normalize(&variant);
+        if wanted.is_empty() {
+            continue;
+        }
+        if wanted == found
+            || (found.starts_with(&wanted) && found.chars().count() <= wanted.chars().count() + 12)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether a provider's candidate is the requested recording.
+fn same_recording_within(
+    signature: &Signature<'_>,
+    title: &str,
+    artist: &str,
+    duration_ms: Option<f64>,
+    tolerance_ms: f64,
+) -> bool {
+    if normalize(signature.title).is_empty() || !title_matches_with_variants(signature.title, title) {
+        return false;
+    }
     let candidate_artist = normalize(artist);
     let candidate_names = artists(artist);
     let artist_ok = artists(signature.artist).iter().any(|name| {
@@ -174,9 +251,13 @@ fn same_recording(signature: &Signature<'_>, title: &str, artist: &str, duration
     });
     let duration_ok = duration_ms.is_some_and(|ms| {
         (1000.0..=3_600_000.0).contains(&ms)
-            && (ms - f64::from(signature.duration_ms)).abs() <= DURATION_TOLERANCE_MS
+            && (ms - f64::from(signature.duration_ms)).abs() <= tolerance_ms
     });
-    title_ok && artist_ok && duration_ok
+    artist_ok && duration_ok
+}
+
+fn same_recording(signature: &Signature<'_>, title: &str, artist: &str, duration_ms: Option<f64>) -> bool {
+    same_recording_within(signature, title, artist, duration_ms, DURATION_TOLERANCE_MS)
 }
 
 fn valid_lyrics(value: &str) -> bool {
@@ -204,6 +285,7 @@ fn is_synchronized(value: &str) -> bool {
 struct Found {
     synced: Option<String>,
     plain: Option<String>,
+    word_synced: bool,
 }
 
 #[derive(Deserialize)]
@@ -236,6 +318,7 @@ impl LrclibRecord {
                 .synced_lyrics
                 .filter(|text| valid_lyrics(text) && is_synchronized(text)),
             plain: self.plain_lyrics.filter(|text| valid_lyrics(text)),
+            word_synced: false,
         })
     }
 }
@@ -372,63 +455,284 @@ async fn lrclib(transport: &Transport, signature: &Signature<'_>) -> Result<Foun
         code => return Err(YoutubeError::HttpStatus(code)),
     }
 
-    let first_artist = signature
-        .artist
-        .split([',', '、', '&'])
-        .next()
-        .unwrap_or(signature.artist)
-        .trim();
-    let response = transport
-        .client
-        .get(LRCLIB_SEARCH)
-        .header(USER_AGENT, AGENT)
-        .timeout(Duration::from_secs(4))
-        .query(&[
-            ("track_name", signature.title.trim()),
-            ("artist_name", first_artist),
-        ])
-        .send()
-        .await
-        .map_err(|_| YoutubeError::Network)?;
-    match response.status().as_u16() {
-        200 => {
-            let body = read_bounded(response, MAX_RESPONSE).await?;
-            let records: Vec<LrclibRecord> =
-                serde_json::from_slice(&body).map_err(|_| YoutubeError::Response)?;
-            for found in records
-                .into_iter()
-                .take(20)
-                .filter_map(|record| record.matching(signature))
-            {
-                if found.synced.is_some() {
-                    return Ok(found);
-                }
-                if best.plain.is_none() {
-                    best.plain = found.plain;
+    let first_artist = first_artist_name(signature.artist);
+    for title_query in title_search_variants(signature.title) {
+        let response = transport
+            .client
+            .get(LRCLIB_SEARCH)
+            .header(USER_AGENT, AGENT)
+            .timeout(Duration::from_secs(4))
+            .query(&[
+                ("track_name", title_query.as_str()),
+                ("artist_name", first_artist),
+            ])
+            .send()
+            .await
+            .map_err(|_| YoutubeError::Network)?;
+        match response.status().as_u16() {
+            200 => {
+                let body = read_bounded(response, MAX_RESPONSE).await?;
+                let records: Vec<LrclibRecord> =
+                    serde_json::from_slice(&body).map_err(|_| YoutubeError::Response)?;
+                for found in records
+                    .into_iter()
+                    .take(20)
+                    .filter_map(|record| record.matching(signature))
+                {
+                    if found.synced.is_some() {
+                        return Ok(found);
+                    }
+                    if best.plain.is_none() {
+                        best.plain = found.plain;
+                    }
                 }
             }
-            Ok(best)
+            404 => {}
+            429 | 503 => {
+                cool_down(&transport.lrclib_retry_after, &response).await;
+                return Ok(best);
+            }
+            code => return Err(YoutubeError::HttpStatus(code)),
         }
-        404 => Ok(best),
-        429 | 503 => {
-            cool_down(&transport.lrclib_retry_after, &response).await;
-            Ok(best)
-        }
-        code => Err(YoutubeError::HttpStatus(code)),
     }
+    Ok(best)
+}
+
+fn unescape_xml(text: &str) -> String {
+    if !text.contains('&') {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(pos) = rest.find('&') {
+        out.push_str(&rest[..pos]);
+        rest = &rest[pos..];
+        if let Some(semi) = rest.find(';') {
+            let ent = &rest[1..semi];
+            let replacement = match ent {
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "amp" => Some('&'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                _ => ent
+                    .strip_prefix("#x")
+                    .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+                    .or_else(|| ent.strip_prefix('#').and_then(|dec| dec.parse::<u32>().ok()))
+                    .and_then(char::from_u32),
+            };
+            if let Some(ch) = replacement {
+                out.push(ch);
+                rest = &rest[semi + 1..];
+                continue;
+            }
+        }
+        out.push('&');
+        rest = &rest[1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn escape_xml_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '&' => out.push_str("&amp;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn xml_tag<'a>(source: &'a str, tag: &str) -> Option<&'a str> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let start = source.find(&open)? + open.len();
+    let end = source[start..].find(&close)? + start;
+    Some(&source[start..end])
+}
+
+fn xml_tags<'a>(mut source: &'a str, tag: &str) -> Vec<&'a str> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let mut out = Vec::new();
+    while let Some(pos) = source.find(&open) {
+        let start = pos + open.len();
+        let Some(end_rel) = source[start..].find(&close) else {
+            break;
+        };
+        out.push(&source[start..start + end_rel]);
+        source = &source[start + end_rel + close.len()..];
+    }
+    out
+}
+
+fn wsy_to_ttml(wsy: &str, max_duration_ms: u64) -> Option<String> {
+    if !wsy.contains("<wsy>") {
+        return None;
+    }
+    let mut ttml = String::from(
+        r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal"><body><div>"#,
+    );
+    let mut line_count = 0usize;
+    let mut max_end_ms = 0u64;
+    for line_xml in xml_tags(wsy, "line") {
+        let mut line_words = Vec::new();
+        let mut prev_start = 0u64;
+        for word_xml in xml_tags(line_xml, "word") {
+            let raw_start = xml_tag(word_xml, "starttime")?.trim().parse::<u64>().ok()?;
+            let raw_end = xml_tag(word_xml, "endtime")
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .unwrap_or(raw_start);
+            let word = unescape_xml(xml_tag(word_xml, "wordstring").unwrap_or_default());
+            if word.trim().is_empty() {
+                continue;
+            }
+            let start = raw_start.max(prev_start);
+            let end = raw_end.max(start);
+            prev_start = start;
+            line_words.push((start, end, word));
+        }
+        if let Some(line_start) = line_words.first().map(|w| w.0) {
+            let line_end = line_words.last().map(|w| w.1).unwrap_or(line_start).max(line_start);
+            max_end_ms = max_end_ms.max(line_end);
+            ttml.push_str(&format!(r#"<p begin="{line_start}ms" end="{line_end}ms">"#));
+            for (i, (ws, we, word)) in line_words.iter().enumerate() {
+                if i > 0 {
+                    ttml.push(' ');
+                }
+                ttml.push_str(&format!(
+                    r#"<span begin="{ws}ms" end="{we}ms">{}</span>"#,
+                    escape_xml_text(word)
+                ));
+            }
+            ttml.push_str("</p>");
+            line_count += 1;
+        }
+    }
+    if line_count < 3 {
+        return None;
+    }
+    if max_duration_ms > 0 && max_end_ms > max_duration_ms.saturating_add(3500) {
+        return None;
+    }
+    ttml.push_str("</div></body></tt>");
+    (ttml.len() <= MAX_LYRICS).then_some(ttml)
+}
+
+async fn petitlyrics(transport: &Transport, signature: &Signature<'_>) -> Result<Found, YoutubeError> {
+    if cooling(&transport.petitlyrics_retry_after).await {
+        return Ok(Found::default());
+    }
+    let first_artist = first_artist_name(signature.artist);
+    for title_query in title_search_variants(signature.title).into_iter().take(2) {
+        let body = format!(
+            "clientAppId={PETIT_APP_ID}&key_title={}&key_artist={}&lyricsType=3&terminalType=10",
+            url_encode(&title_query),
+            url_encode(first_artist)
+        );
+        let response = transport
+            .client
+            .post(PETITLYRICS_URL)
+            .header(USER_AGENT, AGENT)
+            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .timeout(Duration::from_secs(4))
+            .body(body)
+            .send()
+            .await
+            .map_err(|_| YoutubeError::Network)?;
+        match response.status().as_u16() {
+            200 => {
+                let raw = read_bounded(response, MAX_RESPONSE).await?;
+                let Ok(xml) = String::from_utf8(raw) else { continue };
+                let mut best_line: Option<Found> = None;
+                let mut best_plain: Option<String> = None;
+                for song_xml in xml_tags(&xml, "song") {
+                    let c_title = unescape_xml(xml_tag(song_xml, "title").unwrap_or_default());
+                    let c_artist = unescape_xml(xml_tag(song_xml, "artist").unwrap_or_default());
+                    let c_dur_ms = xml_tag(song_xml, "duration")
+                        .and_then(|s| s.trim().parse::<f64>().ok())
+                        .filter(|d| *d > 0.0);
+                    let strict = same_recording(signature, &c_title, &c_artist, c_dur_ms);
+                    let loose = strict
+                        || same_recording_within(
+                            signature,
+                            &c_title,
+                            &c_artist,
+                            c_dur_ms,
+                            PETIT_DURATION_TOLERANCE_MS,
+                        );
+                    if !loose {
+                        continue;
+                    }
+                    let ltype = xml_tag(song_xml, "lyricsType").unwrap_or_default().trim();
+                    let Some(encoded) = xml_tag(song_xml, "lyricsData") else { continue };
+                    let Some(bytes) = decode_base64(encoded.trim()) else { continue };
+                    let Ok(payload) = String::from_utf8(bytes) else { continue };
+                    let payload = payload.trim_start_matches('\u{FEFF}');
+                    if ltype == "3" {
+                        if let Some(ttml) = wsy_to_ttml(payload, u64::from(signature.duration_ms)) {
+                            return Ok(Found {
+                                synced: Some(ttml),
+                                plain: None,
+                                word_synced: true,
+                            });
+                        }
+                    } else if ltype == "2" && strict && valid_lyrics(payload) && is_synchronized(payload) {
+                        if best_line.is_none() {
+                            best_line = Some(Found {
+                                synced: Some(payload.to_owned()),
+                                plain: None,
+                                word_synced: false,
+                            });
+                        }
+                    } else if ltype == "1" && strict && valid_lyrics(payload) && best_plain.is_none() {
+                        best_plain = Some(payload.to_owned());
+                    }
+                }
+                if let Some(found) = best_line {
+                    return Ok(found);
+                }
+                if let Some(plain) = best_plain {
+                    return Ok(Found { synced: None, plain: Some(plain), word_synced: false });
+                }
+            }
+            429 | 503 => {
+                cool_down(&transport.petitlyrics_retry_after, &response).await;
+                return Ok(Found::default());
+            }
+            _ => {}
+        }
+    }
+    Ok(Found::default())
+}
+
+fn url_encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(char::from(byte));
+            }
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }
 
 async fn kugou(transport: &Transport, signature: &Signature<'_>) -> Result<Found, YoutubeError> {
     if cooling(&transport.kugou_retry_after).await {
         return Ok(Found::default());
     }
-    let first_artist = signature
-        .artist
-        .split([',', '、', '&'])
-        .next()
-        .unwrap_or(signature.artist)
-        .trim();
-    let keyword = format!("{first_artist} - {}", signature.title.trim());
+    let first_artist = first_artist_name(signature.artist);
+    let clean_title = title_search_variants(signature.title).pop().unwrap_or_else(|| signature.title.trim().to_owned());
+    let keyword = format!("{first_artist} - {clean_title}");
     let duration = signature.duration_ms.to_string();
     let response = transport
         .client
@@ -500,7 +804,7 @@ async fn kugou(transport: &Transport, signature: &Signature<'_>) -> Result<Found
         let Ok(text) = String::from_utf8(bytes) else { continue };
         let text = clean_kugou(text.trim_start_matches('\u{FEFF}'));
         if valid_lyrics(&text) && is_synchronized(&text) {
-            return Ok(Found { synced: Some(text), plain: None });
+            return Ok(Found { synced: Some(text), plain: None, word_synced: false });
         }
     }
     Ok(Found::default())
@@ -511,22 +815,76 @@ pub(super) async fn lookup(transport: &Transport, request: &Value) -> Result<Val
     if !signature.is_valid() {
         return Err(YoutubeError::InvalidRequest);
     }
+    let providers = signature.providers();
     let mut plain: Option<(String, Provider)> = None;
     let mut failure = None;
-    for provider in signature.providers() {
+
+    // Query LRCLIB and PetitLyrics in parallel when both are enabled so word-level <wsy>
+    // timing adds zero serial latency while keeping LRCLIB coverage when PetitLyrics misses.
+    let use_lrclib = providers.contains(&Provider::Lrclib);
+    let use_petit = providers.contains(&Provider::PetitLyrics);
+    if use_lrclib && use_petit {
+        let (lrclib_res, petit_res) = tokio::join!(
+            lrclib(transport, &signature),
+            petitlyrics(transport, &signature)
+        );
+        if let Ok(Found { synced: Some(synced), plain: found_plain, word_synced: true }) = petit_res {
+            return Ok(json!({
+                "syncedLyrics": synced,
+                "plainLyrics": found_plain,
+                "provider": Provider::PetitLyrics.label(),
+            }));
+        }
+        match lrclib_res {
+            Ok(Found { synced: Some(synced), plain: found_plain, .. }) => {
+                return Ok(json!({
+                    "syncedLyrics": synced,
+                    "plainLyrics": found_plain,
+                    "provider": Provider::Lrclib.label(),
+                }));
+            }
+            Ok(Found { synced: None, plain: Some(text), .. }) => {
+                plain = Some((text, Provider::Lrclib));
+            }
+            Ok(_) => {}
+            Err(error) => failure = Some(error),
+        }
+        match petit_res {
+            Ok(Found { synced: Some(synced), plain: found_plain, .. }) => {
+                return Ok(json!({
+                    "syncedLyrics": synced,
+                    "plainLyrics": found_plain,
+                    "provider": Provider::PetitLyrics.label(),
+                }));
+            }
+            Ok(Found { synced: None, plain: Some(text), .. }) => {
+                if plain.is_none() {
+                    plain = Some((text, Provider::PetitLyrics));
+                }
+            }
+            Ok(_) => {}
+            Err(error) => failure = failure.or(Some(error)),
+        }
+    }
+
+    for provider in providers {
+        if use_lrclib && use_petit && matches!(provider, Provider::Lrclib | Provider::PetitLyrics) {
+            continue;
+        }
         let result = match provider {
             Provider::Lrclib => lrclib(transport, &signature).await,
+            Provider::PetitLyrics => petitlyrics(transport, &signature).await,
             Provider::Kugou => kugou(transport, &signature).await,
         };
         match result {
-            Ok(Found { synced: Some(synced), plain: found_plain }) => {
+            Ok(Found { synced: Some(synced), plain: found_plain, .. }) => {
                 return Ok(json!({
                     "syncedLyrics": synced,
                     "plainLyrics": found_plain,
                     "provider": provider.label(),
                 }));
             }
-            Ok(Found { synced: None, plain: Some(text) }) => {
+            Ok(Found { synced: None, plain: Some(text), .. }) => {
                 if plain.is_none() {
                     plain = Some((text, provider));
                 }
@@ -633,9 +991,36 @@ mod tests {
         assert!(!Signature { providers: Some(vec!["netease"]), ..signature() }.is_valid());
         assert_eq!(signature().providers(), vec![Provider::Lrclib]);
         assert_eq!(
-            Signature { providers: Some(vec!["lrclib", "kugou", "lrclib"]), ..signature() }
+            Signature { providers: Some(vec!["lrclib", "petitlyrics", "kugou", "lrclib"]), ..signature() }
                 .providers(),
-            vec![Provider::Lrclib, Provider::Kugou]
+            vec![Provider::Lrclib, Provider::PetitLyrics, Provider::Kugou]
         );
+    }
+
+    #[test]
+    fn bilingual_titles_and_wsy_word_sync_work() {
+        let bilingual = Signature {
+            title: "千本桜 - Senbonzakura (feat. 初音ミク)",
+            artist: "黒うさP, 初音ミク",
+            ..signature()
+        };
+        assert!(same_recording(&bilingual, "千本桜", "黒うさP", Some(244_000.0)));
+        assert!(!same_recording(&bilingual, "千本桜 (TV Size)", "黒うさP", Some(244_000.0)));
+
+        let wsy = concat!(
+            "<wsy><linenum>3</linenum>",
+            "<line><word><starttime>1000</starttime><endtime>1400</endtime><wordstring>大</wordstring></word>",
+            "<word><starttime>1400</starttime><endtime>1800</endtime><wordstring>胆</wordstring></word></line>",
+            "<line><word><starttime>2000</starttime><endtime>2500</endtime><wordstring>不</wordstring></word></line>",
+            "<line><word><starttime>3000</starttime><endtime>3500</endtime><wordstring>敵</wordstring></word></line></wsy>"
+        );
+        let ttml = wsy_to_ttml(wsy, 20_000).unwrap();
+        assert!(ttml.contains(r#"<p begin="1000ms" end="1800ms"><span begin="1000ms" end="1400ms">大</span>"#));
+        let overflow_wsy = concat!(
+            "<wsy><linenum>1</linenum>",
+            "<line><word><starttime>5000</starttime><endtime>6000</endtime><wordstring>end</wordstring></word></line>",
+            "</wsy>"
+        );
+        assert!(wsy_to_ttml(overflow_wsy, 1_000).is_none());
     }
 }

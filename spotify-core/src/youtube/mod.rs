@@ -115,6 +115,8 @@ pub(super) struct StreamFormat {
     pub(super) bitrate: u64,
     pub(super) sample_rate: u64,
     pub(super) channels: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) artwork_url: Option<String>,
 }
 
 struct WarmMedia {
@@ -154,6 +156,10 @@ impl YoutubeMusic {
             prefetch_generation: watch::Sender::new(0),
             warm: Mutex::new(None),
         })
+    }
+
+    pub(super) fn set_locale(&self, language: &str) {
+        self.transport.set_locale(language);
     }
 
     pub(super) async fn set_session(&self, raw: &str) -> Result<(), YoutubeError> {
@@ -331,7 +337,11 @@ impl YoutubeMusic {
             offer.index,
         )
         .map_err(|_| YoutubeError::Response)?;
-        let format = offer.format();
+        let mut format = offer.format();
+        format.artwork_url = result
+            .pointer("/videoDetails/thumbnail/thumbnails")
+            .and_then(Value::as_array)
+            .and_then(|list| catalogue::best_thumbnail_url(list));
         Ok(ResolvedMedia {
             provider: media,
             duration: offer.duration,
@@ -443,6 +453,7 @@ impl Offer<'_> {
             channels: decimal(self.row.get("audioChannels"))
                 .filter(|channels| *channels <= 8)
                 .unwrap_or(0),
+            artwork_url: None,
         }
     }
 }

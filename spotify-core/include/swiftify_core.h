@@ -91,6 +91,7 @@ void swiftify_core_youtube_play_track(const SwiftifyCore *core, uint64_t request
 void swiftify_core_youtube_play(const SwiftifyCore *core, uint64_t request_id,
                                 const char *uri, uint32_t quality);
 void swiftify_core_youtube_preload(const SwiftifyCore *core, const char *uri);
+void swiftify_core_youtube_set_locale(const SwiftifyCore *core, const char *language);
 void swiftify_core_restart_audio_output(const SwiftifyCore *core, uint64_t request_id);
 void swiftify_core_lyrics_json(const SwiftifyCore *core, uint64_t request_id,
                                const char *spotify_uri);

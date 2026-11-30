@@ -2,7 +2,10 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -133,6 +136,9 @@ pub(super) struct Transport {
     pub(super) client: Client,
     pub(super) lrclib_retry_after: Mutex<Option<Instant>>,
     pub(super) kugou_retry_after: Mutex<Option<Instant>>,
+    pub(super) petitlyrics_retry_after: Mutex<Option<Instant>>,
+    prefer_japanese: AtomicBool,
+    locale_generation: AtomicU64,
     bundle: Mutex<Option<(Url, Arc<Bundle>)>>,
     timestamp: regex::Regex,
 }
@@ -168,9 +174,31 @@ impl Transport {
             client,
             lrclib_retry_after: Mutex::new(None),
             kugou_retry_after: Mutex::new(None),
+            petitlyrics_retry_after: Mutex::new(None),
+            prefer_japanese: AtomicBool::new(false),
+            locale_generation: AtomicU64::new(0),
             timestamp,
             bundle: Mutex::new(None),
         })
+    }
+
+    pub(super) fn set_locale(&self, language: &str) {
+        let next = language.trim().to_ascii_lowercase().starts_with("ja");
+        if self.prefer_japanese.swap(next, Ordering::AcqRel) != next {
+            self.locale_generation.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    pub(super) fn prefer_japanese(&self) -> bool {
+        self.prefer_japanese.load(Ordering::Acquire)
+    }
+
+    fn accept_language(&self) -> &'static str {
+        if self.prefer_japanese() {
+            "ja-JP,ja;q=0.9,en-US;q=0.7,en;q=0.5"
+        } else {
+            "en-US,en;q=0.9"
+        }
     }
 
     pub(super) async fn bundle(&self, config: &Config) -> Result<Arc<Bundle>, YoutubeError> {
@@ -214,6 +242,7 @@ pub(super) struct Config {
     public_key: Option<String>,
     player: Option<Url>,
     visitor: BTreeMap<String, String>,
+    locale_generation: u64,
 }
 
 pub(super) struct Session {
@@ -244,8 +273,10 @@ impl Session {
         video_id: Option<&str>,
     ) -> Result<Arc<Config>, YoutubeError> {
         let mut cache = self.config.lock().await;
+        let locale_generation = self.transport.locale_generation.load(Ordering::Acquire);
         if let Some((created, config)) = &*cache
             && created.elapsed() < Duration::from_secs(600)
+            && config.locale_generation == locale_generation
             && (video_id.is_none() || config.player.is_some())
         {
             return Ok(config.clone());
@@ -260,7 +291,7 @@ impl Session {
             .client
             .get(uri)
             .header(ACCEPT, "text/html")
-            .header(ACCEPT_LANGUAGE, "en-US,en;q=0.9")
+            .header(ACCEPT_LANGUAGE, self.transport.accept_language())
             .header(USER_AGENT, self.agent());
         if let Some(auth) = &self.auth {
             request = request.header(COOKIE, cookie_header(&auth.cookies)?);
@@ -357,6 +388,7 @@ impl Session {
             public_key,
             player,
             visitor,
+            locale_generation,
         });
         *cache = Some((Instant::now(), config.clone()));
         Ok(config)
@@ -453,6 +485,10 @@ impl Session {
             // This is a separate lyrics representation. Keep signed-in cookies and visitor IDs on WEB_REMIX.
             ("21", None, ANONYMOUS_AGENT)
         } else {
+            if self.transport.prefer_japanese() {
+                client["hl"] = json!("ja");
+                client["gl"] = json!("JP");
+            }
             ("67", self.auth.as_ref(), self.agent())
         };
         let mut request = self
@@ -460,7 +496,7 @@ impl Session {
             .client
             .post(url)
             .header(ACCEPT, "application/json")
-            .header(ACCEPT_LANGUAGE, "en-US,en;q=0.9")
+            .header(ACCEPT_LANGUAGE, self.transport.accept_language())
             .header(USER_AGENT, agent)
             .header(ORIGIN, MUSIC)
             .header("X-Origin", MUSIC)
@@ -505,6 +541,41 @@ impl Session {
         Ok(payload)
     }
 
+    pub(super) async fn send_playback_history(
+        &self,
+        tracking_url: &str,
+        params: &[(&str, &str)],
+    ) -> Result<(), YoutubeError> {
+        let auth = self.auth.as_ref().ok_or(YoutubeError::Unavailable)?;
+        let config = self.bootstrap(None).await?;
+        let mut url = validate_history_url(tracking_url)?;
+        if params.len() > 12
+            || params
+                .iter()
+                .any(|(key, val)| key.is_empty() || val.len() > 4096)
+        {
+            return Err(YoutubeError::InvalidRequest);
+        }
+        url.query_pairs_mut().extend_pairs(params);
+        let mut request = self
+            .transport
+            .client
+            .get(url)
+            .header(ACCEPT_LANGUAGE, self.transport.accept_language())
+            .header(USER_AGENT, self.agent())
+            .header(ORIGIN, MUSIC)
+            .header(REFERER, format!("{MUSIC}/"))
+            .header(COOKIE, cookie_header(&auth.cookies)?)
+            .header(AUTHORIZATION, auth.authorization()?)
+            .header("X-Goog-Authuser", &config.account_index);
+        if let Some(visitor) = config.client["visitorData"].as_str() {
+            request = request.header("X-Goog-Visitor-Id", sensitive_header(visitor)?);
+        }
+        let response = send(request).await?;
+        let _ = read_bounded(response, 64 * 1024).await?;
+        Ok(())
+    }
+
     fn agent(&self) -> &str {
         self.auth
             .as_ref()
@@ -514,6 +585,23 @@ impl Session {
 
 fn valid_version(version: &str) -> bool {
     (4..=32).contains(&version.len()) && version.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+}
+
+fn validate_history_url(raw: &str) -> Result<Url, YoutubeError> {
+    let url = Url::parse(raw).map_err(|_| YoutubeError::InvalidRequest)?;
+    if raw.len() <= 4096
+        && url.scheme() == "https"
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.fragment().is_none()
+        && matches!(url.host_str(), Some("s.youtube.com" | "music.youtube.com"))
+        && url.path() == "/api/stats/playback"
+    {
+        Ok(url)
+    } else {
+        Err(YoutubeError::InvalidRequest)
+    }
 }
 
 fn watch_url(video_id: &str) -> Result<Url, YoutubeError> {
@@ -648,6 +736,22 @@ mod tests {
             r#"{"cookies":{"SAPISID":"a","Other":"b"},"userAgent":"Firefox/test"}"#,
         ] {
             assert!(Auth::parse(bad).is_err());
+        }
+    }
+
+    #[test]
+    fn history_tracking_urls_are_restricted_to_youtube_playback_stats() {
+        assert!(validate_history_url("https://s.youtube.com/api/stats/playback?ns=yt&el=detailpage").is_ok());
+        assert!(validate_history_url("https://music.youtube.com/api/stats/playback?el=detailpage").is_ok());
+        for bad in [
+            "http://s.youtube.com/api/stats/playback",
+            "https://evil.example/api/stats/playback",
+            "https://s.youtube.com/api/stats/watchtime",
+            "https://user@s.youtube.com/api/stats/playback",
+            "https://s.youtube.com:8443/api/stats/playback",
+            "https://s.youtube.com/api/stats/playback#frag",
+        ] {
+            assert!(validate_history_url(bad).is_err(), "{bad}");
         }
     }
 }

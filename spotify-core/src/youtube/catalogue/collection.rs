@@ -4,7 +4,10 @@
 // ytmapi-rs queries (MIT, see ../catalogue-NOTICES.txt). The account menu header
 // path follows ytmusicapi at 28e00dd (MIT).
 
-use super::{Session, YoutubeError, request_cursor, request_id, runs_text, thumbnail, valid_id};
+use super::{
+    Session, YoutubeError, artwork, parse_page, request_cursor, request_id, runs_text, thumbnail,
+    valid_id,
+};
 use serde_json::{Value, json};
 use ytmapi_rs::{
     common::{
@@ -130,6 +133,76 @@ fn text_field<'a>(request: &'a Value, key: &str, max: usize) -> Result<&'a str, 
         .ok_or(YoutubeError::InvalidRequest)
 }
 
+fn parse_library_albums_fallback(response: &Value, continuing: bool) -> Result<Value, YoutubeError> {
+    let grid = if continuing {
+        response.pointer("/continuationContents/gridContinuation")
+    } else {
+        response
+            .pointer("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")
+            .and_then(Value::as_array)
+            .and_then(|sections| {
+                sections.iter().find_map(|section| {
+                    section.get("gridRenderer").or_else(|| {
+                        section
+                            .pointer("/itemSectionRenderer/contents")
+                            .and_then(Value::as_array)
+                            .and_then(|inner| inner.iter().find_map(|row| row.get("gridRenderer")))
+                    })
+                })
+            })
+    };
+    let Some(grid) = grid else {
+        // An empty library returns a message or filter chips with no grid.
+        if !continuing
+            && response
+                .pointer("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer")
+                .is_some()
+        {
+            return Ok(json!({ "items": [], "continuation": null }));
+        }
+        return Err(YoutubeError::Response);
+    };
+    let next = grid
+        .pointer("/continuations/0/nextContinuationData/continuation")
+        .and_then(Value::as_str)
+        .filter(|cursor| !cursor.is_empty() && cursor.len() <= 4096)
+        .map(str::to_owned);
+    let mut items = Vec::new();
+    for entry in grid.get("items").and_then(Value::as_array).into_iter().flatten() {
+        let Some(card) = entry.get("musicTwoRowItemRenderer") else {
+            continue;
+        };
+        let Some(id) = card
+            .pointer("/navigationEndpoint/browseEndpoint/browseId")
+            .or_else(|| card.pointer("/title/runs/0/navigationEndpoint/browseEndpoint/browseId"))
+            .and_then(Value::as_str)
+            .filter(|id| valid_id(id))
+        else {
+            continue;
+        };
+        let name = card.get("title").map(runs_text).unwrap_or_default();
+        if name.trim().is_empty() {
+            continue;
+        }
+        let subtitle = card.get("subtitle").map(runs_text).unwrap_or_default();
+        let parts: Vec<_> = subtitle.split('•').map(str::trim).filter(|s| !s.is_empty()).collect();
+        let (artists, release_date) = match parts.as_slice() {
+            [_, artist, year, ..] => ((*artist).to_owned(), (*year).to_owned()),
+            [first, second] if second.chars().any(|ch| ch.is_ascii_digit()) && second.len() <= 8 => {
+                ((*first).to_owned(), (*second).to_owned())
+            }
+            [_, artist] => ((*artist).to_owned(), String::new()),
+            _ => (String::new(), String::new()),
+        };
+        items.push(json!({
+            "kind": "album", "id": id, "uri": format!("youtube:album:{id}"),
+            "name": name, "artists": artists, "artworkURL": artwork(card),
+            "releaseDate": release_date, "saved": true,
+        }));
+    }
+    Ok(json!({ "items": items, "continuation": next }))
+}
+
 impl Session {
     pub(super) async fn catalogue_collection(
         &self,
@@ -148,11 +221,13 @@ impl Session {
         }
         match operation {
             "libraryAlbums" => {
-                let (items, next) = self
-                    .catalogue_page(&GetLibraryAlbumsQuery::default(), continuation)
-                    .await?;
-                let items: Vec<_> = items.into_iter().filter_map(album_card).collect();
-                Ok(json!({ "items": items, "continuation": next }))
+                let query = GetLibraryAlbumsQuery::default();
+                let raw = self.catalogue_response(&query, continuation).await?;
+                if let Ok((items, next)) = parse_page(&query, raw.clone(), continuation.is_some()) {
+                    let items: Vec<_> = items.into_iter().filter_map(album_card).collect();
+                    return Ok(json!({ "items": items, "continuation": next }));
+                }
+                parse_library_albums_fallback(&raw, continuation.is_some())
             }
             "libraryArtists" => {
                 let (items, next) = self
@@ -349,5 +424,32 @@ mod tests {
         assert!(text_field(&json!({"params": "a b"}), "params", 64).is_err());
         assert!(text_field(&json!({"params": ""}), "params", 64).is_err());
         assert!(text_field(&json!({"params": "x".repeat(65)}), "params", 64).is_err());
+    }
+
+    #[test]
+    fn library_albums_fallback_parses_item_section_and_missing_year() {
+        let wrapped = json!({
+            "contents": {"singleColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {
+                "contents": [
+                    {"itemSectionRenderer": {"contents": [{"gridRenderer": {"items": [
+                        {"musicTwoRowItemRenderer": {
+                            "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_abc123"}},
+                            "title": {"runs": [{"text": "Single Release"}]},
+                            "subtitle": {"runs": [{"text": "Single"}, {"text": " • "}, {"text": "Artist"}]}
+                        }},
+                        {"musicTwoRowItemRenderer": {
+                            "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_def456"}},
+                            "title": {"runs": [{"text": "Album"}]},
+                            "subtitle": {"runs": [{"text": "Album"}, {"text": " • "}, {"text": "A"}, {"text": " • "}, {"text": "2024"}]}
+                        }}
+                    ]}}]}}
+                ]
+            }}}}]}}
+        });
+        let page = parse_library_albums_fallback(&wrapped, false).unwrap();
+        assert_eq!(page["items"].as_array().unwrap().len(), 2);
+        assert_eq!(page["items"][0]["artists"], "Artist");
+        assert_eq!(page["items"][0]["releaseDate"], "");
+        assert_eq!(page["items"][1]["releaseDate"], "2024");
     }
 }

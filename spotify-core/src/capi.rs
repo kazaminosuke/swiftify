@@ -498,6 +498,21 @@ pub unsafe extern "C" fn swiftify_core_youtube_preload(
     });
 }
 
+/// Sets the locale preference ("ja" / "en") for YouTube Music metadata requests.
+///
+/// # Safety
+/// `core` is null or live; `language` is null or a valid nul-terminated UTF-8 string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_youtube_set_locale(
+    core: *const SwiftifyCore, language: *const c_char,
+) {
+    let Some(handle) = (unsafe { handle(core) }) else { return };
+    let Some(music) = handle.music.as_ref() else { return };
+    if let Ok(lang) = unsafe { read_str(language) } {
+        music.set_locale(&lang);
+    }
+}
+
 /// Executes a catalogue operation and returns its normalized JSON.
 ///
 /// # Safety
