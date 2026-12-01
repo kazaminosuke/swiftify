@@ -4115,6 +4115,50 @@ private slots:
         QCOMPARE(payload.value(QStringLiteral("operation")).toString(), QStringLiteral("artist"));
         QCOMPARE(payload.value(QStringLiteral("id")).toString(), QStringLiteral("UCartist0"));
     }
+
+    void searchVerticalGridsFormatUnknownCountAndYoutubeSavedSongsLabel()
+    {
+        Rig rig(false, true);
+        rig.library.setYoutubeSignedIn(true, false);
+        while (rig.core.take(QStringLiteral("youtubeRequest"))) {
+        }
+
+        // 1. SavedSongsView shows "Library Songs" in YouTube Music mode and keeps "Liked Songs".
+        rig.library.showSavedSongs();
+        const auto savedView = rig.show(QStringLiteral("SavedSongsView"));
+        QVERIFY(savedView);
+        bool sawLibrarySongs = false;
+        for (QQuickItem *item : savedView->findChildren<QQuickItem *>()) {
+            if (item->property("text").toString() == QLatin1StringView("Library Songs")) {
+                sawLibrarySongs = true;
+                break;
+            }
+        }
+        QVERIFY(sawLibrarySongs);
+
+        // 2. Format.songCount distinguishes unknown (-1 -> "") from genuinely empty (0 -> "0 songs").
+        QQmlComponent fmtComp(&rig.engine);
+        fmtComp.setData("import QtQuick\nimport Swiftify\nQtObject {\n"
+                        "    property string unknown: Format.songCount(-1)\n"
+                        "    property string empty: Format.songCount(0)\n"
+                        "    property string one: Format.songCount(1)\n"
+                        "}",
+                        QUrl());
+        std::unique_ptr<QObject> fmtObj(fmtComp.create());
+        QVERIFY2(fmtObj, qPrintable(fmtComp.errorString()));
+        QCOMPARE(fmtObj->property("unknown").toString(), QString());
+        QCOMPARE(fmtObj->property("empty").toString(), QStringLiteral("0 songs"));
+        QCOMPARE(fmtObj->property("one").toString(), QStringLiteral("1 song"));
+
+        // 3. SearchView renders Artists/Albums/Playlists in vertical wrapping Flows (not horizontal Shelf).
+        const auto searchView = rig.show(QStringLiteral("SearchView"));
+        QVERIFY(searchView);
+        for (QObject *child : searchView->findChildren<QObject *>()) {
+            const QString cls = QString::fromLatin1(child->metaObject()->className());
+            QVERIFY2(!cls.startsWith(QLatin1StringView("Shelf_QMLTYPE")),
+                     qPrintable(QStringLiteral("Unexpected horizontal Shelf in SearchView: %1").arg(cls)));
+        }
+    }
 };
 
 QTEST_MAIN(ViewsTest)

@@ -465,7 +465,40 @@ private slots:
         QTRY_COMPARE(store2.topArtists()->count(), 2);
         QVERIFY(store2.topArtists()->data(store2.topArtists()->index(0), StatsListModel::ArtworkUrlRole).toUrl().isValid());
         QVERIFY(store2.topArtists()->data(store2.topArtists()->index(1), StatsListModel::ArtworkUrlRole).toUrl().isValid());
+        // Resolved artist ID from YouTube lookup is persisted and linked to the previously ID-less artist.
+        QStringList resolvedIds;
+        for (int row = 0; row < store2.topArtists()->count(); ++row) {
+            const Artist a = store2.topArtists()->data(store2.topArtists()->index(row), StatsListModel::ArtistRole).value<Artist>();
+            resolvedIds.append(a.id);
+        }
+        QVERIFY(resolvedIds.contains(QStringLiteral("UCartist1")));
+        QVERIFY(resolvedIds.contains(QStringLiteral("UCyoasobi")));
         QVERIFY(core2.pending.isEmpty());
+    }
+
+    void aggregatorMergesLegacyUnlinkedArtistPlaysWithKnownIds()
+    {
+        const QDateTime now(QDate(2026, 12, 1), QTime(12, 0));
+        // Play 1: legacy Home card play without artistItems and with view count noise.
+        Song legacy;
+        legacy.uri = QStringLiteral("youtube:track:eSW2LVbPThw");
+        legacy.name = QStringLiteral("Rabbit Hole");
+        legacy.artists = QStringLiteral("DECO*27 • 12M plays");
+        // Play 2: play with proper artistItems.
+        Song linked = makeSong(QStringLiteral("abc12345678"), QStringLiteral("Monitoring"),
+                               QStringLiteral("UCEAh-jw5U5L-Lx2zz0So-Eg"), QStringLiteral("DECO*27"));
+        linked.uri = QStringLiteral("youtube:track:abc12345678");
+
+        const QList<PlayRecord> records {
+            {now.addSecs(-600).toUTC(), 150'000, legacy},
+            {now.addSecs(-300).toUTC(), 180'000, linked},
+        };
+        const StatsSnapshot snapshot = StatsAggregator::aggregate(records, StatsPeriod::Lifetime, now);
+        QCOMPARE(snapshot.topArtists.size(), 1);
+        QCOMPARE(snapshot.topArtists.first().artist.id, QStringLiteral("UCEAh-jw5U5L-Lx2zz0So-Eg"));
+        QCOMPARE(snapshot.topArtists.first().name, QStringLiteral("DECO*27"));
+        QCOMPARE(snapshot.topArtists.first().plays, 2);
+        QCOMPARE(snapshot.topArtists.first().listenedMs, 330'000);
     }
 };
 

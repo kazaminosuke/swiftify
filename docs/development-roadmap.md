@@ -29,7 +29,7 @@
 
 ## 外部歌詞
 
-主を LRCLIB（完全一致→検索）、副を **PetitLyrics（`<wsy>` 単語同期）＋ Kugou** とし、優先順に問い合わせる構成へ拡張した。日本語・ボカロ・カバー30曲での再評価および MusicBeatSP との比較結果は [統合記録](youtube-music-integration.md) にある。通常 UI から遅延・手動読込・行編集を整理しつつ、曲別オフセットやローカル歌詞、`Alignment Lab` の独立維持と互換性を保っている。L02〜L06。
+キーレスで利用可能な **13 ソース**（既定有効 6 種: PetitLyrics / LyricsPlus / LRCLIB / NetEase / QQ Music / Kugou、任意有効 7 種: PaxSenix / BiniLyrics / lrc.red / BetterLyrics / Unison / YouTube Captions / FollowLyrics）へ拡充し、設定画面で個別有効化・優先順位変更・リセットを行えるようにした。ボカロ 13 曲を含む 17 曲の実測では既定 6 ソースで 17/17 の同期歌詞（うち 16/17 単語同期）を正確に取得できた。詳細と対応見送りソースの理由は [統合記録](youtube-music-integration.md) を参照。通常 UI から遅延・手動読込・行編集を整理しつつ、曲別オフセットやローカル歌詞、`Alignment Lab` の独立維持と互換性を保っている。L02〜L06。
 
 ## 独立して進める項目
 

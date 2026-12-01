@@ -1143,8 +1143,11 @@ private slots:
                                        {QStringLiteral("artist"), song.artists},
                                        {QStringLiteral("album"), song.albumName},
                                        {QStringLiteral("durationMs"), song.durationMs},
+                                       {QStringLiteral("videoId"), song.spotifyId()},
                                        {QStringLiteral("providers"), secondary
-                                            ? QJsonArray {QStringLiteral("lrclib"), QStringLiteral("petitlyrics"), QStringLiteral("kugou")}
+                                            ? QJsonArray {QStringLiteral("petitlyrics"), QStringLiteral("lyricsplus"),
+                                                          QStringLiteral("lrclib"), QStringLiteral("netease"),
+                                                          QStringLiteral("qqmusic"), QStringLiteral("kugou")}
                                             : QJsonArray {QStringLiteral("lrclib")}}};
             QCOMPARE(payload, expected);
             request->succeed(fallback);
@@ -1536,6 +1539,59 @@ private slots:
         QCOMPARE(insertSpy.count(), 1);
         QCOMPARE(appendResetSpy.count(), 0);
         QCOMPARE(appendModel.at(1999).name, QStringLiteral("B999"));
+    }
+
+    void externalLyricsProviderOrderBareSecondsTtmlAndSeekSignal()
+    {
+        // Bare-seconds TTML (Apple Music / lrc.red) parses word timings cleanly,
+        // while timing="None" stays unsynchronized.
+        const auto bare = Lyrics::fromTtml(QStringLiteral(
+            "<tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:itunes=\"http://lrc.red\" itunes:timing=\"Word\"><body><div>"
+            "<p begin=\"0.789\" end=\"3.500\">"
+            "<span begin=\"0.789\" end=\"1.500\">Hello </span>"
+            "<span begin=\"1.500\" end=\"3.500\">world</span>"
+            "</p></div></body></tt>"));
+        QVERIFY(bare.has_value());
+        QVERIFY(bare->synchronized);
+        QCOMPARE(bare->lines.size(), 1);
+        QCOMPARE(bare->lines.first().startTimeMs, 789u);
+        QCOMPARE(bare->lines.first().timings.size(), 2);
+        QCOMPARE(bare->lines.first().timings.first().startTimeMs, 789u);
+        QCOMPARE(bare->lines.first().timings.last().endTimeMs, 3500u);
+
+        const auto untimed = Lyrics::fromTtml(QStringLiteral(
+            "<tt xmlns=\"http://www.w3.org/ns/ttml\" timing=\"None\"><body><div>"
+            "<p>Plain line only</p></div></body></tt>"));
+        QVERIFY(untimed.has_value());
+        QVERIFY(!untimed->synchronized);
+
+        RadioRig rig;
+        // Reordering and toggling individual providers updates activeExternalLyricsProviders().
+        QVERIFY(rig.settings.externalLyricsOrder().size() >= 13);
+        QCOMPARE(rig.settings.activeExternalLyricsProviders().first(), QStringLiteral("petitlyrics"));
+        rig.settings.moveExternalLyricsProvider(QStringLiteral("lrclib"), -1);
+        rig.settings.moveExternalLyricsProvider(QStringLiteral("lrclib"), -1);
+        QCOMPARE(rig.settings.activeExternalLyricsProviders().first(), QStringLiteral("lrclib"));
+        rig.settings.setExternalLyricsProviderEnabled(QStringLiteral("paxsenix"), true);
+        QVERIFY(rig.settings.activeExternalLyricsProviders().contains(QStringLiteral("paxsenix")));
+        rig.settings.setExternalLyricsProviderEnabled(QStringLiteral("lrclib"), false);
+        QVERIFY(!rig.settings.activeExternalLyricsProviders().contains(QStringLiteral("lrclib")));
+        rig.settings.resetExternalLyricsProviders();
+        QCOMPARE(rig.settings.activeExternalLyricsProviders().first(), QStringLiteral("petitlyrics"));
+
+        // Seek emits seeked() so lyrics panels immediately resume auto-follow.
+        Song song = youtubeSong(9);
+        rig.player.play(song, {song});
+        if (auto playReq = rig.core.take(QStringLiteral("playTrack"))) playReq->succeed();
+        if (auto pReq = rig.core.take(QStringLiteral("youtubeRequest"))) pReq->succeed(QStringLiteral("{}"));
+        Rig::settle();
+        if (auto fReq = rig.core.take(QStringLiteral("youtubeRequest"))) fReq->succeed(QStringLiteral("{}"));
+        QTRY_VERIFY(rig.player.isPlaying());
+
+        QSignalSpy seekSpy(&rig.player, &PlaybackController::seeked);
+        rig.player.seek(30'000);
+        if (auto seekReq = rig.core.take(QStringLiteral("seek"))) seekReq->succeed();
+        QTRY_COMPARE(seekSpy.count(), 1);
     }
 };
 

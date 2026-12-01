@@ -176,6 +176,51 @@ YouTube Music ロケール比較では、`hl=en, gl=US` だと `千本桜 - Senb
 
 未検証（デスクトップ実運用・承認外事項）: 実アカウントへの `recordHistory`（HTTP 204 許容修正後の再確認を含む）・いいね・プレイリスト/履歴書き込み反映、CachyOS 実デスクトップ上での長時間スクロール・Hyprland リサイズ目視確認、Bluetooth 再接続時の実聴確認。将来候補（独立ログイン WebView、YouTube Music コメント・返信表示）はドキュメント化のみで未実装。
 
+### 2026-12-01 追加不具合修正・UX 改善後の検証
+
+`c8946a3` 後の実機フィードバック 9 項目に対応し、同じ CachyOS / Qt 6.12.1 / Rust 1.100.0 環境（Spotify 無効 Release 構成、最大 4 ジョブ、逐次実行）で検証した。
+
+#### 外部歌詞ソース 13 種と実測結果
+
+MusicBeatSP・Metrolist・Refryt の実装と実回線疎通を再調査し、キーレスかつ規約・技術上対応可能な 13 ソースを追加した（個別有効化・優先順位変更・リセット・取得元表示・5秒タイムアウト・429/503 クールダウン・誤照合防止対応）。
+
+| ID | 名称 | 既定 | 同期方式 | 実測・備考 |
+| --- | --- | --- | --- | --- |
+| `petitlyrics` | PetitLyrics | ON | 単語・行 (`<wsy>`→TTML) | ボカロ・日本語最有力。CJK 文字間の不要スペース除去と 512KB 上限拡張で長尺曲も安定 |
+| `lyricsplus` | LyricsPlus (KPoe) | ON | 単語・行 (JSON→TTML) | 健全ミラー 2 系 (`prjktla.my.id`, `binimum.org`) に厳選。カバー曲等も補完 |
+| `lrclib` | LRCLIB | ON | 行 (LRC) | オープン DB。曲名表記揺れ検索対応 |
+| `netease` | NetEase Cloud Music | ON | 単語・行 (YRC/LRC) | `cloudsearch/pc` + `Cookie: NMTID=` + `song/lyric/v1` で復活。対訳中国語行を自動除去 |
+| `qqmusic` | QQ Music | ON | 行 (LRC) | `smartbox_new.fcg`（曲名単独フォールバック付）+ `fcg_query_lyric_new.fcg` |
+| `kugou` | Kugou | ON | 単語・行 (KRC/LRC) | KRC (XOR+zlib) の単語同期復号を追加、`flate2` 利用 |
+| `paxsenix` | PaxSenix (Apple Music) | OFF | 単語・行 (TTML) | iTunes ゼロ認証検索（CJK 曲は JP ストア自動選択）+ Apple Music TTML |
+| `binilyrics` | BiniLyrics | OFF | 単語・行 (TTML) | Allowlist 内 301/302 リダイレクト追従 (`lrc.red/api/v1`) |
+| `lrcred` | lrc.red | OFF | 単語・行 (TTML) | `search.json` → `/s/{ISRC}.ttml` |
+| `betterlyrics` | BetterLyrics | OFF | 単語・行 (TTML) | キャッシュ済み Apple Music TTML（未キャッシュ 401 は正常ミス扱い） |
+| `unison` | Unison | OFF | 単語・行 (TTML/ELRC/LRC) | コミュニティ歌詞（404 は正常ミス扱い） |
+| `youtube_captions` | YouTube 字幕 | OFF | 行 (`json3`→LRC) | 再生中 `videoId` の InnerTube `player` 字幕（手動字幕優先・日本語優先） |
+| `followlyrics` | FollowLyrics | OFF | 行 (LRC) | HTML 検索・抽出（中華圏・一部邦楽/洋楽向け） |
+
+- **実曲精度検証（`live_lyrics_accuracy_probe`）**: ボカロ 13 曲・J-POP 2 曲・カバー 1 曲・英語 1 曲の計 17 曲に対し、既定 6 ソースで **17/17 同期歌詞取得（うち 16/17 単語同期）**、誤照合 0、全曲で歌詞本文の一致を確認。個別プロバイダー確認でも 11/13 の実通信取得（残り `youtube_captions`・`followlyrics` は単体テスト＋構造検証済み）を確認。
+- **対応見送りソースと理由**:
+  - **Musixmatch**: `apic.musixmatch.com` が HTTP 403、`apic-desktop.musixmatch.com` がスクレイピング対策の擬似歌詞ハニーポットを返すため不可。
+  - **SimpMusic**: 日本リージョンから HTTP 403 Forbidden（地域ブロック）。
+  - **Kugeci (酷歌词)**: Cloudflare anti-bot 403 保護（WebView 回避は本プロジェクト方針上不可）。
+  - **LiriQo**: タイムアウト超過（>6秒）が常発。
+  - **BetterLyrics Portato QQ / PaxSenix Spotify・Musixmatch**: API キー必須（HTTP 401）。直接 QQ Music 等をキーレス対応済み。
+  - **Uta-Net / UtaTen / J-Lyric / JOYSOUND / Genius / Megalobiz**: 転載禁止・コピー保護・NXDOMAIN/応答空・廃止かつ時刻同期なし。
+  - **CTC Forced Alignment**: 約 1.2GB ONNX モデルと合成アライメントが必要なため対象外。
+
+#### テスト結果
+
+| 範囲 | 結果 |
+| --- | --- |
+| Rust `spotify-core` (`cargo test --locked --no-default-features --features capi --jobs 4 -- --test-threads=1`) | **91 passed**, 0 failed, 3 ignored（ALSA 出力・性能測定・opt-in 実通信歌詞プローブ） |
+| Rust `native-audio` (`cargo test --locked --jobs 4 -- --test-threads=1`) | **8 passed** (5 + 3), 0 failed, 3 ignored（実音声デバイス試験） |
+| CTest オフスクリーン (`-E '^tst_views$' --parallel 1`) | **17 / 17 Passed**（`tst_playback` 68 件、`tst_stats` アーティスト統合・ID 永続化、`tst_translations` 等すべて通過） |
+| CTest `tst_views` (隔離 `cage` + `llvmpipe`、`--parallel 1`) | **1 / 1 Passed** (`79.99s`。検索縦グリッド・未知曲数フォーマット・YTM「Library Songs」表示を含む) |
+
+未検証（隔離環境では実確認不可、実デスクトップ確認待ち）: タッチパッドの物理ジェスチャー感触・慣性スクロール滑らかさ、Hyprland タイル配置での急激なリサイズ挙動、実アカウントでのマイプレイリスト曲数・統計画面・アーティスト画像・外部歌詞のリアルタイム単語同期の目視確認。
+
 ## SABR
 
 独立した試験を継続しており、製品版の Range 入力と依存関係を共有しない。今回のオフライン試験では、ModernTube 由来の組み立てを通した有限 WebM と直接ファイル入力を、4つのシーク点とテンポ 1.0／1.25 倍で比較した。8組すべてで PCM、時計のハッシュ、フレーム数と最終位置が一致した。実機の既存記録では 3 POST が HTTP 200 を返し、約80秒の Opus を Rust と PipeWire で再生した。全曲ストリーミング中の切り替え、ABR、リモートシーク、高音質 774 は未確認。 [SABR の実機記録](youtube-music-cachyos-followup.md)
