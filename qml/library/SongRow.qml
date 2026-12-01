@@ -316,7 +316,9 @@ T.AbstractButton {
                     }
                 }
 
-                tooltip: root.saved ? qsTr("Remove from Favourite Songs") : qsTr("Add to Favourite Songs")
+                tooltip: root.song.youtubeMusic
+                    ? (root.saved ? qsTr("Remove from Library") : qsTr("Save to Library"))
+                    : (root.saved ? qsTr("Remove from Favourite Songs") : qsTr("Add to Favourite Songs"))
             }
 
         }

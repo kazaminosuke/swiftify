@@ -171,7 +171,8 @@ public:
     QString id;
     QString name;
     QString description;
-    int songCount = 0;
+    /// -1 when the service has not reported a track count yet; 0 for an empty playlist
+    int songCount = -1;
     QUrl artworkUrl;
     QString ownerId;
     QString ownerName;

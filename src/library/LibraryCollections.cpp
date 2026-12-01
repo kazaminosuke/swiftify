@@ -608,6 +608,7 @@ QCoro::Task<> LibraryStore::appendPlaylistPages(Playlist playlist, QJsonObject r
             && !occurrences.contains(QString()) && occurrences.size() == m_songs.size();
         Playlist updated = selectedPlaylist();
         updated.songCount = int(m_songs.size());
+        recordYoutubePlaylistCount(updated.id, updated.songCount);
         m_destination.playlist = updated;
         QList<Playlist> playlists = m_playlistList;
         const auto listed = std::find_if(playlists.begin(), playlists.end(),

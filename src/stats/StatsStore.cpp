@@ -276,8 +276,8 @@ void StatsStore::refresh()
 void StatsStore::computeLocal()
 {
     const QList<PlayRecord> records = m_history ? m_history->records() : QList<PlayRecord> {};
-    StatsSnapshot snapshot = StatsAggregator::aggregate(records, m_period, QDateTime::currentDateTime(), m_genres);
-    // the artists' pictures, where spotify has given them
+    StatsSnapshot snapshot = StatsAggregator::aggregate(records, m_period, QDateTime::currentDateTime(), m_genres, m_resolvedArtists);
+    // the artists' pictures, where spotify or youtube music has given them
     for (StatEntry &entry : snapshot.topArtists) {
         if (!entry.artworkUrl.isValid()) {
             const QString key = entry.artist.id.isEmpty()
@@ -307,7 +307,8 @@ void StatsStore::computeLocal()
             missing.append(id);
         }
         const QString artKey = id.isEmpty() ? QStringLiteral("name:") + entry.name.toLower() : id;
-        if (!entry.artworkUrl.isValid() && (!id.isEmpty() || !entry.name.trimmed().isEmpty())
+        const bool needsLookup = !entry.artworkUrl.isValid() || id.isEmpty();
+        if (needsLookup && (!id.isEmpty() || !entry.name.trimmed().isEmpty())
             && !m_artistArtworkAsked.contains(artKey) && missingArtwork.size() < 20) {
             Artist artist = entry.artist;
             if (artist.name.isEmpty()) artist.name = entry.name;
@@ -358,17 +359,33 @@ QCoro::Task<> StatsStore::fillYoutubeArtistArtworks(QList<Artist> artists, Cance
         bool updated = false;
         for (const QJsonValue &val : items) {
             const QJsonObject item = val.toObject();
-            const QString id = item.value(QStringLiteral("id")).toString();
-            const QString name = item.value(QStringLiteral("name")).toString();
+            const QString id = item.value(QStringLiteral("id")).toString().trimmed();
+            const QString name = item.value(QStringLiteral("name")).toString().trimmed();
             const QUrl url(item.value(QStringLiteral("artworkURL")).toString());
-            if (!url.isValid()) continue;
-            if (!id.isEmpty()) {
-                m_artistArtwork.insert(id, url);
-                updated = true;
+            if (url.isValid()) {
+                if (!id.isEmpty() && m_artistArtwork.value(id) != url) {
+                    m_artistArtwork.insert(id, url);
+                    updated = true;
+                }
+                if (!name.isEmpty()) {
+                    const QString nameKey = QStringLiteral("name:") + name.toLower();
+                    if (m_artistArtwork.value(nameKey) != url) {
+                        m_artistArtwork.insert(nameKey, url);
+                        updated = true;
+                    }
+                }
             }
-            if (!name.isEmpty()) {
-                m_artistArtwork.insert(QStringLiteral("name:") + name.toLower(), url);
-                updated = true;
+            if (!id.isEmpty() && !name.isEmpty()) {
+                const QString lower = name.toLower();
+                Artist resolved = m_resolvedArtists.value(lower);
+                if (resolved.id != id || (url.isValid() && resolved.artworkUrl != url)) {
+                    resolved.id = id;
+                    resolved.name = name;
+                    resolved.uri = QStringLiteral("youtube:artist:") + id;
+                    if (url.isValid()) resolved.artworkUrl = url;
+                    m_resolvedArtists.insert(lower, resolved);
+                    updated = true;
+                }
             }
         }
         if (updated) {
@@ -542,9 +559,26 @@ void StatsStore::loadGenreCache()
         for (const QJsonValue &genre : artist.value(QStringLiteral("genres")).toArray()) {
             genres.append(genre.toString());
         }
-        m_genres.insert(it.key(), genres);
-        if (const QUrl image(artist.value(QStringLiteral("image")).toString()); image.isValid()) {
+        if (artist.contains(QStringLiteral("genres"))) {
+            m_genres.insert(it.key(), genres);
+        }
+        const QUrl image(artist.value(QStringLiteral("image")).toString());
+        if (image.isValid()) {
             m_artistArtwork.insert(it.key(), image);
+        }
+        const QString resolvedId = artist.value(QStringLiteral("id")).toString().trimmed();
+        if (!resolvedId.isEmpty() && it.key().startsWith(QLatin1StringView("name:"))) {
+            const QString lowerName = it.key().mid(5);
+            if (!lowerName.isEmpty()) {
+                Artist resolved;
+                resolved.id = resolvedId;
+                resolved.name = artist.value(QStringLiteral("name")).toString();
+                if (resolved.name.isEmpty()) resolved.name = lowerName;
+                resolved.uri = artist.value(QStringLiteral("uri")).toString();
+                if (resolved.uri.isEmpty()) resolved.uri = QStringLiteral("youtube:artist:") + resolvedId;
+                resolved.artworkUrl = image;
+                m_resolvedArtists.insert(lowerName, resolved);
+            }
         }
     }
 }
@@ -553,12 +587,15 @@ void StatsStore::saveGenreCache() const
 {
     QJsonObject artists;
     QSet<QString> keys;
-    keys.reserve(m_genres.size() + m_artistArtwork.size());
+    keys.reserve(m_genres.size() + m_artistArtwork.size() + m_resolvedArtists.size());
     for (auto it = m_genres.cbegin(); it != m_genres.cend(); ++it) {
         keys.insert(it.key());
     }
     for (auto it = m_artistArtwork.cbegin(); it != m_artistArtwork.cend(); ++it) {
         keys.insert(it.key());
+    }
+    for (auto it = m_resolvedArtists.cbegin(); it != m_resolvedArtists.cend(); ++it) {
+        keys.insert(QStringLiteral("name:") + it.key());
     }
     for (const QString &key : keys) {
         QJsonObject artist;
@@ -567,6 +604,14 @@ void StatsStore::saveGenreCache() const
         }
         if (const QUrl image = m_artistArtwork.value(key); image.isValid()) {
             artist.insert(QStringLiteral("image"), image.toString());
+        }
+        if (key.startsWith(QLatin1StringView("name:"))) {
+            const auto found = m_resolvedArtists.constFind(key.mid(5));
+            if (found != m_resolvedArtists.cend() && !found->id.isEmpty()) {
+                artist.insert(QStringLiteral("id"), found->id);
+                if (!found->name.isEmpty()) artist.insert(QStringLiteral("name"), found->name);
+                if (!found->uri.isEmpty()) artist.insert(QStringLiteral("uri"), found->uri);
+            }
         }
         artists.insert(key, artist);
     }

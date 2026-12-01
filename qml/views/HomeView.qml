@@ -342,9 +342,11 @@ Flickable {
 
             HomeShortcut {
                 width: parent.sideBySide ? (parent.width - 12) / 2 : parent.width
-                title: qsTr("Favourite Songs")
+                title: Library.youtubeMusic ? qsTr("Library Songs") : qsTr("Favourite Songs")
                 // spotify's count, until the list itself has loaded
-                subtitle: Library.savedSongTotal >= 0 ? qsTr("Favourited: %1").arg(Library.savedSongTotal) : qsTr("Made for repeat")
+                subtitle: Library.youtubeMusic
+                    ? (Library.savedSongTotal >= 0 ? qsTr("Saved: %1").arg(Library.savedSongTotal) : qsTr("Saved to your library"))
+                    : (Library.savedSongTotal >= 0 ? qsTr("Favourited: %1").arg(Library.savedSongTotal) : qsTr("Made for repeat"))
                 symbol: "star"
                 iconShape: "heart"
                 keepsShape: true

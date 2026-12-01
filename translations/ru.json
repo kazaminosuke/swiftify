@@ -830,5 +830,16 @@
   "Could not load your artists. %1": "Не удалось загрузить ваших исполнителей. %1",
   "Could not load your history. %1": "Не удалось загрузить историю. %1",
   "Could not remove the song from your history. %1": "Не удалось удалить песню из истории. %1",
-  "Only part of the playlist could be loaded. %1": "Удалось загрузить только часть плейлиста. %1"
+  "Only part of the playlist could be loaded. %1": "Удалось загрузить только часть плейлиста. %1",
+  "Library Songs": "Сохранённые в медиатеке",
+  "Saved: %1": "Сохранено: %1",
+  "Saved to your library": "Сохранено в вашей медиатеке",
+  "Remove from Library": "Удалить из медиатеки",
+  "Use external lyrics sources": "Использовать внешние источники текстов",
+  "Word & line sync": "Синхронизация по словам и строкам",
+  "Line sync": "Синхронизация по строкам",
+  "Move up": "Выше",
+  "Move down": "Ниже",
+  "Reset provider order": "Сбросить порядок источников",
+  "When YouTube Music has no synced lyrics, enabled providers are queried in priority order using the song title, artist, album, and duration. Results are verified to avoid wrong versions.": "Если в YouTube Music нет синхронизированного текста, включённые источники опрашиваются по приоритету с использованием названия, исполнителя, альбома и длительности. Результаты проверяются для исключения неверных версий."
 }

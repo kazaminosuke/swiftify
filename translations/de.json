@@ -823,5 +823,16 @@
   "Could not load your artists. %1": "Deine Künstler konnten nicht geladen werden. %1",
   "Could not load your history. %1": "Dein Verlauf konnte nicht geladen werden. %1",
   "Could not remove the song from your history. %1": "Der Song konnte nicht aus deinem Verlauf entfernt werden. %1",
-  "Only part of the playlist could be loaded. %1": "Nur ein Teil der Playlist konnte geladen werden. %1"
+  "Only part of the playlist could be loaded. %1": "Nur ein Teil der Playlist konnte geladen werden. %1",
+  "Library Songs": "Titel in der Mediathek",
+  "Saved: %1": "Gespeichert: %1",
+  "Saved to your library": "In deiner Mediathek gespeichert",
+  "Remove from Library": "Aus Mediathek entfernen",
+  "Use external lyrics sources": "Externe Songtext-Quellen verwenden",
+  "Word & line sync": "Wort- & Zeilensynchronisation",
+  "Line sync": "Zeilensynchronisation",
+  "Move up": "Nach oben",
+  "Move down": "Nach unten",
+  "Reset provider order": "Reihenfolge zurücksetzen",
+  "When YouTube Music has no synced lyrics, enabled providers are queried in priority order using the song title, artist, album, and duration. Results are verified to avoid wrong versions.": "Wenn YouTube Music keine synchronisierten Songtexte hat, werden aktivierte Quellen in Prioritätsreihenfolge nach Titel, Künstler, Album und Dauer abgefragt. Ergebnisse werden geprüft, um falsche Versionen zu vermeiden."
 }

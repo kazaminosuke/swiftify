@@ -69,7 +69,8 @@ QList<StatEntry> ranked(QHash<QString, StatEntry> tallies)
 }
 
 void count(QHash<QString, StatEntry> &tallies, const QString &key, const PlayRecord &record,
-           const std::function<void(StatEntry &)> &describe)
+           const std::function<void(StatEntry &)> &describe,
+           const std::function<void(StatEntry &)> &enrich = {})
 {
     if (key.isEmpty()) {
         return;
@@ -80,23 +81,99 @@ void count(QHash<QString, StatEntry> &tallies, const QString &key, const PlayRec
         entry.key = key;
         describe(entry);
         found = tallies.insert(key, entry);
+    } else if (enrich) {
+        enrich(*found);
     }
     found->plays += 1;
     found->listenedMs += record.listenedMs;
 }
 
-/// the artists a song names, with an id where spotify gave one, or the
-/// names it shows when it gave none (a music file of the person's own)
-QList<Artist> artistsOf(const Song &song)
+bool isMetadataNoise(const QString &segment)
 {
-    if (!song.artistItems.isEmpty()) {
-        return song.artistItems;
+    const QString lower = segment.trimmed().toLower();
+    if (lower.isEmpty()) return true;
+    if (lower == QLatin1StringView("song") || lower == QLatin1StringView("video")
+        || lower == QStringLiteral("曲") || lower == QStringLiteral("動画")) {
+        return true;
     }
+    if (lower.contains(QLatin1StringView("play")) || lower.contains(QLatin1StringView("view"))
+        || segment.contains(QStringLiteral("回視聴")) || segment.contains(QStringLiteral("回再生"))) {
+        return true;
+    }
+    // Duration fragments such as "3:45" or "1:02:30"
+    bool hasColon = false;
+    bool allTimeChars = true;
+    for (const QChar ch : lower) {
+        if (ch == u':') {
+            hasColon = true;
+        } else if (!ch.isDigit()) {
+            allTimeChars = false;
+            break;
+        }
+    }
+    return hasColon && allTimeChars;
+}
+
+Artist resolveArtist(Artist artist, const QHash<QString, Artist> &knownByName)
+{
+    artist.name = artist.name.trimmed();
+    const QString nameKey = artist.name.toLower();
+    if (nameKey.isEmpty()) return artist;
+    const auto found = knownByName.constFind(nameKey);
+    if (found == knownByName.cend()) return artist;
+    if (artist.id.isEmpty() && !found->id.isEmpty()) {
+        artist.id = found->id;
+        if (artist.uri.isEmpty()) artist.uri = found->uri;
+    }
+    if (!artist.artworkUrl.isValid() && found->artworkUrl.isValid()) {
+        artist.artworkUrl = found->artworkUrl;
+    }
+    return artist;
+}
+
+/// the artists a song names, with an id where the service gave one (or matched
+/// by name from other plays / resolved artist metadata), or the names it shows
+/// when it gave none (a music file of the person's own)
+QList<Artist> artistsOf(const Song &song, const QHash<QString, Artist> &knownByName)
+{
     QList<Artist> artists;
-    for (const QString &name : song.artists.split(QStringLiteral(", "), Qt::SkipEmptyParts)) {
-        Artist artist;
-        artist.name = name.trimmed();
-        artists.append(artist);
+    if (!song.artistItems.isEmpty()) {
+        artists.reserve(song.artistItems.size());
+        for (const Artist &item : song.artistItems) {
+            Artist resolved = resolveArtist(item, knownByName);
+            if (!resolved.name.isEmpty() || !resolved.id.isEmpty()) {
+                artists.append(std::move(resolved));
+            }
+        }
+        if (!artists.isEmpty()) return artists;
+    }
+
+    QStringList chunks;
+    const QStringList dotParts = song.artists.split(QStringLiteral("•"), Qt::SkipEmptyParts);
+    for (const QString &part : dotParts) {
+        if (!isMetadataNoise(part)) {
+            chunks.append(part.trimmed());
+        }
+    }
+    if (chunks.isEmpty() && !song.artists.trimmed().isEmpty()) {
+        chunks.append(song.artists.trimmed());
+    }
+
+    QSet<QString> seen;
+    for (const QString &chunk : chunks) {
+        const QStringList names = chunk.contains(QStringLiteral(", "))
+            ? chunk.split(QStringLiteral(", "), Qt::SkipEmptyParts)
+            : chunk.split(QStringLiteral("、"), Qt::SkipEmptyParts);
+        for (const QString &rawName : names) {
+            const QString trimmed = rawName.trimmed();
+            if (trimmed.isEmpty()) continue;
+            const QString lower = trimmed.toLower();
+            if (seen.contains(lower)) continue;
+            seen.insert(lower);
+            Artist artist;
+            artist.name = trimmed;
+            artists.append(resolveArtist(std::move(artist), knownByName));
+        }
     }
     return artists;
 }
@@ -104,10 +181,32 @@ QList<Artist> artistsOf(const Song &song)
 } // namespace
 
 StatsSnapshot StatsAggregator::aggregate(const QList<PlayRecord> &records, StatsPeriod period, const QDateTime &now,
-                                         const QHash<QString, QStringList> &genres)
+                                         const QHash<QString, QStringList> &genres,
+                                         const QHash<QString, Artist> &resolvedArtists)
 {
     StatsSnapshot snapshot;
     const QDateTime start = periodStart(period, now);
+
+    // Index known artist IDs from both cached resolutions and all plays in the
+    // history so older plays missing artistItems still link to the artist page.
+    QHash<QString, Artist> knownByName;
+    for (auto it = resolvedArtists.cbegin(); it != resolvedArtists.cend(); ++it) {
+        if (!it.value().id.isEmpty()) {
+            knownByName.insert(it.key().trimmed().toLower(), it.value());
+        }
+    }
+    for (const PlayRecord &record : records) {
+        for (const Artist &artist : record.song.artistItems) {
+            const QString key = artist.name.trimmed().toLower();
+            if (key.isEmpty() || artist.id.isEmpty()) continue;
+            auto existing = knownByName.find(key);
+            if (existing == knownByName.end()) {
+                knownByName.insert(key, artist);
+            } else if (!existing->artworkUrl.isValid() && artist.artworkUrl.isValid()) {
+                existing->artworkUrl = artist.artworkUrl;
+            }
+        }
+    }
 
     QHash<QString, StatEntry> tracks;
     QHash<QString, StatEntry> artists;
@@ -138,15 +237,27 @@ StatsSnapshot StatsAggregator::aggregate(const QList<PlayRecord> &records, Stats
             entry.song = song;
         });
 
-        const QList<Artist> songArtists = artistsOf(song);
+        const QList<Artist> songArtists = artistsOf(song, knownByName);
         QSet<QString> songGenres;
         for (const Artist &artist : songArtists) {
             const QString key = artist.id.isEmpty() ? QStringLiteral("name:") + artist.name.toLower() : artist.id;
-            count(artists, key, record, [&](StatEntry &entry) {
-                entry.name = artist.name;
-                entry.artworkUrl = artist.artworkUrl;
-                entry.artist = artist;
-            });
+            count(
+                artists, key, record,
+                [&](StatEntry &entry) {
+                    entry.name = artist.name;
+                    entry.artworkUrl = artist.artworkUrl;
+                    entry.artist = artist;
+                },
+                [&](StatEntry &entry) {
+                    if (!entry.artworkUrl.isValid() && artist.artworkUrl.isValid()) {
+                        entry.artworkUrl = artist.artworkUrl;
+                        entry.artist.artworkUrl = artist.artworkUrl;
+                    }
+                    if (entry.artist.id.isEmpty() && !artist.id.isEmpty()) {
+                        entry.artist.id = artist.id;
+                        entry.artist.uri = artist.uri;
+                    }
+                });
             for (const QString &genre : genres.value(artist.id)) {
                 songGenres.insert(genre);
             }

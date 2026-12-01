@@ -553,6 +553,10 @@ private:
     QCoro::Task<> loadYoutubeAccount(quint64 generation);
     QCoro::Task<> runHistoryRemove(Song song, quint64 generation);
     QCoro::Task<> appendPlaylistPages(Playlist playlist, QJsonObject request, CancelToken token);
+    QCoro::Task<> fillYoutubePlaylistCounts(QStringList ids, quint64 generation, CancelToken token);
+    void loadYoutubePlaylistCounts();
+    void saveYoutubePlaylistCounts() const;
+    void recordYoutubePlaylistCount(const QString &id, int count);
     QCoro::Task<> refreshCover(Playlist playlist);
 
     SpotifySession *m_session;
@@ -644,7 +648,10 @@ private:
     TaskSlot m_search;
     TaskSlot m_searchSuggestionLoad;
     TaskSlot m_radioLoad;
+    TaskSlot m_playlistCountLoad;
     std::optional<YoutubeRadio> m_youtubeRadio;
+    QHash<QString, int> m_youtubePlaylistCounts;
+    QSet<QString> m_youtubePlaylistCountsAsked;
 
     std::optional<bool> m_albumSaved;
     QString m_albumFacts;

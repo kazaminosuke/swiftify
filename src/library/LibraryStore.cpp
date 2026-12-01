@@ -30,11 +30,14 @@
 #include "spotify/SpotifySession.h"
 
 #include <QCollator>
+#include <QDir>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLoggingCategory>
 #include <QPointer>
 #include <QQmlEngine>
+#include <QSaveFile>
 #include <QCoroTimer>
 
 #include <algorithm>
@@ -190,6 +193,9 @@ LibraryStore::LibraryStore(SpotifySession *session, Settings *settings, ErrorCen
         }
     }
     setSearchHistory(history);
+    if (m_youtubeMusic) {
+        loadYoutubePlaylistCounts();
+    }
     initCollections();
 
     connect(m_savedSongs, &SongListModel::countChanged, this, &LibraryStore::savedSongTotalChanged);
@@ -206,6 +212,7 @@ LibraryStore::~LibraryStore()
     m_search.cancel();
     m_searchSuggestionLoad.cancel();
     m_radioLoad.cancel();
+    m_playlistCountLoad.cancel();
     if (s_instance == this) {
         s_instance = nullptr;
     }
@@ -806,7 +813,9 @@ QCoro::Task<> LibraryStore::runPlaylistLoad(Playlist playlist, CancelToken token
                 if (!title.isEmpty()) updated.name = title;
                 if (first.contains(QStringLiteral("description"))) updated.description = description;
                 if (cover.isValid()) updated.artworkUrl = cover;
-                updated.songCount = int(loaded.size());
+                const int headerCount = first.value(QStringLiteral("songCount")).toInt(-1);
+                updated.songCount = headerCount >= int(loaded.size()) ? headerCount : int(loaded.size());
+                recordYoutubePlaylistCount(updated.id, updated.songCount);
                 updated.youtubeOwned = updated.youtubeOwned || first.value(QStringLiteral("owned")).toBool();
                 const QString privacy = first.value(QStringLiteral("privacy")).toString();
                 if (!privacy.isEmpty()) {
@@ -1685,6 +1694,11 @@ void LibraryStore::setYoutubeSignedIn(bool signedIn, bool explicitChange)
     }
     cancelDetailLoads();
     stopYoutubeRadio();
+    m_playlistCountLoad.cancel();
+    m_youtubePlaylistCountsAsked.clear();
+    if (explicitChange && !signedIn) {
+        m_youtubePlaylistCounts.clear();
+    }
     if (explicitChange) {
         QList<Song> searchHistory = m_searchHistory->songs();
         if (searchHistory.removeIf([](const Song &song) { return song.isYoutubeMusic(); }) > 0) {
@@ -2133,6 +2147,8 @@ QCoro::Task<> LibraryStore::loadPlaylists()
             const QJsonArray items = co_await youtubePages(request);
             if (owner && generation == m_youtubeGeneration && revision == m_youtubePlaylistRevision) {
                 QList<Playlist> playlists = youtubeCards<Playlist>(items, youtubePlaylist);
+                QStringList missingCounts;
+                bool countsUpdated = false;
                 for (Playlist &playlist : playlists) {
                     const auto existing = std::find_if(m_playlistList.cbegin(), m_playlistList.cend(), [&](const Playlist &item) {
                         return item.id == playlist.id;
@@ -2142,12 +2158,29 @@ QCoro::Task<> LibraryStore::loadPlaylists()
                         playlist.youtubeOwned = playlist.youtubeOwned || existing->youtubeOwned;
                         playlist.youtubePrivacy = existing->youtubePrivacy;
                         playlist.isPublic = existing->isPublic;
-                        if (playlist.songCount <= 0 && existing->songCount > 0) {
+                        if (playlist.songCount < 0 && existing->songCount >= 0) {
                             playlist.songCount = existing->songCount;
                         }
                     }
+                    if (playlist.songCount >= 0) {
+                        if (m_youtubePlaylistCounts.value(playlist.id, -1) != playlist.songCount) {
+                            m_youtubePlaylistCounts.insert(playlist.id, playlist.songCount);
+                            countsUpdated = true;
+                        }
+                    } else if (m_youtubePlaylistCounts.contains(playlist.id)) {
+                        playlist.songCount = m_youtubePlaylistCounts.value(playlist.id);
+                    } else if (!m_youtubePlaylistCountsAsked.contains(playlist.id) && missingCounts.size() < 16) {
+                        m_youtubePlaylistCountsAsked.insert(playlist.id);
+                        missingCounts.append(playlist.id);
+                    }
+                }
+                if (countsUpdated) {
+                    saveYoutubePlaylistCounts();
                 }
                 setPlaylistList(playlists);
+                if (!missingCounts.isEmpty()) {
+                    detach(fillYoutubePlaylistCounts(std::move(missingCounts), generation, m_playlistCountLoad.renew()));
+                }
             }
         } catch (const Cancelled &) {
         } catch (const SpotifyError &error) {
@@ -2336,11 +2369,96 @@ void LibraryStore::adjustPlaylistSongCount(const QString &id, int delta)
     QList<Playlist> playlists = m_playlistList;
     for (Playlist &playlist : playlists) {
         if (playlist.id == id) {
+            if (playlist.songCount < 0) return;
             playlist.songCount = std::max(playlist.songCount + delta, 0);
+            if (playlist.isYoutubeMusic()) {
+                recordYoutubePlaylistCount(playlist.id, playlist.songCount);
+            }
             setPlaylistList(playlists);
             return;
         }
     }
+}
+
+void LibraryStore::loadYoutubePlaylistCounts()
+{
+    QFile file(paths::cacheDirectory() + QStringLiteral("/youtube-playlist-counts.json"));
+    if (!file.open(QIODevice::ReadOnly)) return;
+    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    for (auto it = root.begin(); it != root.end(); ++it) {
+        const int count = it.value().toInt(-1);
+        if (!it.key().isEmpty() && count >= 0) {
+            m_youtubePlaylistCounts.insert(it.key(), count);
+        }
+    }
+}
+
+void LibraryStore::saveYoutubePlaylistCounts() const
+{
+    const QString dir = paths::cacheDirectory();
+    QDir().mkpath(dir);
+    QJsonObject root;
+    for (auto it = m_youtubePlaylistCounts.cbegin(); it != m_youtubePlaylistCounts.cend(); ++it) {
+        if (it.value() >= 0) root.insert(it.key(), it.value());
+    }
+    QSaveFile file(dir + QStringLiteral("/youtube-playlist-counts.json"));
+    if (file.open(QIODevice::WriteOnly)) {
+        file.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
+        file.commit();
+    }
+}
+
+void LibraryStore::recordYoutubePlaylistCount(const QString &id, int count)
+{
+    if (id.isEmpty() || count < 0) return;
+    if (m_youtubePlaylistCounts.value(id, -1) == count) return;
+    m_youtubePlaylistCounts.insert(id, count);
+    saveYoutubePlaylistCounts();
+}
+
+QCoro::Task<> LibraryStore::fillYoutubePlaylistCounts(QStringList ids, quint64 generation, CancelToken token)
+{
+    const QPointer<LibraryStore> owner(this);
+    if (!m_youtubeMusic || !m_youtubeSignedIn || ids.isEmpty()) {
+        m_playlistCountLoad.finish(token);
+        co_return;
+    }
+    try {
+        QJsonArray idArray;
+        for (const QString &id : ids) idArray.append(id);
+        const QJsonObject request {
+            {QStringLiteral("operation"), QStringLiteral("playlistCounts")},
+            {QStringLiteral("ids"), idArray},
+        };
+        const QJsonObject response = co_await youtubePage(request, token);
+        if (!owner || generation != m_youtubeGeneration) co_return;
+        const QJsonObject counts = response.value(QStringLiteral("counts")).toObject();
+        if (!counts.isEmpty()) {
+            QList<Playlist> playlists = m_playlistList;
+            bool listChanged = false;
+            bool cacheChanged = false;
+            for (auto it = counts.begin(); it != counts.end(); ++it) {
+                const int count = it.value().toInt(-1);
+                if (count < 0) continue;
+                if (m_youtubePlaylistCounts.value(it.key(), -1) != count) {
+                    m_youtubePlaylistCounts.insert(it.key(), count);
+                    cacheChanged = true;
+                }
+                for (Playlist &playlist : playlists) {
+                    if (playlist.id == it.key() && playlist.songCount != count) {
+                        playlist.songCount = count;
+                        listChanged = true;
+                    }
+                }
+            }
+            if (cacheChanged) saveYoutubePlaylistCounts();
+            if (listChanged) setPlaylistList(playlists);
+        }
+    } catch (const Cancelled &) {
+    } catch (const SpotifyError &error) {
+        qCInfo(lcLibrary).noquote() << "youtube playlist counts:" << error.message();
+    }
+    if (owner) m_playlistCountLoad.finish(token);
 }
 
 void LibraryStore::addToPlaylist(const Song &song, const Playlist &playlist)
@@ -2746,8 +2864,10 @@ QCoro::Task<> LibraryStore::runSaveYoutubePlaylist(bool isNew, Playlist target, 
             target.id = id;
             target.uri = QStringLiteral("youtube:playlist:") + id;
             target.ownerName = QStringLiteral("YouTube Music");
+            target.songCount = 0;
             target.youtubeOwned = true;
             if (privacy.isEmpty()) privacy = QStringLiteral("PRIVATE");
+            recordYoutubePlaylistCount(target.id, 0);
         }
         target.name = name.trimmed();
         target.description = description.trimmed();

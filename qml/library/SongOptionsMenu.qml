@@ -59,7 +59,9 @@ StyledMenu {
         id: saveItem
         visible: !root.local && (!root.song.youtubeMusic || Library.youtubeSignedIn)
         height: visible ? implicitHeight : 0
-        text: root.saved ? qsTr("Remove from Songs") : qsTr("Save to Songs")
+        text: root.song.youtubeMusic
+            ? (root.saved ? qsTr("Remove from Library") : qsTr("Save to Library"))
+            : (root.saved ? qsTr("Remove from Songs") : qsTr("Save to Songs"))
         symbol: root.saved ? "star" : "star"
         onTriggered: {
             if (!root.saved) {

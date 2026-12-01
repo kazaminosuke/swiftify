@@ -36,8 +36,11 @@ public:
 
     /// `records` oldest first. `genres` holds what spotify says each artist
     /// plays, by artist id; an artist it has nothing for adds no genre.
+    /// `resolvedArtists` maps lowercased artist names to known artist records
+    /// (with ids) so legacy plays without `artistItems` still link cleanly.
     static StatsSnapshot aggregate(const QList<PlayRecord> &records, StatsPeriod period, const QDateTime &now,
-                                   const QHash<QString, QStringList> &genres = {});
+                                   const QHash<QString, QStringList> &genres = {},
+                                   const QHash<QString, Artist> &resolvedArtists = {});
 };
 
 } // namespace swiftify

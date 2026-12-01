@@ -128,22 +128,95 @@ fn library_continuation_items(response: &Value) -> Result<&[Value], YoutubeError
     Ok(items)
 }
 
-fn subtitle_song_count(card: &Value) -> Option<u32> {
-    let text = card.pointer("/subtitle").map(runs_text)?;
-    for segment in text.split('•').rev() {
+pub(super) fn parse_song_count_text(text: &str) -> Option<u32> {
+    for segment in text.split(['•', '·']) {
         let part = segment.trim();
-        let digits: String = part.chars().take_while(|ch| ch.is_ascii_digit()).collect();
+        let lower = part.to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "no songs" | "no tracks" | "no videos" | "曲なし" | "曲はありません"
+        ) {
+            return Some(0);
+        }
+        let mut prefix_len = 0;
+        let mut digits = String::new();
+        for (idx, ch) in part.char_indices() {
+            if ch.is_ascii_digit() {
+                digits.push(ch);
+                prefix_len = idx + ch.len_utf8();
+            } else if !digits.is_empty() && matches!(ch, ',' | '\u{00a0}' | '\u{202f}') {
+                prefix_len = idx + ch.len_utf8();
+            } else {
+                break;
+            }
+        }
         if digits.is_empty() {
             continue;
         }
-        let rest = part[digits.len()..].trim().to_ascii_lowercase();
+        let rest = part[prefix_len..].trim().to_ascii_lowercase();
         if matches!(
             rest.as_str(),
-            "song" | "songs" | "track" | "tracks" | "video" | "videos" | "曲" | "本の動画"
+            "song"
+                | "songs"
+                | "track"
+                | "tracks"
+                | "video"
+                | "videos"
+                | "曲"
+                | "本の動画"
+                | "本の曲"
+                | "本"
+                | "件"
         ) {
             if let Ok(count) = digits.parse::<u32>() {
                 return Some(count);
             }
+        }
+    }
+    None
+}
+
+fn subtitle_song_count(card: &Value) -> Option<u32> {
+    ["/subtitle", "/secondSubtitle"]
+        .into_iter()
+        .filter_map(|path| card.pointer(path).map(runs_text))
+        .find_map(|text| parse_song_count_text(&text))
+}
+
+pub(super) fn header_song_count(response: &Value) -> Option<u32> {
+    let header_paths = [
+        "/contents/twoColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents/0/musicEditablePlaylistDetailHeaderRenderer/header/musicResponsiveHeaderRenderer/secondSubtitle",
+        "/contents/twoColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents/0/musicResponsiveHeaderRenderer/secondSubtitle",
+        "/header/musicEditablePlaylistDetailHeaderRenderer/header/musicDetailHeaderRenderer/secondSubtitle",
+        "/header/musicDetailHeaderRenderer/secondSubtitle",
+        "/contents/twoColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents/0/musicEditablePlaylistDetailHeaderRenderer/header/musicResponsiveHeaderRenderer/subtitle",
+        "/contents/twoColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents/0/musicResponsiveHeaderRenderer/subtitle",
+        "/header/musicEditablePlaylistDetailHeaderRenderer/header/musicDetailHeaderRenderer/subtitle",
+        "/header/musicDetailHeaderRenderer/subtitle",
+    ];
+    for path in header_paths {
+        if let Some(text) = response.pointer(path).map(runs_text)
+            && let Some(count) = parse_song_count_text(&text)
+        {
+            return Some(count);
+        }
+    }
+    if let Some(shelf) = response.pointer(PLAYLIST_SHELF) {
+        let items = shelf
+            .get("contents")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let has_continuation = shelf.get("continuations").is_some()
+            || items
+                .iter()
+                .any(|row| row.get("continuationItemRenderer").is_some());
+        if !has_continuation {
+            let song_rows = items
+                .iter()
+                .filter(|row| row.get("musicResponsiveListItemRenderer").is_some())
+                .count();
+            return u32::try_from(song_rows).ok();
         }
     }
     None
@@ -214,10 +287,19 @@ fn library_card(item: &Value) -> Result<Option<Value>, YoutubeError> {
         .map(runs_text)
         .filter(|name| !name.trim().is_empty())
         .ok_or(YoutubeError::Response)?;
-    let author = card
-        .pointer("/subtitle/runs/0/text")
-        .and_then(Value::as_str)
-        .filter(|_| card.pointer("/subtitle/runs/2").is_some());
+    let author = card.pointer("/subtitle").map(runs_text).and_then(|text| {
+        text.split(['•', '·'])
+            .map(str::trim)
+            .find(|segment| {
+                !segment.is_empty()
+                    && !matches!(
+                        segment.to_ascii_lowercase().as_str(),
+                        "playlist" | "プレイリスト" | "album" | "アルバム"
+                    )
+                    && parse_song_count_text(segment).is_none()
+            })
+            .map(str::to_owned)
+    });
     let mut result = json!({
         "kind": "playlist", "id": id, "uri": format!("youtube:playlist:{id}"),
         "name": name, "ownerName": author, "artworkURL": artwork(card), "owned": owns_card(card, id),
@@ -700,5 +782,30 @@ mod tests {
             confirmed("playlistMove", json!({"status":"STATUS_SUCCEEDED"})).unwrap()["updated"],
             true
         );
+    }
+
+    #[test]
+    fn parses_comma_and_japanese_song_counts_and_header_fallbacks() {
+        assert_eq!(parse_song_count_text("プレイリスト • Alice • 1,234 曲"), Some(1234));
+        assert_eq!(parse_song_count_text("42 本の曲"), Some(42));
+        assert_eq!(parse_song_count_text("15 本"), Some(15));
+        assert_eq!(parse_song_count_text("No songs"), Some(0));
+        assert_eq!(parse_song_count_text("プレイリスト • Alice"), None);
+
+        let header = json!({
+            "contents": {"twoColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [
+                {"musicEditablePlaylistDetailHeaderRenderer": {"header": {"musicResponsiveHeaderRenderer": {
+                    "secondSubtitle": {"runs": [{"text": "1,024 曲"}, {"text": " • "}, {"text": "50 時間"}]}
+                }}}}
+            ]}}}}]}}
+        });
+        assert_eq!(header_song_count(&header), Some(1024));
+
+        let empty_shelf = json!({
+            "contents": {"twoColumnBrowseResultsRenderer": {"secondaryContents": {"sectionListRenderer": {"contents": [
+                {"musicPlaylistShelfRenderer": {"contents": []}}
+            ]}}}}
+        });
+        assert_eq!(header_song_count(&empty_shelf), Some(0));
     }
 }

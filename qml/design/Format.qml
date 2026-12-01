@@ -44,8 +44,11 @@ QtObject {
         return minutes + qsTr(" min")
     }
 
-    /// "12 songs", "1 song"
+    /// "12 songs", "1 song", or empty when the count is unknown (< 0)
     function songCount(count: int): string {
+        if (count < 0) {
+            return ""
+        }
         return count === 1 ? qsTr("%n song", "", count) : qsTr("%n songs", "", count)
     }
 

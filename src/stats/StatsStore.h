@@ -225,6 +225,8 @@ private:
     /// runs: an artist is asked about once
     QHash<QString, QStringList> m_genres;
     QHash<QString, QUrl> m_artistArtwork;
+    /// lowercased artist name -> resolved YouTube/Spotify Artist (id, uri, artwork)
+    QHash<QString, Artist> m_resolvedArtists;
     QSet<QString> m_genresAsked;
     QSet<QString> m_artistArtworkAsked;
 };

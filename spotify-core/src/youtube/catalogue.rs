@@ -129,6 +129,84 @@ fn thumbnail(thumbnails: &[Thumbnail]) -> Option<String> {
         .map(|(_, url)| url)
 }
 
+fn square_google_image_url(url: &str) -> String {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return url.to_owned();
+    };
+    let Some(host) = parsed.host_str() else {
+        return url.to_owned();
+    };
+    if !(host == "googleusercontent.com"
+        || host.ends_with(".googleusercontent.com")
+        || host == "ggpht.com"
+        || host.ends_with(".ggpht.com"))
+    {
+        return url.to_owned();
+    }
+    let Some((prefix, params)) = url.rsplit_once('=') else {
+        return url.to_owned();
+    };
+    // Google artist banner URLs carry `=w<W>-h<H>-...` (e.g. w2880-h1200-p-l90-rj).
+    // Request the same image asset with a 1:1 square smart-crop like Search uses.
+    let mut parts = params.split('-');
+    let width = parts
+        .next()
+        .and_then(|seg| seg.strip_prefix('w'))
+        .and_then(|digits| digits.parse::<u64>().ok());
+    let height = parts
+        .next()
+        .and_then(|seg| seg.strip_prefix('h'))
+        .and_then(|digits| digits.parse::<u64>().ok());
+    if let (Some(w), Some(h)) = (width, height)
+        && w > 0
+        && h > 0
+        && w * 4 > h * 5
+    {
+        return format!("{prefix}=w544-h544-p-l90-rj");
+    }
+    url.to_owned()
+}
+
+fn artist_avatar_url(thumbnails: &[Thumbnail]) -> Option<String> {
+    let square = thumbnails
+        .iter()
+        .filter(|item| {
+            item.width > 0
+                && item.height > 0
+                && item.width * 4 <= item.height * 5
+                && item.height * 4 <= item.width * 5
+        })
+        .filter_map(|item| image_url(&item.url).map(|url| (item.width, url)))
+        .max_by_key(|(width, _)| *width)
+        .map(|(_, url)| url);
+    if square.is_some() {
+        return square;
+    }
+    thumbnails
+        .iter()
+        .filter_map(|item| {
+            let url = image_url(&item.url)?;
+            let normalized = if item.width > 0 && item.height > 0 && item.width * 4 > item.height * 5 {
+                square_google_image_url(&url)
+            } else {
+                url
+            };
+            Some((item.width, normalized))
+        })
+        .max_by_key(|(width, _)| *width)
+        .map(|(_, url)| url)
+}
+
+fn header_foreground_avatar(raw: &Value) -> Option<String> {
+    [
+        "/header/musicVisualHeaderRenderer/foregroundThumbnail/musicThumbnailRenderer/thumbnail/thumbnails",
+        "/header/musicImmersiveHeaderRenderer/foregroundThumbnail/musicThumbnailRenderer/thumbnail/thumbnails",
+    ]
+    .into_iter()
+    .find_map(|path| raw.pointer(path).and_then(Value::as_array))
+    .and_then(|thumbnails| best_thumbnail_url(thumbnails))
+}
+
 fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 160
@@ -333,7 +411,11 @@ fn extract_artist_links(runs: &[Value]) -> Vec<ArtistLink> {
         let page_type = endpoint
             .pointer("/browseEndpointContextSupportedConfigs/browseEndpointContextMusicConfig/pageType")
             .and_then(Value::as_str);
-        if page_type != Some("MUSIC_PAGE_TYPE_ARTIST") && !(page_type.is_none() && id.starts_with("UC")) {
+        if !matches!(
+            page_type,
+            Some("MUSIC_PAGE_TYPE_ARTIST" | "MUSIC_PAGE_TYPE_USER_CHANNEL")
+        ) && !(page_type.is_none() && id.starts_with("UC"))
+        {
             continue;
         }
         let Some(name) = run.get("text").and_then(Value::as_str) else {
@@ -588,17 +670,28 @@ fn enrich_search_songs(songs: &mut [Song], response: &Value, continuing: bool) {
         let Some(mrlir) = item.get("musicResponsiveListItemRenderer") else {
             continue;
         };
-        let Some(video_id) = mrlir.pointer("/playlistItemData/videoId").and_then(Value::as_str) else {
+        let Some(video_id) = [
+            "/playlistItemData/videoId",
+            "/overlay/musicItemThumbnailOverlayRenderer/content/musicPlayButtonRenderer/playNavigationEndpoint/watchEndpoint/videoId",
+            "/flexColumns/0/musicResponsiveListItemFlexColumnRenderer/text/runs/0/navigationEndpoint/watchEndpoint/videoId",
+        ]
+        .into_iter()
+        .find_map(|path| mrlir.pointer(path).and_then(Value::as_str))
+        else {
             continue;
         };
-        if let Some(runs1) = mrlir
-            .pointer("/flexColumns/1/musicResponsiveListItemFlexColumnRenderer/text/runs")
-            .and_then(Value::as_array)
-        {
-            let links = extract_artist_links(runs1);
-            if !links.is_empty() {
-                artist_map.insert(video_id, links);
-            }
+        let links = [1usize, 2usize]
+            .into_iter()
+            .filter_map(|col| {
+                mrlir
+                    .pointer(&format!("/flexColumns/{col}/musicResponsiveListItemFlexColumnRenderer/text/runs"))
+                    .and_then(Value::as_array)
+            })
+            .map(|runs| extract_artist_links(runs))
+            .find(|links| !links.is_empty())
+            .unwrap_or_default();
+        if !links.is_empty() {
+            artist_map.insert(video_id, links);
         }
     }
     for song in songs {
@@ -621,17 +714,23 @@ fn enrich_watch_songs(songs: &mut [Song], response: &Value, continuing: bool) {
     };
     let mut artist_map: HashMap<&str, Vec<ArtistLink>> = HashMap::new();
     for row in rows {
-        let Some(panel) = row.get("playlistPanelVideoRenderer") else {
+        let Some(panel) = row
+            .get("playlistPanelVideoRenderer")
+            .or_else(|| row.pointer("/playlistPanelVideoWrapperRenderer/primaryRenderer/playlistPanelVideoRenderer"))
+        else {
             continue;
         };
         let Some(vid) = panel.get("videoId").and_then(Value::as_str) else {
             continue;
         };
-        if let Some(runs) = panel.pointer("/longBylineText/runs").and_then(Value::as_array) {
-            let links = extract_artist_links(runs);
-            if !links.is_empty() {
-                artist_map.insert(vid, links);
-            }
+        let links = ["/longBylineText/runs", "/shortBylineText/runs"]
+            .into_iter()
+            .filter_map(|path| panel.pointer(path).and_then(Value::as_array))
+            .map(|runs| extract_artist_links(runs))
+            .find(|links| !links.is_empty())
+            .unwrap_or_default();
+        if !links.is_empty() {
+            artist_map.insert(vid, links);
         }
     }
     for song in songs {
@@ -731,7 +830,45 @@ fn home_item(value: &Value) -> Option<Value> {
         item.pointer("/overlay/musicItemThumbnailOverlayRenderer/content/musicPlayButtonRenderer/playNavigationEndpoint/watchEndpoint/videoId"),
     ].into_iter().flatten().find_map(Value::as_str)?;
     let mut song = Song::new(id, name)?;
-    song.artists = subtitle;
+    let subtitle_runs = item
+        .pointer("/subtitle/runs")
+        .or_else(|| item.pointer("/flexColumns/1/musicResponsiveListItemFlexColumnRenderer/text/runs"))
+        .and_then(Value::as_array);
+    if let Some(runs) = subtitle_runs {
+        let links = extract_artist_links(runs);
+        if !links.is_empty() {
+            song.artists = links
+                .iter()
+                .map(|artist| artist.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            song.artist_items = links;
+        }
+    }
+    if song.artists.is_empty() {
+        // Strip trailing view/play counts from home cards when artist links are absent.
+        let cleaned: Vec<&str> = subtitle
+            .split('•')
+            .map(str::trim)
+            .filter(|part| {
+                let lower = part.to_ascii_lowercase();
+                !part.is_empty()
+                    && !matches!(lower.as_str(), "song" | "video" | "曲" | "動画")
+                    && !lower.contains("play")
+                    && !lower.contains("view")
+                    && !part.contains("回視聴")
+                    && !part.contains("回再生")
+            })
+            .collect();
+        song.artists = if cleaned.is_empty() {
+            subtitle
+        } else {
+            cleaned.join(", ")
+        };
+    }
+    if let Some((album_id, album_name)) = extract_mrlir_album(item, 1) {
+        song.set_album_by_id(&album_id, &album_name);
+    }
     song.artwork_url = artwork(item);
     Some(json!({ "kind": "song", "song": song }))
 }
@@ -872,7 +1009,17 @@ fn playlist_song(row: PlaylistItem) -> Option<Song> {
         }
         PlaylistItem::Video(row) => {
             let mut song = Song::new(row.video_id.get_raw(), row.title)?;
-            song.artists = row.channel_name;
+            song.artists = row.channel_name.clone();
+            if let Some(channel_id) = row.channel_id.as_ref().map(|id| id.get_raw())
+                && valid_id(channel_id)
+                && !row.channel_name.trim().is_empty()
+            {
+                song.artist_items.push(ArtistLink {
+                    id: channel_id.to_owned(),
+                    name: row.channel_name,
+                    uri: format!("youtube:artist:{channel_id}"),
+                });
+            }
             song.duration_ms = duration_millis(&row.duration);
             song.artwork_url = thumbnail(&row.thumbnails);
             song.is_playable = row.is_available;
@@ -918,7 +1065,15 @@ fn history_song(row: HistoryItem) -> Option<Song> {
         }
         HistoryItem::Video(row) => {
             let mut song = Song::new(row.video_id.get_raw(), row.title)?;
-            song.artists = row.channel_name;
+            song.artists = row.channel_name.clone();
+            let channel_id = row.channel_id.get_raw();
+            if valid_id(channel_id) && !row.channel_name.trim().is_empty() {
+                song.artist_items.push(ArtistLink {
+                    id: channel_id.to_owned(),
+                    name: row.channel_name,
+                    uri: format!("youtube:artist:{channel_id}"),
+                });
+            }
             song.duration_ms = duration_millis(&row.duration);
             song.artwork_url = thumbnail(&row.thumbnails);
             song.is_playable = row.is_available;
@@ -1429,9 +1584,11 @@ impl Session {
             }
         }
         let channel = artist.channel_id.get_raw();
+        let artist_artwork = header_foreground_avatar(&raw)
+            .or_else(|| artist_avatar_url(&artist.thumbnails));
         let mut result = json!({
             "id": id, "title": artist.name, "description": artist.description,
-            "artworkURL": thumbnail(&artist.thumbnails),
+            "artworkURL": artist_artwork,
             "items": songs,
             "albums": albums,
             "subscribers": artist.subscribers,
@@ -1487,6 +1644,11 @@ impl Session {
         } else {
             None
         };
+        let header_count = if continuation.is_none() {
+            playlist::header_song_count(&raw)
+        } else {
+            None
+        };
         let (items, next) =
             parse_page(&query, raw, continuation.is_some()).map_err(|_| YoutubeError::Response)?;
         let items = items
@@ -1511,8 +1673,15 @@ impl Session {
             .collect::<Vec<_>>();
         let complete =
             items.len() == row_count && items.iter().all(|song| song.playlist_item_id.is_some());
+        let item_count = u32::try_from(items.len()).ok();
+        let has_more = next.is_some();
         let mut result = rows(items.into_iter(), next);
         result["completePlaylistOrder"] = Value::Bool(complete);
+        if continuation.is_none()
+            && let Some(song_count) = header_count.or_else(|| (!has_more).then_some(item_count).flatten())
+        {
+            result["songCount"] = json!(song_count);
+        }
         if let Some(details) = details {
             let playlist_id = details.id.get_raw();
             if valid_id(playlist_id) {
@@ -1594,6 +1763,38 @@ impl Session {
         Ok(json!({ "recorded": true }))
     }
 
+    async fn catalogue_playlist_counts(&self, request: &Value) -> Result<Value, YoutubeError> {
+        let ids: Vec<String> = request
+            .get("ids")
+            .and_then(Value::as_array)
+            .ok_or(YoutubeError::InvalidRequest)?
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|id| id.strip_prefix("VL").unwrap_or(id).trim())
+            .filter(|id| valid_id(id) && (id.starts_with("PL") || id.starts_with("OL") || id.starts_with("RD")))
+            .take(16)
+            .map(str::to_owned)
+            .collect();
+        let mut counts = serde_json::Map::new();
+        // Read only page 1 headers (bounded count and timeout) — never follow
+        // continuations or parse full playlist track lists.
+        for id in ids {
+            let browse_id = format!("VL{id}");
+            let query = GetPlaylistTracksQuery::new(PlaylistID::from_raw(browse_id));
+            let fetched = tokio::time::timeout(
+                std::time::Duration::from_secs(4),
+                self.catalogue_response(&query, None),
+            )
+            .await;
+            if let Ok(Ok(raw)) = fetched
+                && let Some(count) = playlist::header_song_count(&raw)
+            {
+                counts.insert(id, json!(count));
+            }
+        }
+        Ok(json!({ "counts": counts }))
+    }
+
     async fn catalogue_artist_artworks(&self, request: &Value) -> Result<Value, YoutubeError> {
         let entries = request
             .get("artists")
@@ -1607,7 +1808,7 @@ impl Session {
                 if let Ok(artist) = self
                     .catalogue_query(&GetArtistQuery::new(ArtistChannelID::from_raw(id)))
                     .await
-                    && let Some(url) = thumbnail(&artist.thumbnails)
+                    && let Some(url) = artist_avatar_url(&artist.thumbnails)
                 {
                     results.push(json!({ "id": id, "name": artist.name, "artworkURL": url }));
                 }
@@ -1617,14 +1818,16 @@ impl Session {
                     && let Some(matched) = found
                         .into_iter()
                         .find(|a| a.artist.eq_ignore_ascii_case(name))
-                    && let Some(url) = thumbnail(&matched.thumbnails)
                 {
                     let found_id = matched.browse_id.get_raw();
-                    results.push(json!({
-                        "id": if valid_id(found_id) { found_id } else { "" },
-                        "name": name,
-                        "artworkURL": url,
-                    }));
+                    let url = artist_avatar_url(&matched.thumbnails);
+                    if url.is_some() || valid_id(found_id) {
+                        results.push(json!({
+                            "id": if valid_id(found_id) { found_id } else { "" },
+                            "name": name,
+                            "artworkURL": url.unwrap_or_default(),
+                        }));
+                    }
                 }
             }
         }
@@ -1689,6 +1892,7 @@ impl Session {
             "liked"
                 | "library"
                 | "playlists"
+                | "playlistCounts"
                 | "history"
                 | "like"
                 | "dislike"
@@ -1804,6 +2008,7 @@ impl Session {
                     .await?;
                 playlist::library_page(&raw, continuation.is_some())
             }
+            "playlistCounts" => self.catalogue_playlist_counts(&request).await,
             "history" => {
                 let periods = self.catalogue_query(&GetHistoryQuery).await?;
                 let items = periods
@@ -2078,5 +2283,46 @@ mod tests {
         let albums = search_albums_fallback(&albums_json, false).unwrap();
         assert_eq!(albums["items"][0]["artists"], "CRA");
         assert_eq!(albums["items"][0]["releaseDate"], "");
+    }
+
+    #[test]
+    fn artist_avatar_rewrites_wide_google_banner_and_home_extracts_artist_links() {
+        let banner = vec![Thumbnail {
+            width: 2880,
+            height: 1200,
+            url: "https://yt3.googleusercontent.com/abc123=w2880-h1200-p-l90-rj".to_owned(),
+        }];
+        assert_eq!(
+            artist_avatar_url(&banner).as_deref(),
+            Some("https://yt3.googleusercontent.com/abc123=w544-h544-p-l90-rj")
+        );
+
+        let square = vec![Thumbnail {
+            width: 544,
+            height: 544,
+            url: "https://yt3.googleusercontent.com/abc123=w544-h544-p-l90-rj".to_owned(),
+        }];
+        assert_eq!(
+            artist_avatar_url(&square).as_deref(),
+            Some("https://yt3.googleusercontent.com/abc123=w544-h544-p-l90-rj")
+        );
+
+        let home_card = json!({
+            "musicTwoRowItemRenderer": {
+                "title": {"runs": [{"text": "Rabbit Hole"}]},
+                "subtitle": {"runs": [
+                    {"text": "DECO*27", "navigationEndpoint": {"browseEndpoint": {
+                        "browseId": "UCEAh-jw5U5L-Lx2zz0So-Eg",
+                        "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"}}
+                    }}},
+                    {"text": " • "},
+                    {"text": "12M plays"}
+                ]},
+                "navigationEndpoint": {"watchEndpoint": {"videoId": "eSW2LVbPThw"}}
+            }
+        });
+        let parsed = home_item(&home_card).unwrap();
+        assert_eq!(parsed["song"]["artists"], "DECO*27");
+        assert_eq!(parsed["song"]["artistItems"][0]["id"], "UCEAh-jw5U5L-Lx2zz0So-Eg");
     }
 }

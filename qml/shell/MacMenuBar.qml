@@ -100,7 +100,7 @@ Platform.MenuBar {
             onTriggered: Library.showSearch()
         }
         Platform.MenuItem {
-            text: qsTr("Favourite Songs")
+            text: Library.youtubeMusic ? qsTr("Library Songs") : qsTr("Favourite Songs")
             shortcut: "Ctrl+3"
             checkable: true
             checked: Library.page === Library.Page.Songs

@@ -32,7 +32,7 @@ inline Playlist youtubePlaylist(const QJsonObject &value)
     playlist.description = value.value(QStringLiteral("description")).toString();
     playlist.artworkUrl = QUrl(value.value(QStringLiteral("artworkURL")).toString());
     playlist.ownerName = value.value(QStringLiteral("ownerName")).toString();
-    playlist.songCount = value.value(QStringLiteral("songCount")).toInt();
+    playlist.songCount = value.value(QStringLiteral("songCount")).toInt(-1);
     playlist.youtubeOwned = value.value(QStringLiteral("owned")).toBool();
     if (playlist.ownerName.isEmpty()) playlist.ownerName = QStringLiteral("YouTube Music");
     if (!playlist.id.isEmpty()) playlist.uri = QStringLiteral("youtube:playlist:") + playlist.id;

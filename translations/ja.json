@@ -857,5 +857,16 @@
   "Could not load your artists. %1": "アーティストを読み込めませんでした。%1",
   "Could not load your history. %1": "履歴を読み込めませんでした。%1",
   "Could not remove the song from your history. %1": "履歴から曲を削除できませんでした。%1",
-  "Only part of the playlist could be loaded. %1": "プレイリストの一部しか読み込めませんでした。%1"
+  "Only part of the playlist could be loaded. %1": "プレイリストの一部しか読み込めませんでした。%1",
+  "Library Songs": "ライブラリに保存した曲",
+  "Saved: %1": "保存済み %1 曲",
+  "Saved to your library": "ライブラリに保存した曲",
+  "Remove from Library": "ライブラリから削除",
+  "Use external lyrics sources": "外部歌詞ソースを使用",
+  "Word & line sync": "単語・行同期",
+  "Line sync": "行同期",
+  "Move up": "上へ移動",
+  "Move down": "下へ移動",
+  "Reset provider order": "ソースの順序をリセット",
+  "When YouTube Music has no synced lyrics, enabled providers are queried in priority order using the song title, artist, album, and duration. Results are verified to avoid wrong versions.": "YouTube Music に同期歌詞がない場合、有効なソースを優先順に曲名・アーティスト・アルバム・再生時間で検索します。別バージョンの誤照合を防ぐ検証も行います。"
 }

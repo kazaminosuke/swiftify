@@ -124,8 +124,10 @@ Playlist playlist(const QJsonObject &object)
     const QJsonObject items = object.value(QStringLiteral("items")).toObject();
     const QJsonObject tracks = object.value(QStringLiteral("tracks")).toObject();
     result.songCount = items.contains(QStringLiteral("total"))
-        ? items.value(QStringLiteral("total")).toInt()
-        : tracks.value(QStringLiteral("total")).toInt();
+        ? items.value(QStringLiteral("total")).toInt(-1)
+        : tracks.contains(QStringLiteral("total"))
+        ? tracks.value(QStringLiteral("total")).toInt(-1)
+        : 0;
     result.artworkUrl = preferredArtworkUrl(object.value(QStringLiteral("images")).toArray(), 640);
     const QJsonObject owner = object.value(QStringLiteral("owner")).toObject();
     result.ownerId = string(owner, "id");

@@ -33,7 +33,7 @@ SongListPage {
 
     hero: CollectionHero {
         kind: "PLAYLIST"
-        title: Library.likedView ? qsTr("Liked Songs") : qsTr("Favourite Songs")
+        title: Library.likedView ? qsTr("Liked Songs") : (Library.youtubeMusic ? qsTr("Library Songs") : qsTr("Favourite Songs"))
         facts: Format.joined([Format.songCount(root.songs.count), Format.totalDuration(root.songs.totalDurationMs)], "  •  ")
 
         artwork: Rectangle {
