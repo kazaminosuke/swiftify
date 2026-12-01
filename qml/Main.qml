@@ -31,8 +31,8 @@ ApplicationWindow {
     /// the window's size as its content lays out in it, smaller than the
     /// window's own when zoomed in (ctrl +) and larger when zoomed out
     readonly property real zoom: Settings.zoom
-    readonly property real layoutWidth: width / zoom
-    readonly property real layoutHeight: height / zoom
+    readonly property real layoutWidth: Math.max(1, width / zoom)
+    readonly property real layoutHeight: Math.max(1, height / zoom)
     readonly property real effectiveSidebarWidth: Math.max(132, Math.min(sidebarWidth, layoutWidth * 0.28))
     readonly property bool inAppWindowControls: !App.macOS && (App.windows ? !Settings.nativeTitleBar : Settings.showWindowControls)
     /// the strip the traffic lights sit in, kept clear above the sidebar
@@ -47,14 +47,17 @@ ApplicationWindow {
     readonly property bool lyricsPanelFits: availableInspectorWidth >= Settings.minimumLyricsPanelWidth
     readonly property bool queuePanelFits: availableInspectorWidth >= Appearance.sizes.sideSheetWidth
     readonly property int effectiveLyricsPanelWidth: Math.min(Settings.lyricsPanelWidth, availableInspectorWidth)
+    property bool resizingPanels: false
 
     function closeCrowdedPanels() {
+        resizingPanels = true
         if (!lyricsPanelFits && Player.showingLyrics) {
             Player.showingLyrics = false
         }
         if (!queuePanelFits && Player.showingQueue) {
             Player.showingQueue = false
         }
+        resizingPanels = false
     }
     onLyricsPanelFitsChanged: closeCrowdedPanels()
     onQueuePanelFitsChanged: closeCrowdedPanels()
@@ -235,8 +238,16 @@ ApplicationWindow {
         }
     }
     onZoomChanged: fitAllZoomed()
-    onWidthChanged: fitAllZoomed()
-    onHeightChanged: fitAllZoomed()
+    onWidthChanged: {
+        inspectorSpringTimer.stop()
+        inspector.animateToggle = false
+        fitAllZoomed()
+    }
+    onHeightChanged: {
+        inspectorSpringTimer.stop()
+        inspector.animateToggle = false
+        fitAllZoomed()
+    }
     Instantiator {
         model: window.zoomedItems
         delegate: Connections {
@@ -406,10 +417,20 @@ ApplicationWindow {
             Connections {
                 target: Player
                 function onShowingLyricsChanged() {
+                    if (window.resizingPanels) {
+                        inspectorSpringTimer.stop()
+                        inspector.animateToggle = false
+                        return
+                    }
                     inspector.animateToggle = true
                     inspectorSpringTimer.restart()
                 }
                 function onShowingQueueChanged() {
+                    if (window.resizingPanels) {
+                        inspectorSpringTimer.stop()
+                        inspector.animateToggle = false
+                        return
+                    }
                     inspector.animateToggle = true
                     inspectorSpringTimer.restart()
                 }

@@ -30,6 +30,10 @@ Flickable {
     topMargin: Appearance.sizes.topBarHeight
 
     readonly property real margin: Appearance.sizes.pageMargin
+    readonly property real gridGap: Appearance.sizes.shelfGap
+    readonly property real gridAvailable: Math.max(140, width - 2 * margin + gridGap)
+    readonly property int gridColumns: Math.max(1, Math.floor(gridAvailable / 200))
+    readonly property real gridTile: Math.max(110, gridAvailable / gridColumns - gridGap)
     readonly property bool empty: Library.searchQuery.trim().length === 0
     readonly property bool youtubeQuery: Library.youtubeMusic && !empty && !Library.searchIsCatchphrase
         && !Library.searchIsLink
@@ -398,63 +402,120 @@ Flickable {
                 }
             }
 
-            Shelf {
+            Column {
+                id: albumsSection
+                objectName: "searchAlbumsGridSection"
                 width: root.width
-                onScreen: root.reaches(column.y + results.y + y, height, 0)
-                nearScreen: root.reaches(column.y + results.y + y, height, root.height / 2)
+                topPadding: Library.searchSongs.count > 0 ? 28 : 0
+                spacing: 13
                 Reveal.shown: Library.searchAlbums.count > 0
-                topPadding: 28
-                title: qsTr("Albums")
-                symbol: "album"
-                iconShape: "sunny"
-                model: Library.searchAlbums
-                delegate: MediaCard {
-                    required property album album
-                    artworkUrl: album.artworkUrl
-                    title: album.name
-                    subtitle: album.artists
-                    onClicked: Library.selectAlbum(album)
+
+                SectionHeader {
+                    x: root.margin
+                    width: Math.max(0, root.width - 2 * root.margin)
+                    title: qsTr("Albums")
+                    symbol: "album"
+                    iconShape: "sunny"
+                }
+
+                Flow {
+                    id: albumsGrid
+                    objectName: "searchAlbumsGrid"
+                    x: root.margin
+                    width: Math.max(0, root.width - 2 * root.margin)
+                    spacing: root.gridGap
+
+                    Repeater {
+                        model: Library.searchAlbums
+
+                        MediaCard {
+                            required property album album
+                            artworkSize: root.gridTile
+                            artworkUrl: album.artworkUrl
+                            title: album.name
+                            subtitle: album.artists
+                            onClicked: Library.selectAlbum(album)
+                        }
+                    }
                 }
             }
 
-            Shelf {
+            Column {
+                id: artistsSection
+                objectName: "searchArtistsGridSection"
                 width: root.width
-                onScreen: root.reaches(column.y + results.y + y, height, 0)
-                nearScreen: root.reaches(column.y + results.y + y, height, root.height / 2)
+                topPadding: (Library.searchSongs.count > 0 || Library.searchAlbums.count > 0) ? 28 : 0
+                spacing: 13
                 Reveal.shown: Library.searchArtists.count > 0
-                topPadding: 28
-                title: qsTr("Artists")
-                symbol: "person"
-                iconShape: "cookie12"
-                model: Library.searchArtists
-                delegate: MediaCard {
-                    required property artist artist
-                    artworkUrl: artist.artworkUrl
-                    title: artist.name
-                    circular: true
-                    titleLines: 1
-                    badgeSymbol: "chevron_right"
-                    onClicked: Library.selectArtist(artist)
+
+                SectionHeader {
+                    x: root.margin
+                    width: Math.max(0, root.width - 2 * root.margin)
+                    title: qsTr("Artists")
+                    symbol: "person"
+                    iconShape: "cookie12"
+                }
+
+                Flow {
+                    id: artistsGrid
+                    objectName: "searchArtistsGrid"
+                    x: root.margin
+                    width: Math.max(0, root.width - 2 * root.margin)
+                    spacing: root.gridGap
+
+                    Repeater {
+                        model: Library.searchArtists
+
+                        MediaCard {
+                            required property artist artist
+                            artworkSize: root.gridTile
+                            artworkUrl: artist.artworkUrl
+                            title: artist.name
+                            circular: true
+                            titleLines: 1
+                            badgeSymbol: "chevron_right"
+                            onClicked: Library.selectArtist(artist)
+                        }
+                    }
                 }
             }
 
-            Shelf {
+            Column {
+                id: playlistsSection
+                objectName: "searchPlaylistsGridSection"
                 width: root.width
-                onScreen: root.reaches(column.y + results.y + y, height, 0)
-                nearScreen: root.reaches(column.y + results.y + y, height, root.height / 2)
+                topPadding: (Library.searchSongs.count > 0 || Library.searchAlbums.count > 0 || Library.searchArtists.count > 0) ? 28 : 0
+                spacing: 13
                 Reveal.shown: Library.searchPlaylists.count > 0
-                topPadding: 28
-                title: qsTr("Playlists")
-                symbol: "queue_music"
-                iconShape: "bun"
-                model: Library.searchPlaylists
-                delegate: MediaCard {
-                    required property playlist playlist
-                    artworkUrl: playlist.artworkUrl
-                    fallbackKey: playlist.id.length > 0 ? playlist.id : playlist.name
-                    title: playlist.name
-                    subtitle: playlist.ownerDisplayName
-                    onClicked: Library.selectPlaylist(playlist)
+
+                SectionHeader {
+                    x: root.margin
+                    width: Math.max(0, root.width - 2 * root.margin)
+                    title: qsTr("Playlists")
+                    symbol: "queue_music"
+                    iconShape: "bun"
+                }
+
+                Flow {
+                    id: playlistsGrid
+                    objectName: "searchPlaylistsGrid"
+                    x: root.margin
+                    width: Math.max(0, root.width - 2 * root.margin)
+                    spacing: root.gridGap
+
+                    Repeater {
+                        model: Library.searchPlaylists
+
+                        MediaCard {
+                            required property playlist playlist
+                            artworkSize: root.gridTile
+                            artworkUrl: playlist.artworkUrl
+                            fallbackKey: playlist.id.length > 0 ? playlist.id : playlist.name
+                            title: playlist.name
+                            subtitle: playlist.ownerDisplayName
+                            onClicked: Library.selectPlaylist(playlist)
+                        }
+                    }
                 }
             }
         }

@@ -38,8 +38,8 @@ Item {
     property alias artwork: artworkSlot.data
     readonly property real sideArtworkSpace: width - 2 * Appearance.sizes.pageMargin - 24 - 220
     readonly property bool stacked: sideArtworkSpace < 160
-    readonly property real artworkSize: stacked ? Math.min(176, (width - 2 * Appearance.sizes.pageMargin) * 0.5)
-                                              : Math.min(Appearance.sizes.headerArtwork, sideArtworkSpace)
+    readonly property real artworkSize: Math.max(64, stacked ? Math.min(176, (width - 2 * Appearance.sizes.pageMargin) * 0.5)
+                                                             : Math.min(Appearance.sizes.headerArtwork, sideArtworkSpace))
 
     implicitHeight: stacked ? artworkSize + details.implicitHeight + 100
                             : Math.max(artworkSize, details.implicitHeight) + 80

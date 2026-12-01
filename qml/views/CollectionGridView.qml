@@ -31,9 +31,9 @@ GridView {
     readonly property bool loadingItems: artists ? Library.loadingLibraryArtists : Library.loadingLibraryAlbums
 
     readonly property real margin: Appearance.sizes.pageMargin
-    readonly property real available: width - 2 * margin + 20
+    readonly property real available: Math.max(140, width - 2 * margin + 20)
     readonly property int columns: Math.max(1, Math.floor(available / 200))
-    readonly property real tile: available / columns - 20
+    readonly property real tile: Math.max(100, available / columns - 20)
 
     leftMargin: margin - 10
     rightMargin: margin - 10

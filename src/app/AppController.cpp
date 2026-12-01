@@ -112,6 +112,9 @@ bool AppController::eventFilter(QObject *watched, QEvent *event)
     }
     if ((type == QEvent::MouseMove || type == QEvent::MouseButtonPress || type == QEvent::Wheel)
         && watched->isWindowType()) {
+        if (type == QEvent::Wheel && static_cast<const QWheelEvent *>(event)->phase() == Qt::ScrollMomentum) {
+            return QObject::eventFilter(watched, event);
+        }
         const auto *pointer = static_cast<const QSinglePointEvent *>(event);
         if (type != QEvent::MouseMove || pointer->globalPosition() != m_pointer) {
             m_pointer = pointer->globalPosition();

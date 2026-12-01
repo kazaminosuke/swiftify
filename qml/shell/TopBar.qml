@@ -118,7 +118,7 @@ Item {
         Row {
             id: playlistActions
             objectName: "playlistActions"
-            x: root.searchRightEdge - root.reservedSearchWidth - 8 - width
+            x: Math.max(root.searchLeftEdge, root.searchRightEdge - root.reservedSearchWidth - 8 - width)
             anchors.verticalCenter: parent.verticalCenter
             spacing: root.compact ? 0 : 2
             Reveal.shown: root.onPlaylist
@@ -267,6 +267,13 @@ Item {
         onEditingChanged: {
             animateWidth = true
             searchWidthTimer.restart()
+        }
+        Connections {
+            target: root
+            function onWidthChanged() {
+                searchWidthTimer.stop()
+                search.animateWidth = false
+            }
         }
         Timer {
             id: searchWidthTimer

@@ -33,18 +33,20 @@ Q_LOGGING_CATEGORY(lcScroll, "swiftify.scroll", QtInfoMsg)
 
 // the swipe's speed is read over its last moments: the fingers slow as they
 // lift, and an average over the whole swipe would carry its start
-constexpr quint64 kSampleWindowMs = 80;
+constexpr quint64 kSampleWindowMs = 90;
 // fingers that came to rest before lifting meant to stop there
-constexpr quint64 kRestMs = 50;
+constexpr quint64 kRestMs = 75;
 // how quickly a glide slows: its speed falls by e every this long, near
 // what macos and ios use. a swipe glides on about three times this far
 constexpr qreal kDecayMs = 325.0;
 // in pixels a millisecond: slower than this a swipe does not glide, and a
 // glide this slow has come to rest
-constexpr qreal kMinSpeed = 0.1;
-constexpr qreal kRestSpeed = 0.02;
+constexpr qreal kMinSpeed = 0.04;
+constexpr qreal kRestSpeed = 0.015;
 constexpr qreal kMaxSpeed = 8.0;
-constexpr int kTickMs = 8;
+constexpr qreal kMinSpanMs = 8.0;
+// Wayland angleDelta uses 120 units per standard wheel notch (~15 logical px)
+constexpr qreal kPixelsPerAngleUnit = 15.0 / 120.0;
 
 qreal length(const QPointF &point)
 {
@@ -55,10 +57,8 @@ qreal length(const QPointF &point)
 
 ScrollMomentum::ScrollMomentum(QObject *parent)
     : QObject(parent)
+    , m_driver(this)
 {
-    m_timer.setInterval(kTickMs);
-    m_timer.setTimerType(Qt::PreciseTimer);
-    connect(&m_timer, &QTimer::timeout, this, &ScrollMomentum::glide);
 }
 
 bool ScrollMomentum::eventFilter(QObject *watched, QEvent *event)
@@ -82,21 +82,59 @@ bool ScrollMomentum::eventFilter(QObject *watched, QEvent *event)
         // no phases and qt already eases it
         if (wheel->source() != Qt::MouseEventSynthesizedBySystem) {
             m_samples.clear();
+            m_touchRemainder = {};
             break;
         }
         switch (wheel->phase()) {
         case Qt::ScrollBegin:
             m_samples.clear();
-            track(window, wheel);
+            m_touchRemainder = {};
+            if (!wheel->pixelDelta().isNull()) {
+                track(window, wheel, QPointF(wheel->pixelDelta()));
+            } else if (!wheel->angleDelta().isNull()) {
+                m_touchRemainder += QPointF(wheel->angleDelta()) * kPixelsPerAngleUnit;
+                const QPoint step(qRound(m_touchRemainder.x()), qRound(m_touchRemainder.y()));
+                m_touchRemainder -= QPointF(step);
+                track(window, wheel, QPointF(step));
+                if (!step.isNull()) {
+                    send(Qt::ScrollBegin, step, wheel->timestamp());
+                }
+                return true;
+            } else {
+                track(window, wheel, {});
+            }
             break;
         case Qt::ScrollUpdate:
-            track(window, wheel);
+            if (!wheel->pixelDelta().isNull()) {
+                const QPointF px(wheel->pixelDelta());
+                if ((m_touchRemainder.x() > 0 && px.x() < 0) || (m_touchRemainder.x() < 0 && px.x() > 0)) {
+                    m_touchRemainder.setX(0);
+                }
+                if ((m_touchRemainder.y() > 0 && px.y() < 0) || (m_touchRemainder.y() < 0 && px.y() > 0)) {
+                    m_touchRemainder.setY(0);
+                }
+                track(window, wheel, px);
+            } else if (!wheel->angleDelta().isNull()) {
+                // Sub-pixel touchpad update where Wayland pixelDelta rounded to 0
+                // while angleDelta remained non-zero: accumulate into pixel deltas
+                // instead of letting QQuickFlickable fall back to discrete wheel flicks.
+                m_touchRemainder += QPointF(wheel->angleDelta()) * kPixelsPerAngleUnit;
+                const QPoint step(qRound(m_touchRemainder.x()), qRound(m_touchRemainder.y()));
+                m_touchRemainder -= QPointF(step);
+                track(window, wheel, QPointF(step));
+                if (!step.isNull()) {
+                    send(Qt::ScrollUpdate, step, wheel->timestamp());
+                }
+                return true;
+            }
             break;
         case Qt::ScrollEnd:
-            // the first glide tick comes after the end has reached the
-            // flickable, which stops dragging and takes what follows as momentum
-            if (window == m_window) {
-                start(wheel);
+            m_touchRemainder = {};
+            // If the swipe has enough velocity to glide, hold back ScrollEnd
+            // until the glide rests so QQuickFlickable does not brake or fixup
+            // in the gap between finger lift and the first momentum frame.
+            if (window == m_window && start(wheel)) {
+                return true;
             }
             break;
         default:
@@ -121,7 +159,7 @@ bool ScrollMomentum::eventFilter(QObject *watched, QEvent *event)
     return false;
 }
 
-void ScrollMomentum::track(QWindow *window, const QWheelEvent *event)
+void ScrollMomentum::track(QWindow *window, const QWheelEvent *event, const QPointF &pixelDelta)
 {
     if (window != m_window) {
         m_samples.clear();
@@ -131,33 +169,33 @@ void ScrollMomentum::track(QWindow *window, const QWheelEvent *event)
     m_globalPosition = event->globalPosition();
     m_modifiers = event->modifiers();
     m_inverted = event->inverted();
-    if (!event->pixelDelta().isNull()) {
-        m_samples.append({event->timestamp(), QPointF(event->pixelDelta())});
+    if (!pixelDelta.isNull()) {
+        m_samples.append({event->timestamp(), pixelDelta});
     }
     while (!m_samples.isEmpty() && m_samples.constLast().timestamp - m_samples.constFirst().timestamp > kSampleWindowMs) {
         m_samples.removeFirst();
     }
 }
 
-void ScrollMomentum::start(const QWheelEvent *end)
+bool ScrollMomentum::start(const QWheelEvent *end)
 {
     const QList<Sample> samples = std::exchange(m_samples, {});
     qCDebug(lcScroll) << "lift after" << samples.size() << "samples, last"
                       << (samples.isEmpty() ? 0 : end->timestamp() - samples.constLast().timestamp) << "ms before";
     if (samples.size() < 2 || end->timestamp() - samples.constLast().timestamp > kRestMs) {
-        return;
+        return false;
     }
     // the first sample's movement happened before the window began
     QPointF distance;
     for (qsizetype i = 1; i < samples.size(); ++i) {
         distance += samples.at(i).delta;
     }
-    const qreal span = qMax<qreal>(samples.constLast().timestamp - samples.constFirst().timestamp, kTickMs);
+    const qreal span = qMax<qreal>(samples.constLast().timestamp - samples.constFirst().timestamp, kMinSpanMs);
     QPointF velocity = distance / span;
     const qreal speed = length(velocity);
     qCDebug(lcScroll) << "lift speed" << speed << "px/ms";
     if (speed < kMinSpeed) {
-        return;
+        return false;
     }
     if (speed > kMaxSpeed) {
         velocity *= kMaxSpeed / speed;
@@ -167,22 +205,23 @@ void ScrollMomentum::start(const QWheelEvent *end)
     m_timestamp = end->timestamp();
     m_gliding = true;
     m_clock.start();
-    m_lastTick = 0;
-    m_timer.start();
+    m_lastTickMs = 0.0;
+    m_driver.start();
+    return true;
 }
 
 void ScrollMomentum::glide()
 {
-    if (!m_window) {
+    if (!m_gliding || !m_window) {
         stop();
         return;
     }
-    const qint64 now = m_clock.elapsed();
-    const qreal elapsed = now - m_lastTick;
-    if (elapsed <= 0) {
+    const qreal nowMs = m_clock.nsecsElapsed() / 1'000'000.0;
+    const qreal elapsed = nowMs - m_lastTickMs;
+    if (elapsed <= 0.1) {
         return;
     }
-    m_lastTick = now;
+    m_lastTickMs = nowMs;
     // the distance a speed slowing by e every kDecayMs covers in `elapsed`
     const qreal decay = std::exp(-elapsed / kDecayMs);
     m_remainder += m_velocity * kDecayMs * (1.0 - decay);
@@ -190,7 +229,7 @@ void ScrollMomentum::glide()
     const QPoint step(qRound(m_remainder.x()), qRound(m_remainder.y()));
     m_remainder -= QPointF(step);
     if (!step.isNull()) {
-        send(Qt::ScrollMomentum, step);
+        send(Qt::ScrollMomentum, step, m_timestamp + quint64(qMax<qint64>(qRound64(nowMs), 1)));
     }
     if (length(m_velocity) < kRestSpeed) {
         stop();
@@ -203,20 +242,20 @@ void ScrollMomentum::stop()
         return;
     }
     m_gliding = false;
-    m_timer.stop();
+    m_driver.stop();
     if (m_window) {
-        send(Qt::ScrollEnd, {});
+        send(Qt::ScrollEnd, {}, m_timestamp + quint64(qMax<qint64>(qRound64(m_lastTickMs), 1)));
     }
 }
 
-void ScrollMomentum::send(Qt::ScrollPhase phase, const QPoint &pixelDelta)
+void ScrollMomentum::send(Qt::ScrollPhase phase, const QPoint &pixelDelta, quint64 timestamp)
 {
     // no angle: what steps once for every wheel event (a fader, a zoom)
     // goes by it, and only the flickables, which go by pixels, should glide
     QWheelEvent event(m_position, m_globalPosition, pixelDelta, QPoint(), Qt::NoButton, m_modifiers, phase,
                       m_inverted, Qt::MouseEventSynthesizedBySystem);
     // flickables measure speed between events by their timestamps
-    event.setTimestamp(m_timestamp + quint64(qMax<qint64>(m_lastTick, 1)));
+    event.setTimestamp(timestamp);
     m_sending = true;
     QCoreApplication::sendEvent(m_window, &event);
     m_sending = false;

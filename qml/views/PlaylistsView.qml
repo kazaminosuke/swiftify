@@ -41,9 +41,9 @@ GridView {
     // grid lays columns out by cellWidth, so tile plus gap has to divide it.
     // each cell's 20 px gap is split either side of its tile, and the grid
     // reaches 10 px past the margin so the tiles themselves line up with it
-    readonly property real available: width - 2 * margin + 20
+    readonly property real available: Math.max(140, width - 2 * margin + 20)
     readonly property int columns: Math.max(1, Math.floor(available / 200))
-    readonly property real tile: available / columns - 20
+    readonly property real tile: Math.max(100, available / columns - 20)
     property playlist menuPlaylist
     readonly property bool canDelete: local || (Library.youtubeMusic && Library.youtubeSignedIn
         && Library.canEditPlaylist(menuPlaylist))

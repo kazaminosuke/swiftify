@@ -226,6 +226,19 @@ FocusScope {
         }
     }
 
+    onDistractionFreeChanged: {
+        layoutMoving = true
+        settle.restart()
+    }
+    onWidthChanged: {
+        settle.stop()
+        layoutMoving = false
+    }
+    onHeightChanged: {
+        settle.stop()
+        layoutMoving = false
+    }
+
     function commitPanel() {
         if (pendingRemembers) {
             Settings.immersivePlayerPanel = pendingPanel.length > 0 ? pendingPanel : "artwork"
@@ -523,11 +536,11 @@ FocusScope {
             anchors.verticalCenterOffset: root.distractionFree ? (1.0 - root.controlsOpacity) * nowPlaying.controlsShift : 0
 
             Behavior on x {
-                enabled: root.layoutMoving || root.distractionFree
+                enabled: root.layoutMoving
                 LayoutMotion {}
             }
             Behavior on width {
-                enabled: root.layoutMoving || root.distractionFree
+                enabled: root.layoutMoving
                 LayoutMotion {}
             }
         }
