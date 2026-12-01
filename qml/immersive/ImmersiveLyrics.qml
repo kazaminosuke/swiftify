@@ -118,15 +118,23 @@ Item {
             fragmentShader: "qrc:/shaders/edge_fade.frag.qsb"
         }
 
-        function follow(animated: bool) {
+        function alignToActive(animated: bool) {
             const index = Player.activeLyricIndex
-            if (index < 0 || list.manualBrowsing) {
+            if (list.manualBrowsing || list.height <= 0 || list.count <= 0) {
+                return
+            }
+            if (index < 0) {
+                if (Player.lyricsSynchronized) {
+                    scroll.stop()
+                    list.contentY = list.originY - list.topMargin
+                }
                 return
             }
             const item = list.itemAtIndex(index)
             if (!item) {
                 scroll.stop()
                 list.positionViewAtIndex(index, ListView.Center)
+                Qt.callLater(() => list.alignToActive(false))
                 return
             }
             const maxY = Math.max(list.originY - list.topMargin,
@@ -134,18 +142,24 @@ Item {
             const target = Math.max(list.originY - list.topMargin,
                                     Math.min(item.y + item.height / 2 - list.height * 0.34, maxY))
             const delta = target - list.contentY
+            if (Math.abs(delta) < 0.5) {
+                return
+            }
             scroll.stop()
-            // with reduced motion the column scrolls there on a plain ease
-            // out, every line together, rather than as a wave
-            if (animated && Appearance.reduceMotion && !Appearance.performanceMode) {
+            const farJump = Math.abs(delta) > list.height * 1.2
+            if (animated && (Appearance.reduceMotion || farJump) && !Appearance.performanceMode) {
                 scroll.to = target
                 scroll.start()
                 return
             }
             list.contentY = target
-            if (animated && !Appearance.reduceMotion) {
+            if (animated && !Appearance.reduceMotion && !farJump) {
                 list.stepped(delta)
             }
+        }
+
+        function follow(animated: bool) {
+            alignToActive(animated)
         }
 
         NumberAnimation {
@@ -156,11 +170,45 @@ Item {
             easing.type: Easing.OutCubic
         }
 
+        onCountChanged: {
+            if (visible && count > 0 && !manualBrowsing) {
+                Qt.callLater(() => list.follow(false))
+            }
+        }
+        onVisibleChanged: {
+            if (visible && count > 0 && !manualBrowsing) {
+                Qt.callLater(() => list.follow(false))
+            }
+        }
+        onHeightChanged: {
+            if (visible && count > 0 && !manualBrowsing) {
+                Qt.callLater(() => list.follow(false))
+            }
+        }
+
         Connections {
             target: Player
+            function onCurrentSongChanged() {
+                list.manualBrowsing = false
+                resumeFollowTimer.stop()
+                scroll.stop()
+                list.positionViewAtBeginning()
+            }
+            function onLyricsChanged() {
+                list.manualBrowsing = false
+                resumeFollowTimer.stop()
+                if (!Player.loadingLyrics && Player.hasLyrics) {
+                    Qt.callLater(() => list.follow(false))
+                }
+            }
             function onActiveLyricIndexChanged() { list.follow(true) }
+            function onSeeked() {
+                list.manualBrowsing = false
+                resumeFollowTimer.stop()
+                list.follow(true)
+            }
         }
-        Component.onCompleted: Qt.callLater(list.follow, false)
+        Component.onCompleted: Qt.callLater(() => list.follow(false))
 
         delegate: Item {
             id: line

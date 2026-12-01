@@ -52,8 +52,10 @@ class Settings : public QObject {
     Q_PROPERTY(int streamingQuality READ streamingQuality WRITE setStreamingQuality NOTIFY streamingQualityChanged FINAL)
     Q_PROPERTY(bool normalizeVolume READ normalizeVolume WRITE setNormalizeVolume NOTIFY normalizeVolumeChanged FINAL)
     Q_PROPERTY(bool externalLyricsEnabled READ externalLyricsEnabled WRITE setExternalLyricsEnabled NOTIFY externalLyricsEnabledChanged FINAL)
-    /// also asks Kugou when LRCLIB has no synchronized lyrics (externalLyricsEnabled)
+    /// compatibility toggle for legacy callers/tests
     Q_PROPERTY(bool externalLyricsSecondary READ externalLyricsSecondary WRITE setExternalLyricsSecondary NOTIFY externalLyricsSecondaryChanged FINAL)
+    Q_PROPERTY(QStringList externalLyricsOrder READ externalLyricsOrder WRITE setExternalLyricsOrder NOTIFY externalLyricsProvidersChanged FINAL)
+    Q_PROPERTY(QStringList externalLyricsEnabledProviders READ externalLyricsEnabledProviders WRITE setExternalLyricsEnabledProviders NOTIFY externalLyricsProvidersChanged FINAL)
     /// "auto" (Opus 774 first), "aac" (AAC first) or "low" (smallest offered Opus/AAC)
     Q_PROPERTY(QString youtubeAudioQuality READ youtubeAudioQuality WRITE setYoutubeAudioQuality NOTIFY youtubeAudioQualityChanged FINAL)
     /// the PulseAudio/PipeWire sink name playback is moved to, empty for the system default
@@ -162,6 +164,17 @@ public:
     void setExternalLyricsEnabled(bool value);
     bool externalLyricsSecondary() const { return m_externalLyricsSecondary; }
     void setExternalLyricsSecondary(bool value);
+    QStringList externalLyricsOrder() const { return m_externalLyricsOrder; }
+    void setExternalLyricsOrder(const QStringList &order);
+    QStringList externalLyricsEnabledProviders() const { return m_externalLyricsEnabledProviders; }
+    void setExternalLyricsEnabledProviders(const QStringList &providers);
+    Q_INVOKABLE bool isExternalLyricsProviderEnabled(const QString &id) const;
+    Q_INVOKABLE void setExternalLyricsProviderEnabled(const QString &id, bool enabled);
+    Q_INVOKABLE void moveExternalLyricsProvider(const QString &id, int direction);
+    Q_INVOKABLE void resetExternalLyricsProviders();
+    QStringList activeExternalLyricsProviders() const;
+    static QStringList allExternalLyricsProviders();
+    static QStringList defaultExternalLyricsProviders();
     QString youtubeAudioQuality() const { return m_youtubeAudioQuality; }
     void setYoutubeAudioQuality(const QString &value);
     QString audioOutputDevice() const { return m_audioOutputDevice; }
@@ -266,6 +279,7 @@ signals:
     void normalizeVolumeChanged();
     void externalLyricsEnabledChanged();
     void externalLyricsSecondaryChanged();
+    void externalLyricsProvidersChanged();
     void youtubeAudioQualityChanged();
     void audioOutputDeviceChanged();
     void saveSearchHistoryChanged();
@@ -319,6 +333,8 @@ private:
     bool m_normalizeVolume = false;
     bool m_externalLyricsEnabled = false;
     bool m_externalLyricsSecondary = true;
+    QStringList m_externalLyricsOrder;
+    QStringList m_externalLyricsEnabledProviders;
     QString m_youtubeAudioQuality = QStringLiteral("auto");
     QString m_audioOutputDevice;
     bool m_saveSearchHistory = true;

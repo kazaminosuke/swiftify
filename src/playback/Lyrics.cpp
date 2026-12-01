@@ -68,18 +68,20 @@ void sortAndFinish(QList<LyricLine> &lines)
 quint32 lrcTime(const QRegularExpressionMatch &match)
 {
     const QString fraction = match.captured(3);
-    const quint32 milliseconds = fraction.isEmpty() ? 0
-        : quint32(fraction.toUInt() * (fraction.size() == 1 ? 100 : fraction.size() == 2 ? 10 : 1));
+    quint32 milliseconds = 0;
+    if (!fraction.isEmpty()) {
+        const QString three = fraction.left(3);
+        milliseconds = quint32(three.toUInt() * (three.size() == 1 ? 100 : three.size() == 2 ? 10 : 1));
+    }
     return quint32(match.captured(1).toUInt() * 60'000 + match.captured(2).toUInt() * 1000) + milliseconds;
 }
 
 LyricLine enhancedLine(const QString &source, quint32 start)
 {
-    static const QRegularExpression mark(QStringLiteral(R"(<(\d{1,4}):([0-5]?\d)(?:[.:](\d{1,3}))?>)"));
+    static const QRegularExpression mark(QStringLiteral(R"(<(\d{1,4}):(\d{1,2})(?:[.:](\d{1,6}))?>)"));
     LyricLine result{start, 0, {}, {}};
     qsizetype cursor = 0;
     std::optional<quint32> previous;
-    bool ordered = true;
     const auto append = [&](QStringView part, std::optional<quint32> end) {
         const auto trimmed = part.trimmed();
         if (previous && !trimmed.isEmpty()) {
@@ -91,39 +93,41 @@ LyricLine enhancedLine(const QString &source, quint32 start)
     auto markers = mark.globalMatch(source);
     while (markers.hasNext()) {
         const auto match = markers.next();
-        const auto time = lrcTime(match);
-        ordered = ordered && time >= start && (!previous || time >= *previous);
+        quint32 time = std::max(start, lrcTime(match));
+        if (previous && time < *previous) {
+            time = *previous;
+        }
         append(QStringView(source).sliced(cursor, match.capturedStart() - cursor), time);
         previous = time;
         cursor = match.capturedEnd();
     }
     const auto tail = QStringView(source).sliced(cursor);
     append(tail, std::nullopt);
-    if (ordered && previous && tail.trimmed().isEmpty()) {
+    if (previous && tail.trimmed().isEmpty()) {
         result.endTimeMs = *previous;
-    }
-    if (!ordered) {
-        result.timings.clear();
     }
     return result;
 }
 
 std::optional<qint64> ttmlTime(QStringView text)
 {
-    static const QRegularExpression clock(QStringLiteral(R"(^(?:(\d{1,4}):)?([0-5]?\d):([0-5]?\d)(\.\d+)?$)"));
-    static const QRegularExpression offset(QStringLiteral(R"(^(\d+(?:\.\d+)?)(ms|s|m|h)$)"));
-    const auto stamp = clock.matchView(text);
+    const auto trimmed = text.trimmed();
+    static const QRegularExpression clock(QStringLiteral(R"(^(?:(\d{1,4}):)?(\d{1,2}):(\d{1,2})(\.\d+)?$)"));
+    static const QRegularExpression offset(QStringLiteral(R"(^(\d+(?:\.\d+)?)(ms|s|m|h)?$)"));
+    const auto stamp = clock.matchView(trimmed);
     double ms = 0;
     if (stamp.hasMatch()) {
         ms = stamp.captured(1).toUInt() * 3'600'000.0 + stamp.captured(2).toUInt() * 60'000.0
              + (stamp.captured(3).toUInt() + stamp.captured(4).toDouble()) * 1000;
     } else {
-        const auto duration = offset.matchView(text);
+        const auto duration = offset.matchView(trimmed);
         if (!duration.hasMatch()) {
             return std::nullopt;
         }
         const auto unit = duration.capturedView(2);
-        const double scale = unit == u"ms" ? 1.0 : unit == u"s" ? 1000.0 : unit == u"m" ? 60'000.0 : 3'600'000.0;
+        const double scale = unit == u"ms" ? 1.0
+            : (unit.isEmpty() || unit == u"s") ? 1000.0
+            : unit == u"m" ? 60'000.0 : 3'600'000.0;
         ms = duration.captured(1).toDouble() * scale;
     }
     if (!std::isfinite(ms) || ms > MaxTime) {
@@ -150,7 +154,7 @@ QString sidecarPath(const QString &musicPath, QLatin1StringView suffix)
 
 std::optional<Lyrics> Lyrics::fromLrc(const QString &text)
 {
-    static const QRegularExpression stamp(QStringLiteral(R"(^\[(\d{1,4}):([0-5]?\d)(?:[.:](\d{1,3}))?\])"));
+    static const QRegularExpression stamp(QStringLiteral(R"(^\[(\d{1,4}):(\d{1,2})(?:[.:](\d{1,6}))?\])"));
     static const QRegularExpression tag(QStringLiteral(R"(^\[[a-zA-Z#]+:.*\]\s*$)"));
     static const QRegularExpression offsetTag(QStringLiteral(R"(^\[offset:\s*([+-]?\d+)\s*\]$)"),
                                                QRegularExpression::CaseInsensitiveOption);
@@ -233,6 +237,8 @@ std::optional<Lyrics> Lyrics::fromTtml(const QString &text)
     bool inLine = false;
     bool apple = false;
     bool inWord = false;
+    bool declaredUntimed = false;
+    bool anyTimedLine = false;
     while (!xml.atEnd()) {
         const auto token = xml.readNext();
         if (token == QXmlStreamReader::DTD || token == QXmlStreamReader::EntityReference) {
@@ -247,7 +253,14 @@ std::optional<Lyrics> Lyrics::fromTtml(const QString &text)
                 }
                 root = true;
                 for (const auto &decl : xml.namespaceDeclarations()) {
-                    apple |= decl.namespaceUri().startsWith(u"http://music.apple.com/lyric-ttml-internal");
+                    const auto ns = decl.namespaceUri();
+                    apple |= ns.startsWith(u"http://music.apple.com/lyric-ttml-internal")
+                        || ns.startsWith(u"http://lrc.red");
+                }
+                for (const auto &attr : attrs) {
+                    if (attr.name() == u"timing" && attr.value().compare(u"none", Qt::CaseInsensitive) == 0) {
+                        declaredUntimed = true;
+                    }
                 }
             }
             const bool timed = name == u"body" || name == u"div" || name == u"p" || name == u"span";
@@ -280,6 +293,9 @@ std::optional<Lyrics> Lyrics::fromTtml(const QString &text)
                     return std::nullopt;
                 }
                 inLine = true;
+                if (!begin.isEmpty()) {
+                    anyTimedLine = true;
+                }
                 line = {boundedTime(frame.start), frame.end ? boundedTime(*frame.end) : 0, {}, {}};
             } else if (inLine && name == u"span" && !begin.isEmpty() && !inWord) {
                 inWord = true;
@@ -320,7 +336,16 @@ std::optional<Lyrics> Lyrics::fromTtml(const QString &text)
     if (xml.hasError() || lyrics.lines.isEmpty()) {
         return std::nullopt;
     }
-    sortAndFinish(lyrics.lines);
+    lyrics.synchronized = !declaredUntimed && anyTimedLine;
+    if (lyrics.synchronized) {
+        sortAndFinish(lyrics.lines);
+    } else {
+        for (auto &entry : lyrics.lines) {
+            entry.startTimeMs = 0;
+            entry.endTimeMs = 0;
+            entry.timings.clear();
+        }
+    }
     return lyrics;
 }
 
@@ -466,9 +491,11 @@ std::optional<Lyrics> Lyrics::fromLrclib(const QByteArray &json, int durationMs)
     const QString syncedText = data.value(QStringLiteral("syncedLyrics")).toString();
     const bool ttml = syncedText.trimmed().startsWith(QLatin1Char('<'));
     auto timed = ttml ? fromTtml(syncedText) : fromLrc(syncedText);
+    const bool withinDuration = durationMs <= 0
+        || (timed && !timed->lines.isEmpty() && timed->lines.last().startTimeMs <= qint64(durationMs) + 15'000);
     if (timed && timed->synchronized
         && std::any_of(timed->lines.cbegin(), timed->lines.cend(), [](const LyricLine &line) { return !line.words.isEmpty(); })
-        && timed->lines.last().startTimeMs <= qint64(durationMs) + 3500) {
+        && withinDuration) {
         const QString provider = data.value(QStringLiteral("provider")).toString();
         timed->provider = provider.isEmpty() ? QStringLiteral("LRCLIB") : provider;
         return timed;

@@ -3422,6 +3422,7 @@ name = "spotify-core"
 version = "0.1.8"
 dependencies = [
  "env_logger",
+ "flate2",
  "hound",
  "http",
  "libc",

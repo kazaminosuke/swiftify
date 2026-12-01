@@ -29,6 +29,7 @@
 #include <QElapsedTimer>
 #include <QHash>
 #include <QObject>
+#include <QSet>
 #include <QTimer>
 #include <QUrl>
 #include <QtQml/qqmlregistration.h>
@@ -268,6 +269,7 @@ signals:
     void loadingChanged();
     void positionChanged();
     void livePositionChanged();
+    void seeked();
     void durationChanged();
     void volumeChanged();
     void shuffleChanged();
@@ -414,6 +416,8 @@ private:
     int m_lyricsDelayMs = 0;
     bool m_showingLyrics = true;
     bool m_showingQueue = false;
+    bool m_lyricsFromExternal = false;
+    bool m_lyricsAwaitingDuration = false;
 
     QTimer m_sleepTimer;
     QDateTime m_sleepTimerDeadline;
@@ -422,6 +426,7 @@ private:
     SleepFade m_sleepFade = SleepFade::None;
 
     QHash<QString, Lyrics> m_lyricsCache;
+    QSet<QString> m_lyricsExternalCache;
     void invalidateLyricsCache(const QString &uri);
     void updateYoutubeHistoryTimer();
     void triggerYoutubeHistoryReport();

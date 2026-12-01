@@ -8,6 +8,7 @@ publish = false
 swiftify-native-audio = { path = "../native-audio", default-features = false, features = ["file-codecs"] }
 # RUST_LOG for librespot and the core (start_logging in lib.rs)
 env_logger = "=0.11.11"
+flate2 = { version = "1", optional = true }
 # a playlist read through the session (playlist.rs), as librespot reads it
 http = { version = "=1.5.0", optional = true }
 libc = { version = "0.2", optional = true }
@@ -48,7 +49,7 @@ swift = ["spotify", "dep:swift-bridge", "dep:swift-bridge-build"]
 spotify = ["dep:librespot", "dep:http", "dep:protobuf"]
 # a plain c abi for the linux qt front end (include/swiftify_core.h).
 capi = ["youtube-music"]
-youtube-music = ["dep:libc", "dep:regex", "dep:reqwest", "dep:rquickjs", "dep:sha1", "dep:sha2", "dep:ytmapi-rs"]
+youtube-music = ["dep:flate2", "dep:libc", "dep:regex", "dep:reqwest", "dep:rquickjs", "dep:sha1", "dep:sha2", "dep:ytmapi-rs"]
 
 [lib]
 crate-type = ["staticlib"]

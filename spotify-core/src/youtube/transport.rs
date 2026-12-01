@@ -134,9 +134,8 @@ fn sensitive_header(value: &str) -> Result<HeaderValue, YoutubeError> {
 
 pub(super) struct Transport {
     pub(super) client: Client,
-    pub(super) lrclib_retry_after: Mutex<Option<Instant>>,
-    pub(super) kugou_retry_after: Mutex<Option<Instant>>,
-    pub(super) petitlyrics_retry_after: Mutex<Option<Instant>>,
+    pub(super) lyrics_cooldowns: Mutex<BTreeMap<&'static str, Instant>>,
+    pub(super) lyricsplus_mirror: Mutex<Option<&'static str>>,
     prefer_japanese: AtomicBool,
     locale_generation: AtomicU64,
     bundle: Mutex<Option<(Url, Arc<Bundle>)>>,
@@ -172,9 +171,8 @@ impl Transport {
                 .map_err(|_| YoutubeError::Player)?;
         Ok(Self {
             client,
-            lrclib_retry_after: Mutex::new(None),
-            kugou_retry_after: Mutex::new(None),
-            petitlyrics_retry_after: Mutex::new(None),
+            lyrics_cooldowns: Mutex::new(BTreeMap::new()),
+            lyricsplus_mirror: Mutex::new(None),
             prefer_japanese: AtomicBool::new(false),
             locale_generation: AtomicU64::new(0),
             timestamp,
@@ -264,8 +262,12 @@ impl Session {
         self.auth.is_some()
     }
 
+    pub(super) fn transport(&self) -> &Transport {
+        &self.transport
+    }
+
     pub(super) async fn fallback_lyrics(&self, request: &Value) -> Result<Value, YoutubeError> {
-        super::lrclib::lookup(&self.transport, request).await
+        super::lrclib::lookup(self, request).await
     }
 
     pub(super) async fn bootstrap(

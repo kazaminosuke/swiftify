@@ -154,6 +154,29 @@ void Settings::load()
     m_externalLyricsEnabled = stored<bool>(m_store, "externalLyricsEnabled", m_externalLyricsEnabled);
     m_externalLyricsSecondary = stored<bool>(m_store, "externalLyricsSecondary", m_externalLyricsSecondary);
     {
+        const QStringList all = allExternalLyricsProviders();
+        QStringList order;
+        for (const QString &id : m_store.value(QStringLiteral("externalLyricsOrder")).toStringList()) {
+            if (all.contains(id) && !order.contains(id)) order.append(id);
+        }
+        for (const QString &id : all) {
+            if (!order.contains(id)) order.append(id);
+        }
+        m_externalLyricsOrder = order;
+
+        if (m_store.contains(QStringLiteral("externalLyricsEnabledProviders"))) {
+            QStringList enabled;
+            for (const QString &id : m_store.value(QStringLiteral("externalLyricsEnabledProviders")).toStringList()) {
+                if (all.contains(id) && !enabled.contains(id)) enabled.append(id);
+            }
+            m_externalLyricsEnabledProviders = enabled;
+        } else if (!m_externalLyricsSecondary) {
+            m_externalLyricsEnabledProviders = {QStringLiteral("lrclib")};
+        } else {
+            m_externalLyricsEnabledProviders = defaultExternalLyricsProviders();
+        }
+    }
+    {
         const QString quality = stored<QString>(m_store, "youtubeAudioQuality", m_youtubeAudioQuality);
         if (quality == QLatin1StringView("aac") || quality == QLatin1StringView("low")) m_youtubeAudioQuality = quality;
     }
@@ -360,12 +383,129 @@ void Settings::setExternalLyricsEnabled(bool value)
     emit externalLyricsEnabledChanged();
 }
 
+QStringList Settings::allExternalLyricsProviders()
+{
+    return {
+        QStringLiteral("petitlyrics"),
+        QStringLiteral("lyricsplus"),
+        QStringLiteral("lrclib"),
+        QStringLiteral("netease"),
+        QStringLiteral("qqmusic"),
+        QStringLiteral("kugou"),
+        QStringLiteral("paxsenix"),
+        QStringLiteral("binilyrics"),
+        QStringLiteral("lrcred"),
+        QStringLiteral("betterlyrics"),
+        QStringLiteral("unison"),
+        QStringLiteral("youtube_captions"),
+        QStringLiteral("followlyrics"),
+    };
+}
+
+QStringList Settings::defaultExternalLyricsProviders()
+{
+    return {
+        QStringLiteral("petitlyrics"),
+        QStringLiteral("lyricsplus"),
+        QStringLiteral("lrclib"),
+        QStringLiteral("netease"),
+        QStringLiteral("qqmusic"),
+        QStringLiteral("kugou"),
+    };
+}
+
 void Settings::setExternalLyricsSecondary(bool value)
 {
     if (m_externalLyricsSecondary == value) return;
     m_externalLyricsSecondary = value;
     m_store.setValue(QStringLiteral("externalLyricsSecondary"), value);
+    if (!value) {
+        m_externalLyricsEnabledProviders = {QStringLiteral("lrclib")};
+    } else {
+        m_externalLyricsEnabledProviders = defaultExternalLyricsProviders();
+    }
+    m_store.setValue(QStringLiteral("externalLyricsEnabledProviders"), m_externalLyricsEnabledProviders);
     emit externalLyricsSecondaryChanged();
+    emit externalLyricsProvidersChanged();
+}
+
+void Settings::setExternalLyricsOrder(const QStringList &raw)
+{
+    const QStringList all = allExternalLyricsProviders();
+    QStringList normalized;
+    for (const QString &id : raw) {
+        if (all.contains(id) && !normalized.contains(id)) normalized.append(id);
+    }
+    for (const QString &id : all) {
+        if (!normalized.contains(id)) normalized.append(id);
+    }
+    if (m_externalLyricsOrder == normalized) return;
+    m_externalLyricsOrder = normalized;
+    m_store.setValue(QStringLiteral("externalLyricsOrder"), m_externalLyricsOrder);
+    emit externalLyricsProvidersChanged();
+}
+
+void Settings::setExternalLyricsEnabledProviders(const QStringList &raw)
+{
+    const QStringList all = allExternalLyricsProviders();
+    QStringList normalized;
+    for (const QString &id : raw) {
+        if (all.contains(id) && !normalized.contains(id)) normalized.append(id);
+    }
+    if (m_externalLyricsEnabledProviders == normalized) return;
+    m_externalLyricsEnabledProviders = normalized;
+    m_store.setValue(QStringLiteral("externalLyricsEnabledProviders"), m_externalLyricsEnabledProviders);
+    emit externalLyricsProvidersChanged();
+}
+
+bool Settings::isExternalLyricsProviderEnabled(const QString &id) const
+{
+    return m_externalLyricsEnabledProviders.contains(id);
+}
+
+void Settings::setExternalLyricsProviderEnabled(const QString &id, bool enabled)
+{
+    if (!allExternalLyricsProviders().contains(id)) return;
+    QStringList next = m_externalLyricsEnabledProviders;
+    if (enabled) {
+        if (!next.contains(id)) next.append(id);
+    } else {
+        next.removeAll(id);
+    }
+    setExternalLyricsEnabledProviders(next);
+}
+
+void Settings::moveExternalLyricsProvider(const QString &id, int direction)
+{
+    if (direction != -1 && direction != 1) return;
+    const qsizetype index = m_externalLyricsOrder.indexOf(id);
+    if (index < 0) return;
+    const qsizetype target = index + direction;
+    if (target < 0 || target >= m_externalLyricsOrder.size()) return;
+    m_externalLyricsOrder.move(index, target);
+    m_store.setValue(QStringLiteral("externalLyricsOrder"), m_externalLyricsOrder);
+    emit externalLyricsProvidersChanged();
+}
+
+void Settings::resetExternalLyricsProviders()
+{
+    const QStringList defaultOrder = allExternalLyricsProviders();
+    const QStringList defaultEnabled = defaultExternalLyricsProviders();
+    if (m_externalLyricsOrder == defaultOrder && m_externalLyricsEnabledProviders == defaultEnabled) return;
+    m_externalLyricsOrder = defaultOrder;
+    m_externalLyricsEnabledProviders = defaultEnabled;
+    m_store.setValue(QStringLiteral("externalLyricsOrder"), m_externalLyricsOrder);
+    m_store.setValue(QStringLiteral("externalLyricsEnabledProviders"), m_externalLyricsEnabledProviders);
+    emit externalLyricsProvidersChanged();
+}
+
+QStringList Settings::activeExternalLyricsProviders() const
+{
+    QStringList active;
+    for (const QString &id : m_externalLyricsOrder) {
+        if (m_externalLyricsEnabledProviders.contains(id)) active.append(id);
+    }
+    return active;
 }
 
 void Settings::setYoutubeAudioQuality(const QString &value)

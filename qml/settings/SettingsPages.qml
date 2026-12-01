@@ -369,24 +369,136 @@ Item {
             }
 
             ContentSection {
+                id: lyricsSection
                 visible: Library.youtubeMusic
                 title: qsTr("Lyrics")
                 symbol: "lyrics"
 
+                readonly property var providerMeta: ({
+                    petitlyrics: { label: "PetitLyrics", wordSync: true },
+                    lyricsplus: { label: "LyricsPlus", wordSync: true },
+                    lrclib: { label: "LRCLIB", wordSync: false },
+                    netease: { label: "NetEase", wordSync: true },
+                    qqmusic: { label: "QQ Music", wordSync: false },
+                    kugou: { label: "Kugou", wordSync: true },
+                    paxsenix: { label: "PaxSenix", wordSync: true },
+                    binilyrics: { label: "BiniLyrics", wordSync: true },
+                    lrcred: { label: "lrc.red", wordSync: true },
+                    betterlyrics: { label: "BetterLyrics", wordSync: true },
+                    unison: { label: "Unison", wordSync: true },
+                    youtube_captions: { label: "YouTube Captions", wordSync: false },
+                    followlyrics: { label: "FollowLyrics", wordSync: false }
+                })
+
                 ConfigSwitch {
-                    text: qsTr("Find alternate lyrics with LRCLIB")
+                    objectName: "externalLyricsMasterSwitch"
+                    text: qsTr("Use external lyrics sources")
                     checked: Settings.externalLyricsEnabled
                     onToggledTo: (checked) => Settings.externalLyricsEnabled = checked
                 }
-                ConfigSwitch {
-                    text: qsTr("Also ask PetitLyrics and Kugou when LRCLIB has none")
-                    enabled: Settings.externalLyricsEnabled
-                    checked: Settings.externalLyricsSecondary
-                    onToggledTo: (checked) => Settings.externalLyricsSecondary = checked
+
+                Repeater {
+                    model: Settings.externalLyricsOrder
+
+                    Item {
+                        id: providerRow
+                        required property string modelData
+                        required property int index
+                        readonly property var meta: lyricsSection.providerMeta[modelData] || ({ label: modelData, wordSync: false })
+                        readonly property bool isEnabled: Settings.externalLyricsEnabledProviders.indexOf(modelData) >= 0
+
+                        objectName: "lyricsProviderRow_" + modelData
+                        width: parent ? parent.width : 0
+                        height: 48
+                        opacity: Settings.externalLyricsEnabled ? 1 : 0.45
+
+                        StyledText {
+                            id: rankBadge
+                            x: 12
+                            width: 24
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: (providerRow.index + 1) + "."
+                            color: Appearance.colors.onSurfaceVariant
+                            font.pixelSize: Appearance.fontSize.smaller
+                            tabularNumbers: true
+                        }
+                        Column {
+                            anchors.left: rankBadge.right
+                            anchors.leftMargin: 6
+                            anchors.right: moveUpBtn.left
+                            anchors.rightMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 1
+
+                            StyledText {
+                                width: parent.width
+                                text: qsTranslate("LyricsProvider", providerRow.meta.label)
+                                elide: Text.ElideRight
+                            }
+                            StyledText {
+                                width: parent.width
+                                text: providerRow.meta.wordSync ? qsTr("Word & line sync") : qsTr("Line sync")
+                                font.pixelSize: Appearance.fontSize.smaller
+                                color: Appearance.colors.onSurfaceVariant
+                                elide: Text.ElideRight
+                            }
+                        }
+                        IconButton {
+                            id: moveUpBtn
+                            objectName: "lyricsProviderUp_" + providerRow.modelData
+                            anchors.right: moveDownBtn.left
+                            anchors.rightMargin: 2
+                            anchors.verticalCenter: parent.verticalCenter
+                            size: 32
+                            iconSize: 18
+                            symbol: "arrow_upward"
+                            enabled: Settings.externalLyricsEnabled && providerRow.index > 0
+                            tooltip: qsTr("Move up")
+                            onClicked: Settings.moveExternalLyricsProvider(providerRow.modelData, -1)
+                        }
+                        IconButton {
+                            id: moveDownBtn
+                            objectName: "lyricsProviderDown_" + providerRow.modelData
+                            anchors.right: providerSwitch.left
+                            anchors.rightMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            size: 32
+                            iconSize: 18
+                            symbol: "arrow_downward"
+                            enabled: Settings.externalLyricsEnabled && providerRow.index < Settings.externalLyricsOrder.length - 1
+                            tooltip: qsTr("Move down")
+                            onClicked: Settings.moveExternalLyricsProvider(providerRow.modelData, 1)
+                        }
+                        StyledSwitch {
+                            id: providerSwitch
+                            objectName: "lyricsProviderSwitch_" + providerRow.modelData
+                            anchors.right: parent.right
+                            anchors.rightMargin: 12
+                            anchors.verticalCenter: parent.verticalCenter
+                            enabled: Settings.externalLyricsEnabled
+                            checked: providerRow.isEnabled
+                            onToggled: Settings.setExternalLyricsProviderEnabled(providerRow.modelData, checked)
+                        }
+                    }
                 }
+
+                Item {
+                    width: parent.width
+                    height: 44
+
+                    TextButton {
+                        x: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        variant: TextButton.Text
+                        symbol: "restart_alt"
+                        text: qsTr("Reset provider order")
+                        enabled: Settings.externalLyricsEnabled
+                        onClicked: Settings.resetExternalLyricsProviders()
+                    }
+                }
+
                 NoteText {
-                    text: qsTr("If YouTube Music has no synced lyrics, LRCLIB receives the song title, artist, album, and duration.")
-                        + " " + qsTr("PetitLyrics and Kugou are asked when enabled, sending the song title, artist, and duration. Results must match the title, an artist, and the length.")
+                    text: qsTr("When YouTube Music has no synced lyrics, enabled providers are queried in priority order using the song title, artist, album, and duration. Results are verified to avoid wrong versions.")
                 }
             }
 
