@@ -51,6 +51,9 @@
 #if defined(SWIFTIFY_DESKTOP_INTEGRATION) && defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
 #include "system/linux/AudioDeviceMonitor.h"
 #endif
+#ifdef Q_OS_LINUX
+#include "render/WindowRenderTrace.h"
+#endif
 #ifdef Q_OS_MACOS
 #include "system/macos/MacWindow.h"
 #include "system/macos/NowPlaying.h"
@@ -72,6 +75,7 @@
 #include <QNetworkAccessManager>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
+#include <QQuickWindow>
 #include <QSocketNotifier>
 #include <QtQml/qqmlextensionplugin.h>
 
@@ -415,6 +419,16 @@ int main(int argc, char *argv[])
     QObject::connect(&translations, &Translations::languageChanged, &engine, &QQmlEngine::retranslate);
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &application,
                      [] { QCoreApplication::exit(EXIT_FAILURE); }, Qt::QueuedConnection);
+#ifdef Q_OS_LINUX
+    if (qEnvironmentVariableIntValue("SWIFTIFY_TRACE_RENDERING") > 0) {
+        QObject::connect(&engine, &QQmlApplicationEngine::objectCreated, &engine,
+                         [](QObject *object) {
+            if (auto *window = qobject_cast<QQuickWindow *>(object)) {
+                traceWindowRendering(window);
+            }
+        });
+    }
+#endif
 #ifdef Q_OS_WIN
     WindowsIntegration windowsIntegration(&player, &theme);
     engine.setInitialProperties({{QStringLiteral("visible"), false}});
