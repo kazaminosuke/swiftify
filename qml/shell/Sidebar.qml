@@ -79,7 +79,7 @@ Item {
             NavigationItem {
                 width: parent.width
                 visible: Session.enabled || Library.youtubeMusic
-                text: Library.youtubeMusic ? qsTr("Library Songs") : qsTr("Songs")
+                text: qsTr("Songs")
                 iconShape: "heart"
                 keepsShape: true
                 symbol: "music_note"

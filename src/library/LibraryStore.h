@@ -141,6 +141,7 @@ class LibraryStore : public QObject {
     Q_PROPERTY(swiftify::AlbumListModel *recommendedAlbums READ recommendedAlbums CONSTANT FINAL)
     Q_PROPERTY(swiftify::SongListModel *albumSongs READ albumSongs CONSTANT FINAL)
     Q_PROPERTY(swiftify::SongListModel *artistTopSongs READ artistTopSongs CONSTANT FINAL)
+    Q_PROPERTY(swiftify::SongListModel *artistVideos READ artistVideos CONSTANT FINAL)
     Q_PROPERTY(swiftify::AlbumListModel *artistAlbums READ artistAlbums CONSTANT FINAL)
 
     Q_PROPERTY(QString searchQuery READ searchQuery WRITE setSearchQuery NOTIFY searchChanged FINAL)
@@ -180,6 +181,7 @@ class LibraryStore : public QObject {
     Q_PROPERTY(bool currentArtistSubscribed READ currentArtistSubscribed NOTIFY collectionStateChanged FINAL)
     Q_PROPERTY(QString currentArtistSubscribers READ currentArtistSubscribers NOTIFY collectionStateChanged FINAL)
     Q_PROPERTY(bool currentArtistHasAllSongs READ currentArtistHasAllSongs NOTIFY collectionStateChanged FINAL)
+    Q_PROPERTY(bool currentArtistHasAllVideos READ currentArtistHasAllVideos NOTIFY collectionStateChanged FINAL)
     Q_PROPERTY(bool currentArtistHasMoreReleases READ currentArtistHasMoreReleases NOTIFY collectionStateChanged FINAL)
     Q_PROPERTY(bool loadingArtistReleases READ isLoadingArtistReleases NOTIFY loadingChanged FINAL)
     Q_PROPERTY(bool canSaveSelectedPlaylist READ canSaveSelectedPlaylist NOTIFY collectionStateChanged FINAL)
@@ -266,6 +268,7 @@ public:
     AlbumListModel *recommendedAlbums() const { return m_recommendedAlbums; }
     SongListModel *albumSongs() const { return m_albumSongs; }
     SongListModel *artistTopSongs() const { return m_artistTopSongs; }
+    SongListModel *artistVideos() const { return m_artistVideos; }
     AlbumListModel *artistAlbums() const { return m_artistAlbums; }
 
     QString searchQuery() const { return m_searchQuery; }
@@ -310,6 +313,7 @@ public:
     bool currentArtistSubscribed() const { return m_artistSubscribed.value_or(false); }
     QString currentArtistSubscribers() const { return m_artistInfo.subscribers; }
     bool currentArtistHasAllSongs() const { return !m_artistInfo.songsPlaylistId.isEmpty(); }
+    bool currentArtistHasAllVideos() const { return !m_artistInfo.videosPlaylistId.isEmpty(); }
     bool currentArtistHasMoreReleases() const
     {
         return !m_artistInfo.releasesComplete
@@ -338,6 +342,7 @@ public:
     Q_INVOKABLE void toggleSelectedPlaylistSaved();
     Q_INVOKABLE void toggleCurrentArtistSubscribed();
     Q_INVOKABLE void showArtistAllSongs();
+    Q_INVOKABLE void showArtistAllVideos();
     Q_INVOKABLE void loadAllArtistReleases();
     Q_INVOKABLE void showLibraryAlbums();
     Q_INVOKABLE void showLibraryArtists();
@@ -459,6 +464,7 @@ private:
     struct ArtistDetail {
         QList<Song> topSongs;
         QList<Album> albums;
+        QList<Song> videos;
     };
 
     void navigate(const Destination &destination);
@@ -514,7 +520,7 @@ private:
     QCoro::Task<> runSearch(QString query, CancelToken token, QString continuation = {});
     QCoro::Task<> loadSearchSuggestions(QString query, CancelToken token);
     QCoro::Task<> runToggleSaved(Song song, bool shouldSave, quint64 generation);
-    QCoro::Task<> runSongNavigation(Song song, bool toAlbum);
+    QCoro::Task<> runSongNavigation(Song song, bool toAlbum, CancelToken token);
     QCoro::Task<> runLinkNavigation(SpotifyLink link, CancelToken token);
     QCoro::Task<> loadYoutubeLinkedTrack(QString id, CancelToken token);
     QCoro::Task<> runAdd(Song song, Playlist playlist);
@@ -532,9 +538,9 @@ private:
 
     // YouTube Music collections (LibraryCollections.cpp)
     struct ArtistInfo {
-        QString artistId;
         QString subscribers;
         QString songsPlaylistId;
+        QString videosPlaylistId;
         QString albumsParams;
         QString singlesParams;
         bool releasesComplete = false;
@@ -542,7 +548,8 @@ private:
     void initCollections();
     void resetCollections();
     void applyAlbumDetails(const QJsonObject &result);
-    void applyArtistDetails(const Artist &artist, const QJsonObject &result);
+    void applyArtistDetails(const QJsonObject &result);
+    void showArtistPlaylist(QString id, QString name);
     void clearDetailCollectionState();
     void refreshCollectionViews();
     void recordRecentSearch(const QString &term);
@@ -556,6 +563,7 @@ private:
     QCoro::Task<> fillYoutubePlaylistCounts(QStringList ids, quint64 generation, CancelToken token);
     void loadYoutubePlaylistCounts();
     void saveYoutubePlaylistCounts() const;
+    bool rememberYoutubePlaylistCount(const QString &id, int count);
     void recordYoutubePlaylistCount(const QString &id, int count);
     QCoro::Task<> refreshCover(Playlist playlist);
 
@@ -601,6 +609,7 @@ private:
     AlbumListModel *m_recommendedAlbums;
     SongListModel *m_albumSongs;
     SongListModel *m_artistTopSongs;
+    SongListModel *m_artistVideos;
     AlbumListModel *m_artistAlbums;
 
     QString m_searchQuery;
@@ -645,6 +654,7 @@ private:
 
     TaskSlot m_songLoad;
     TaskSlot m_artistLoad;
+    TaskSlot m_songNavigation;
     TaskSlot m_search;
     TaskSlot m_searchSuggestionLoad;
     TaskSlot m_radioLoad;

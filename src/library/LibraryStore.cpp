@@ -42,6 +42,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <iterator>
 
 namespace swiftify {
 
@@ -57,7 +58,10 @@ const QString kSearchHistoryKey = QStringLiteral("searchPlaybackHistory");
 const QString kSavedSongsCacheKey = QStringLiteral("saved-songs");
 const QString kCatchphrase = QStringLiteral("i mean i guess bro");
 const QString kReconnectToEdit = QStringLiteral("Reconnect your library once to create and edit playlists.");
+const QString kYoutubePlaylistCountCache = QStringLiteral("/youtube-playlist-counts.json");
 constexpr int kSearchHistoryLimit = 20;
+constexpr qsizetype kYoutubePlaylistCountEntries = 4096;
+constexpr qint64 kYoutubePlaylistCountCacheBytes = 1024 * 1024;
 
 /// a playlist made on this computer (LocalLibrary)
 bool isLocalId(const QString &id)
@@ -170,6 +174,7 @@ LibraryStore::LibraryStore(SpotifySession *session, Settings *settings, ErrorCen
     , m_recommendedAlbums(new AlbumListModel(this))
     , m_albumSongs(new SongListModel(this))
     , m_artistTopSongs(new SongListModel(this))
+    , m_artistVideos(new SongListModel(this))
     , m_artistAlbums(new AlbumListModel(this))
     , m_searchSongs(new SongListModel(this))
     , m_searchAlbums(new AlbumListModel(this))
@@ -209,6 +214,7 @@ LibraryStore::~LibraryStore()
     m_session->setInitialLibraryLoader({});
     m_songLoad.cancel();
     m_artistLoad.cancel();
+    m_songNavigation.cancel();
     m_search.cancel();
     m_searchSuggestionLoad.cancel();
     m_radioLoad.cancel();
@@ -592,6 +598,7 @@ void LibraryStore::refreshRecommendations()
 
 void LibraryStore::navigate(const Destination &destination)
 {
+    m_songNavigation.cancel();
     const Destination previous = m_destination;
     m_destination = destination;
 
@@ -935,6 +942,7 @@ void LibraryStore::selectArtist(const Artist &artist)
     navigate({Page::Artist, {}, {}, artist});
     m_artistAlbums->setItems(opened ? opened->albums : QList<Album> {});
     m_artistTopSongs->setSongs(opened ? opened->topSongs : QList<Song> {});
+    m_artistVideos->setSongs(opened ? opened->videos : QList<Song> {});
     m_errors->clear();
     if (!m_youtubeMusic && !m_session->hasLibraryToken()) {
         return;
@@ -955,16 +963,18 @@ QCoro::Task<> LibraryStore::runArtistLoad(Artist artist, CancelToken token)
             const QJsonObject result = co_await youtubePage(request, token);
             if (!(m_destination == target)) co_return;
             const QList<Song> songs = youtubeSongs(result.value(QStringLiteral("items")).toArray());
+            const QList<Song> videos = youtubeSongs(result.value(QStringLiteral("videos")).toArray());
             const QList<Album> albums = youtubeCards<Album>(result.value(QStringLiteral("albums")).toArray(), youtubeAlbum);
             const QString title = result.value(QStringLiteral("title")).toString();
             const QUrl artwork(result.value(QStringLiteral("artworkURL")).toString());
             if (!title.isEmpty()) m_destination.artist.name = title;
             if (!artwork.isEmpty()) m_destination.artist.artworkUrl = artwork;
-            applyArtistDetails(artist, result);
+            applyArtistDetails(result);
             emit browseDetailsChanged();
             m_artistTopSongs->setSongs(songs);
+            m_artistVideos->setSongs(videos);
             m_artistAlbums->setItems(albums);
-            m_openedArtists.insert(artist.id, {songs, albums});
+            m_openedArtists.insert(artist.id, {songs, albums, videos});
             setLoading(m_loadingArtist, false);
             m_artistLoad.finish(token);
             co_return;
@@ -988,7 +998,7 @@ QCoro::Task<> LibraryStore::runArtistLoad(Artist artist, CancelToken token)
         }
         if (topSongsLoaded) {
             m_artistTopSongs->setSongs(topSongs);
-            m_openedArtists.insert(artist.id, {topSongs, m_artistAlbums->items()});
+            m_openedArtists.insert(artist.id, {topSongs, m_artistAlbums->items(), {}});
             co_await loadSavedStatuses(topSongs);
             throwIfCancelled(token);
         }
@@ -1000,7 +1010,7 @@ QCoro::Task<> LibraryStore::runArtistLoad(Artist artist, CancelToken token)
             co_return;
         }
         m_artistAlbums->setItems(albums);
-        m_openedArtists.insert(artist.id, {m_artistTopSongs->songs(), albums});
+        m_openedArtists.insert(artist.id, {m_artistTopSongs->songs(), albums, {}});
         setLoading(m_loadingArtist, false);
     } catch (const Cancelled &) {
         co_return;
@@ -1015,16 +1025,17 @@ QCoro::Task<> LibraryStore::runArtistLoad(Artist artist, CancelToken token)
 
 void LibraryStore::goToAlbum(const Song &song)
 {
-    detach(runSongNavigation(song, true));
+    detach(runSongNavigation(song, true, m_songNavigation.renew()));
 }
 
 void LibraryStore::goToArtist(const Song &song)
 {
-    detach(runSongNavigation(song, false));
+    detach(runSongNavigation(song, false, m_songNavigation.renew()));
 }
 
-QCoro::Task<> LibraryStore::runSongNavigation(Song song, bool toAlbum)
+QCoro::Task<> LibraryStore::runSongNavigation(Song song, bool toAlbum, CancelToken token)
 {
+    const QPointer<LibraryStore> owner(this);
     try {
         if (m_youtubeMusic && isYoutubeTrack(song.uri)) {
             if (toAlbum) {
@@ -1036,18 +1047,35 @@ QCoro::Task<> LibraryStore::runSongNavigation(Song song, bool toAlbum)
                 }
             } else {
                 Artist artist = song.primaryArtist();
+                if (!artist.isValid()) {
+                    if (const auto link = parseYouTubeMusicLink(song.uri)) {
+                        const QJsonObject request {
+                            {QStringLiteral("operation"), QStringLiteral("track")},
+                            {QStringLiteral("id"), link->id},
+                            {QStringLiteral("allowMissing"), true},
+                        };
+                        const QJsonObject result = co_await youtubePage(request, token);
+                        const auto tracks = youtubeSongs(result.value(QStringLiteral("items")).toArray());
+                        const auto exact = std::find_if(tracks.cbegin(), tracks.cend(), [&song](const Song &item) {
+                            return item.uri == song.uri;
+                        });
+                        if (exact != tracks.cend()) artist = exact->primaryArtist();
+                    }
+                }
                 if (!artist.isValid() && !song.artists.isEmpty()) {
                     const QJsonObject request {
                         {QStringLiteral("operation"), QStringLiteral("search")},
                         {QStringLiteral("query"), song.artists},
                         {QStringLiteral("all"), true},
                     };
-                    const QJsonObject result = co_await youtubePage(request);
+                    const QJsonObject result = co_await youtubePage(request, token);
                     const auto matches = youtubeCards<Artist>(result.value(QStringLiteral("artists")).toArray(), Artist::fromJson);
                     const auto exact = std::find_if(matches.cbegin(), matches.cend(), [&song](const auto &item) {
                         return item.name.compare(song.artists, Qt::CaseInsensitive) == 0;
                     });
-                    if (exact != matches.cend()) artist = *exact;
+                    if (exact != matches.cend() && std::none_of(std::next(exact), matches.cend(), [&song](const Artist &item) {
+                        return item.name.compare(song.artists, Qt::CaseInsensitive) == 0;
+                    })) artist = *exact;
                 }
                 if (artist.isValid()) {
                     selectArtist(artist);
@@ -1055,6 +1083,7 @@ QCoro::Task<> LibraryStore::runSongNavigation(Song song, bool toAlbum)
                     m_errors->show(tr("YouTube Music did not return an artist for this track."));
                 }
             }
+            if (owner) m_songNavigation.finish(token);
             co_return;
         }
         if (toAlbum) {
@@ -1062,6 +1091,8 @@ QCoro::Task<> LibraryStore::runSongNavigation(Song song, bool toAlbum)
             if (!album.isValid()) {
                 const Song resolved = co_await m_session->withLibraryAccessToken<Song>(
                     [this, id = song.spotifyId()](QString accessToken) { return m_session->webApi().song(id, accessToken); });
+                if (!owner) co_return;
+                throwIfCancelled(token);
                 album = resolved.albumDestination();
                 if (!album.isValid()) {
                     throw SpotifyError::invalidData(QStringLiteral("Spotify did not return an album for this track."));
@@ -1073,6 +1104,8 @@ QCoro::Task<> LibraryStore::runSongNavigation(Song song, bool toAlbum)
             if (!artist.isValid()) {
                 const Song resolved = co_await m_session->withLibraryAccessToken<Song>(
                     [this, id = song.spotifyId()](QString accessToken) { return m_session->webApi().song(id, accessToken); });
+                if (!owner) co_return;
+                throwIfCancelled(token);
                 artist = resolved.primaryArtist();
                 if (!artist.isValid()) {
                     throw SpotifyError::invalidData(QStringLiteral("Spotify did not return an artist for this track."));
@@ -1082,9 +1115,12 @@ QCoro::Task<> LibraryStore::runSongNavigation(Song song, bool toAlbum)
         }
     } catch (const Cancelled &) {
     } catch (const SpotifyError &error) {
-        reportError(QStringLiteral("Opening %1 for %2").arg(toAlbum ? QStringLiteral("album") : QStringLiteral("artist"), song.uri),
-                    error.message());
+        if (owner && !isCancelled(token)) {
+            reportError(QStringLiteral("Opening %1 for %2").arg(toAlbum ? QStringLiteral("album") : QStringLiteral("artist"), song.uri),
+                        error.message());
+        }
     }
+    if (owner) m_songNavigation.finish(token);
 }
 
 void LibraryStore::openYoutubeMusicLink(const QString &text)
@@ -1607,7 +1643,7 @@ QCoro::Task<QJsonObject> LibraryStore::youtubePage(QJsonObject request, CancelTo
     const QString payload = QString::fromUtf8(QJsonDocument(request).toJson(QJsonDocument::Compact));
     QString result;
     try {
-        result = co_await m_session->core()->youtubeRequest(payload);
+        result = co_await m_session->core()->youtubeRequest(payload, token);
     } catch (const SpotifyError &) {
         throwIfCancelled(token);
         if (!owner || generation != m_youtubeGeneration) throw Cancelled();
@@ -1693,13 +1729,13 @@ void LibraryStore::setYoutubeSignedIn(bool signedIn, bool explicitChange)
         emit playlistSaveFinished(false);
     }
     cancelDetailLoads();
+    m_songNavigation.cancel();
     stopYoutubeRadio();
     m_playlistCountLoad.cancel();
     m_youtubePlaylistCountsAsked.clear();
-    if (explicitChange && !signedIn) {
-        m_youtubePlaylistCounts.clear();
-    }
     if (explicitChange) {
+        m_youtubePlaylistCounts.clear();
+        QFile::remove(paths::cacheDirectory() + kYoutubePlaylistCountCache);
         QList<Song> searchHistory = m_searchHistory->songs();
         if (searchHistory.removeIf([](const Song &song) { return song.isYoutubeMusic(); }) > 0) {
             setSearchHistory(searchHistory);
@@ -1734,6 +1770,7 @@ void LibraryStore::setYoutubeSignedIn(bool signedIn, bool explicitChange)
     m_openedArtists.clear();
     m_albumSongs->clear();
     m_artistTopSongs->clear();
+    m_artistVideos->clear();
     m_artistAlbums->setItems({});
     if (!isLocalId(selectedPlaylistId())) setSongs({});
     m_searchSongs->clear();
@@ -2163,10 +2200,7 @@ QCoro::Task<> LibraryStore::loadPlaylists()
                         }
                     }
                     if (playlist.songCount >= 0) {
-                        if (m_youtubePlaylistCounts.value(playlist.id, -1) != playlist.songCount) {
-                            m_youtubePlaylistCounts.insert(playlist.id, playlist.songCount);
-                            countsUpdated = true;
-                        }
+                        countsUpdated |= rememberYoutubePlaylistCount(playlist.id, playlist.songCount);
                     } else if (m_youtubePlaylistCounts.contains(playlist.id)) {
                         playlist.songCount = m_youtubePlaylistCounts.value(playlist.id);
                     } else if (!m_youtubePlaylistCountsAsked.contains(playlist.id) && missingCounts.size() < 16) {
@@ -2382,14 +2416,14 @@ void LibraryStore::adjustPlaylistSongCount(const QString &id, int delta)
 
 void LibraryStore::loadYoutubePlaylistCounts()
 {
-    QFile file(paths::cacheDirectory() + QStringLiteral("/youtube-playlist-counts.json"));
-    if (!file.open(QIODevice::ReadOnly)) return;
-    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    QFile file(paths::cacheDirectory() + kYoutubePlaylistCountCache);
+    if (!file.open(QIODevice::ReadOnly) || file.size() > kYoutubePlaylistCountCacheBytes) return;
+    const QByteArray bytes = file.read(kYoutubePlaylistCountCacheBytes + 1);
+    if (bytes.size() > kYoutubePlaylistCountCacheBytes) return;
+    const QJsonObject root = QJsonDocument::fromJson(bytes).object();
     for (auto it = root.begin(); it != root.end(); ++it) {
-        const int count = it.value().toInt(-1);
-        if (!it.key().isEmpty() && count >= 0) {
-            m_youtubePlaylistCounts.insert(it.key(), count);
-        }
+        if (m_youtubePlaylistCounts.size() >= kYoutubePlaylistCountEntries) break;
+        rememberYoutubePlaylistCount(it.key(), it.value().toInt(-1));
     }
 }
 
@@ -2401,19 +2435,31 @@ void LibraryStore::saveYoutubePlaylistCounts() const
     for (auto it = m_youtubePlaylistCounts.cbegin(); it != m_youtubePlaylistCounts.cend(); ++it) {
         if (it.value() >= 0) root.insert(it.key(), it.value());
     }
-    QSaveFile file(dir + QStringLiteral("/youtube-playlist-counts.json"));
-    if (file.open(QIODevice::WriteOnly)) {
-        file.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
-        file.commit();
+    QSaveFile file(dir + kYoutubePlaylistCountCache);
+    if (!file.open(QIODevice::WriteOnly)) return;
+    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Compact);
+#ifdef Q_OS_UNIX
+    if (!file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) return;
+#endif
+    if (file.write(payload) == payload.size()) file.commit();
+}
+
+bool LibraryStore::rememberYoutubePlaylistCount(const QString &id, int count)
+{
+    if (id.isEmpty() || id.size() > 160 || count < 0) return false;
+    const auto existing = m_youtubePlaylistCounts.constFind(id);
+    if (existing != m_youtubePlaylistCounts.cend()) {
+        if (*existing == count) return false;
+    } else if (m_youtubePlaylistCounts.size() >= kYoutubePlaylistCountEntries) {
+        m_youtubePlaylistCounts.erase(m_youtubePlaylistCounts.cbegin());
     }
+    m_youtubePlaylistCounts.insert(id, count);
+    return true;
 }
 
 void LibraryStore::recordYoutubePlaylistCount(const QString &id, int count)
 {
-    if (id.isEmpty() || count < 0) return;
-    if (m_youtubePlaylistCounts.value(id, -1) == count) return;
-    m_youtubePlaylistCounts.insert(id, count);
-    saveYoutubePlaylistCounts();
+    if (rememberYoutubePlaylistCount(id, count)) saveYoutubePlaylistCounts();
 }
 
 QCoro::Task<> LibraryStore::fillYoutubePlaylistCounts(QStringList ids, quint64 generation, CancelToken token)
@@ -2440,10 +2486,7 @@ QCoro::Task<> LibraryStore::fillYoutubePlaylistCounts(QStringList ids, quint64 g
             for (auto it = counts.begin(); it != counts.end(); ++it) {
                 const int count = it.value().toInt(-1);
                 if (count < 0) continue;
-                if (m_youtubePlaylistCounts.value(it.key(), -1) != count) {
-                    m_youtubePlaylistCounts.insert(it.key(), count);
-                    cacheChanged = true;
-                }
+                cacheChanged |= rememberYoutubePlaylistCount(it.key(), count);
                 for (Playlist &playlist : playlists) {
                     if (playlist.id == it.key() && playlist.songCount != count) {
                         playlist.songCount = count;
@@ -3040,6 +3083,7 @@ void LibraryStore::reset()
     ++m_savedStatusRevision;
     m_songLoad.cancel();
     m_artistLoad.cancel();
+    m_songNavigation.cancel();
     m_search.cancel();
     m_hasLoadedHome = false;
     m_hasLoadedSavedSongs = false;
@@ -3062,6 +3106,7 @@ void LibraryStore::reset()
     m_albumSongs->clear();
     m_artistAlbums->setItems({});
     m_artistTopSongs->clear();
+    m_artistVideos->clear();
     m_searchSongs->clear();
     m_searchAlbums->setItems({});
     m_searchArtists->setItems({});

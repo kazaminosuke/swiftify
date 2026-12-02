@@ -16,7 +16,7 @@ use ytmapi_rs::{
     },
     parse::{GetArtistAlbumsAlbum, LibraryArtistSubscription, SearchResultAlbum},
     query::{
-        GetAlbumQuery, GetArtistAlbumsQuery, GetArtistQuery, GetLibraryAlbumsQuery,
+        GetAlbumQuery, GetArtistAlbumsQuery, GetLibraryAlbumsQuery,
         GetLibraryArtistSubscriptionsQuery, PostQuery, RatePlaylistQuery,
         RemoveHistoryItemsQuery, SubscribeArtistQuery, UnsubscribeArtistsQuery,
     },
@@ -333,35 +333,28 @@ impl Session {
         id: &str,
         desired: bool,
     ) -> Result<Value, YoutubeError> {
-        let artist = self
-            .catalogue_query(&GetArtistQuery::new(ArtistChannelID::from_raw(id)))
-            .await?;
-        if artist.subscribed == desired {
+        let raw = self.artist_response(id).await?;
+        let (channel, subscribed) = super::artist::header(&raw)
+            .and_then(super::artist::subscription)
+            .ok_or(YoutubeError::Unavailable)?;
+        if subscribed == desired {
             return Ok(json!({ "subscribed": desired, "confirmed": true }));
         }
-        let channel = artist.channel_id.get_raw().to_owned();
-        if !valid_id(&channel) || !channel.starts_with("UC") {
-            return Err(YoutubeError::Unavailable);
-        }
         let response = if desired {
-            self.write(&SubscribeArtistQuery::new(ArtistChannelID::from_raw(channel.as_str())))
+            self.write(&SubscribeArtistQuery::new(ArtistChannelID::from_raw(channel)))
                 .await?
         } else {
-            self.write(&UnsubscribeArtistsQuery::new([ArtistChannelID::from_raw(
-                channel.as_str(),
-            )]))
-            .await?
+            self.write(&UnsubscribeArtistsQuery::new([ArtistChannelID::from_raw(channel)]))
+                .await?
         };
         if !acknowledged(&response) {
             return Err(YoutubeError::Response);
         }
-        let confirmed = match self
-            .catalogue_query(&GetArtistQuery::new(ArtistChannelID::from_raw(id)))
-            .await
-        {
-            Ok(artist) => Some(artist.subscribed == desired),
-            Err(_) => None,
-        };
+        let confirmed = self.artist_response(id).await.ok().and_then(|fresh| {
+            let (fresh_channel, fresh_subscribed) = super::artist::header(&fresh)
+                .and_then(super::artist::subscription)?;
+            Some(fresh_channel == channel && fresh_subscribed == desired)
+        });
         Ok(json!({ "subscribed": desired, "confirmed": confirmed }))
     }
 }

@@ -19,6 +19,7 @@
 #include <QPointer>
 
 #include <algorithm>
+#include <utility>
 
 namespace swiftify {
 
@@ -116,12 +117,12 @@ void LibraryStore::applyAlbumDetails(const QJsonObject &result)
     emit collectionStateChanged();
 }
 
-void LibraryStore::applyArtistDetails(const Artist &artist, const QJsonObject &result)
+void LibraryStore::applyArtistDetails(const QJsonObject &result)
 {
     ArtistInfo info;
-    info.artistId = artist.id;
     info.subscribers = result.value(QStringLiteral("subscribers")).toString().left(64);
     info.songsPlaylistId = result.value(QStringLiteral("songsPlaylistID")).toString();
+    info.videosPlaylistId = result.value(QStringLiteral("videosPlaylistID")).toString();
     info.albumsParams = result.value(QStringLiteral("albumsParams")).toString();
     info.singlesParams = result.value(QStringLiteral("singlesParams")).toString();
     m_artistInfo = info;
@@ -237,12 +238,22 @@ QCoro::Task<> LibraryStore::runCollectionWrite(QString operation, QString id, bo
 
 void LibraryStore::showArtistAllSongs()
 {
-    if (m_destination.page != Page::Artist || m_artistInfo.songsPlaylistId.isEmpty()) return;
+    showArtistPlaylist(m_artistInfo.songsPlaylistId, tr("%1: All Songs").arg(m_destination.artist.name));
+}
+
+void LibraryStore::showArtistAllVideos()
+{
+    showArtistPlaylist(m_artistInfo.videosPlaylistId, tr("%1: All Videos").arg(m_destination.artist.name));
+}
+
+void LibraryStore::showArtistPlaylist(QString id, QString name)
+{
+    if (m_destination.page != Page::Artist || id.isEmpty()) return;
     Playlist playlist;
-    playlist.id = m_artistInfo.songsPlaylistId;
+    playlist.id = std::move(id);
     if (playlist.id.startsWith(QLatin1StringView("VL"))) playlist.id.remove(0, 2);
     playlist.uri = QStringLiteral("youtube:playlist:") + playlist.id;
-    playlist.name = tr("%1: All Songs").arg(m_destination.artist.name);
+    playlist.name = std::move(name);
     playlist.ownerName = m_destination.artist.name;
     playlist.artworkUrl = m_destination.artist.artworkUrl;
     selectPlaylist(playlist);

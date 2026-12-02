@@ -21,7 +21,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import Swiftify
 
-// an artist (ArtistDetailView): top songs, then albums and singles
+// Music artists and channels share the artist page and native player.
 Flickable {
     id: root
 
@@ -41,6 +41,8 @@ Flickable {
         restoreMode: Binding.RestoreNone
     }
     readonly property real margin: Appearance.sizes.pageMargin
+    readonly property bool hasVideos: Library.artistVideos.count > 0
+    readonly property bool showAlbums: Library.artistAlbums.count > 0 || !hasVideos || Library.currentArtistHasMoreReleases
 
     /// whether something `top` down the page and `height` tall is in sight,
     /// or within `slack` of it (HomeView.reaches)
@@ -75,8 +77,8 @@ Flickable {
                     symbol: "play_arrow"
                     burst: "play"
                     text: qsTr("Play")
-                    enabled: Library.artistTopSongs.count > 0
-                    onClicked: Player.playFromModel(Library.artistTopSongs, 0)
+                    enabled: Library.artistTopSongs.count > 0 || root.hasVideos
+                    onClicked: Player.playFromModel(Library.artistTopSongs.count > 0 ? Library.artistTopSongs : Library.artistVideos, 0)
                 },
                 TextButton {
                     visible: Library.youtubeSignedIn && Library.currentArtistSubscribeKnown
@@ -138,9 +140,39 @@ Flickable {
             text: qsTr("All Songs")
             onClicked: Library.showArtistAllSongs()
         }
+
         TitleText {
             x: root.margin
-            Reveal.shown: !Library.loadingArtist
+            Reveal.shown: root.hasVideos
+            topPadding: Library.artistTopSongs.count > 0 ? 28 : 0
+            bottomPadding: 10
+            text: qsTr("Videos")
+            font.pixelSize: Appearance.fontSize.title
+            font.weight: Font.Bold
+        }
+
+        Repeater {
+            model: Library.artistVideos
+
+            SongRow {
+                x: root.margin
+                width: root.width - 2 * root.margin
+                songs: Library.artistVideos
+            }
+        }
+
+        TextButton {
+            x: root.margin
+            visible: root.hasVideos && Library.currentArtistHasAllVideos
+            variant: TextButton.Text
+            symbol: "playlist_play"
+            text: qsTr("All Videos")
+            onClicked: Library.showArtistAllVideos()
+        }
+
+        TitleText {
+            x: root.margin
+            Reveal.shown: !Library.loadingArtist && root.showAlbums
             topPadding: 28
             bottomPadding: 14
             text: qsTr("Albums & Singles")
@@ -150,7 +182,7 @@ Flickable {
 
         EmptyState {
             anchors.horizontalCenter: parent.horizontalCenter
-            Reveal.shown: !Library.loadingArtist && Library.artistAlbums.count === 0
+            Reveal.shown: !Library.loadingArtist && root.showAlbums && Library.artistAlbums.count === 0
             symbol: "album"
             title: qsTr("No Albums Found")
         }
