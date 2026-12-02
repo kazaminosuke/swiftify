@@ -83,7 +83,6 @@ Item {
             opacity: artworkBox.awaitingFlight ? 0 : 1
             source: root.artworkUrl
             circular: root.circular
-            cropNonSquare: root.circular
             intensity: 0.24
             glowRadius: 30
 
@@ -100,6 +99,7 @@ Item {
             source: root.artworkUrl
             fallbackKey: root.fallbackKey
             circular: root.circular
+            cropNonSquare: root.circular
         }
 
         Item {
