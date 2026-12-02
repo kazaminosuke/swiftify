@@ -69,6 +69,12 @@ find_package(Qt6 REQUIRED COMPONENTS QuickPrivate)
 qt_add_executable(bench_frames bench_frames.cpp FakeCore.h ViewRig.h)
 target_link_libraries(bench_frames PRIVATE swiftify_app swiftify_appplugin Qt6::Test Qt6::GuiPrivate Qt6::QuickPrivate)
 
+# Repeated playlist browsing and memory sampling use Linux /proc. Run manually.
+if(SWIFTIFY_IS_LINUX)
+    qt_add_executable(bench_playlists bench_playlists.cpp FakeCore.h ViewRig.h)
+    target_link_libraries(bench_playlists PRIVATE swiftify_app swiftify_appplugin Qt6::Test Qt6::GuiPrivate)
+endif()
+
 # every material symbol the qml names exists in the pinned font
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND AND SWIFTIFY_ICON_CODEPOINTS)

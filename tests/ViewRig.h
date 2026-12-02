@@ -80,15 +80,18 @@ struct ViewRig {
     QQmlEngine engine;
 
     static constexpr QSize kSize {1280, 780};
-    std::unique_ptr<QQuickRenderControl> control = std::make_unique<QQuickRenderControl>();
-    std::unique_ptr<QQuickWindow> window = std::make_unique<QQuickWindow>(control.get());
+    std::unique_ptr<QQuickRenderControl> control;
+    std::unique_ptr<QQuickWindow> window;
     std::unique_ptr<QRhiTexture> texture;
     std::unique_ptr<QRhiRenderBuffer> depthStencil;
     std::unique_ptr<QRhiTextureRenderTarget> target;
     std::unique_ptr<QRhiRenderPassDescriptor> pass;
     bool gpu = false;
 
-    explicit ViewRig(bool spotifyEnabled = true, bool youtubeMusic = false)
+    enum class RenderMode { OffscreenRhi, Window };
+
+    explicit ViewRig(bool spotifyEnabled = true, bool youtubeMusic = false,
+                     RenderMode mode = RenderMode::OffscreenRhi)
         : session(&core, &credentials, &network, &errors, nullptr, spotifyEnabled)
         , player(&core, &session, &settings, &errors, nullptr, youtubeMusic)
         , library(&session, &settings, &errors, nullptr, youtubeMusic)
@@ -100,8 +103,12 @@ struct ViewRig {
         engine.addImageProvider(QStringLiteral("art"), new ArtworkImageProvider);
         library.attachPlayer(&player);
         library.attachLocalFiles(&localFiles);
-        window->resize(kSize);
-        gpu = control->initialize() && attachTexture();
+        if (mode == RenderMode::OffscreenRhi) {
+            control = std::make_unique<QQuickRenderControl>();
+            window = std::make_unique<QQuickWindow>(control.get());
+            window->resize(kSize);
+            gpu = control->initialize() && attachTexture();
+        }
         if (!gpu) {
             window = std::make_unique<QQuickWindow>();
             control.reset();
