@@ -26,12 +26,15 @@ output=$(cd -- "$output" && pwd)
 export XDG_RUNTIME_DIR="$output/runtime"
 mkdir -- "$XDG_RUNTIME_DIR"
 unset DISPLAY WAYLAND_DISPLAY SWAYSOCK
-export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1
 export QT_QPA_PLATFORM=wayland QT_QUICK_BACKEND="${QT_QUICK_BACKEND-software}"
+# This is a visual test. Point PulseAudio at a private, absent socket to
+# avoid starting a sound server or connecting to the user's session.
+export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/no-pulse"
 
-printf '%s\n' 'xwayland disable' 'output HEADLESS-1 mode 960x600' 'default_border none' \
+printf '%s\n' 'xwayland disable' 'swaybg_command -' 'output HEADLESS-1 mode 960x600' 'default_border none' \
     'seat seat0 fallback true' >"$output/sway.conf"
-sway -c "$output/sway.conf" >"$output/sway.log" 2>&1 &
+WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1 \
+    sway -c "$output/sway.conf" >"$output/sway.log" 2>&1 &
 compositor=$!
 cleanup() {
     kill "$compositor" 2>/dev/null || true
@@ -54,6 +57,12 @@ wait_until() {
 export SWAYSOCK="$XDG_RUNTIME_DIR/sway-ipc.$(id -u).$compositor.sock" WAYLAND_DISPLAY=wayland-1
 wait_until test -S "$SWAYSOCK"
 wait_until test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+
+output_ready() {
+    swaymsg -t get_outputs -r | jq -e 'any(.[]; .name == "HEADLESS-1" and .active)' >/dev/null
+}
+
+wait_until output_ready
 bash "$probe_dir/launch.sh" "$output/client" "$@" &
 client=$!
 
