@@ -24,6 +24,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QDir>
+#include <QFile>
 #include <QNetworkAccessManager>
 #include <QTemporaryDir>
 #include <QUrlQuery>
@@ -113,6 +114,14 @@ private slots:
         QTRY_VERIFY(abandonedFinished);
         QTRY_VERIFY(!shared.isNull());
         QCOMPARE(shared.size(), QSize(64, 36));
+
+        // A small JPEG should stay within the encoded budget and remain
+        // available to a size that was never decoded while the file existed.
+        QVERIFY(QFile::remove(path));
+        QImage anotherSize;
+        cache.image(url, 96, [&](const QImage &image) { anotherSize = image; });
+        QTRY_VERIFY(!anotherSize.isNull());
+        QCOMPARE(anotherSize.size(), QSize(96, 54));
     }
 
     void fallbackIsStableAndVaried()

@@ -184,8 +184,11 @@ void ArtworkCache::pumpDownloads()
                 if (!info.isFile() || info.isSymLink() || info.size() > maxImageFileBytes) return QByteArray();
                 QFile file(path);
                 if (!file.open(QIODevice::ReadOnly)) return QByteArray();
-                auto data = file.read(maxImageFileBytes + 1);
-                return data.size() <= maxImageFileBytes ? data : QByteArray();
+                const qint64 length = file.size();
+                if (length <= 0 || length > maxImageFileBytes) return QByteArray();
+                // QIODevice reserves for the requested read, even on a short file.
+                auto data = file.read(length);
+                return data.size() == length && file.atEnd() ? data : QByteArray();
             }).then(this, [this, url](const QByteArray &data) { finishDownload(url, data); });
             continue;
         }
@@ -203,7 +206,7 @@ void ArtworkCache::pumpDownloads()
             const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             const bool usable = status >= 200 && status < 300 && reply->error() == QNetworkReply::NoError
                 && replyLimit(*reply, kMaxRemoteBytes) == ReplyLimit::None;
-            finishDownload(url, usable ? reply->read(kMaxRemoteBytes + 1) : QByteArray());
+            finishDownload(url, usable && wantsBytes(url) ? reply->read(reply->bytesAvailable()) : QByteArray());
         });
     }
 }
