@@ -9,7 +9,7 @@ import Swiftify.AlignmentLab
 ApplicationWindow {
     id: window
     required property Lab lab
-    property url audioFile
+    property url audioFile: lab.initialAudio
     property url referenceFile
     property var comparisonIds: []
     readonly property var selected: modelList.currentIndex >= 0
@@ -94,6 +94,25 @@ ApplicationWindow {
         nameFilters: format === "json" ? [qsTr("JSON (*.json)")] : [qsTr("Lyrics (*.lrc)")]
         defaultSuffix: format === "json" ? "json" : "lrc"
         onAccepted: window.lab.save(reportChooser.currentIndex, format, selectedFile)
+    }
+
+    Dialog {
+        id: applyResult
+        title: qsTr("Apply timed lyrics to Swiftify?")
+        modal: true
+        anchors.centerIn: parent
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onAccepted: {
+            if (window.lab.applyToSwiftify(reportChooser.currentIndex))
+                Qt.quit()
+        }
+
+        Label {
+            width: 390
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            text: qsTr("Replace the Swiftify lyrics saved for “%1” with this result?").arg(window.lab.trackTitle)
+        }
     }
 
     Dialog {
@@ -235,9 +254,26 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 Layout.fillWidth: true
                 Label { text: qsTr("Audio and lyrics"); font.pixelSize: 20 }
+                Label {
+                    Layout.fillWidth: true
+                    visible: window.lab.linked
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                    text: [window.lab.trackTitle, window.lab.trackArtist].filter(value => value.length > 0).join(" · ")
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: window.lab.linked && !window.audioFile.toString()
+                    wrapMode: Text.Wrap
+                    text: qsTr("Choose a local audio file of the same recording.")
+                }
                 RowLayout {
                     Layout.fillWidth: true
-                    Button { text: qsTr("Audio…"); onClicked: pickAudio.open(); enabled: !window.lab.busy }
+                    Button {
+                        text: qsTr("Audio…")
+                        onClicked: pickAudio.open()
+                        enabled: !window.lab.busy && !window.lab.initialAudio.toString()
+                    }
                     Label {
                         text: window.audioFile.toString()
                         Layout.fillWidth: true
@@ -251,8 +287,10 @@ ApplicationWindow {
                     clip: true
                     TextArea {
                         id: lyrics
+                        text: window.lab.initialLyrics
                         placeholderText: qsTr("Paste plain lyrics, one line per cue")
                         readOnly: window.lab.busy
+                        textFormat: TextEdit.PlainText
                         wrapMode: TextEdit.Wrap
                     }
                 }
@@ -302,6 +340,7 @@ ApplicationWindow {
                 Label {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
                     text: window.lab.error || window.lab.status
                     visible: text !== ""
                 }
@@ -346,6 +385,7 @@ ApplicationWindow {
                                 required property var modelData
                                 width: metrics.width
                                 wrapMode: Text.Wrap
+                                textFormat: Text.PlainText
                                 text: {
                                     const run = modelData
                                     const m = run.metrics
@@ -377,19 +417,40 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     Layout.fillWidth: true
                     ListView {
+                        id: cueList
                         anchors.fill: parent
                         clip: true
                         model: window.activeReport ? window.lab.cues(reportChooser.currentIndex, levelChooser.currentIndex) : []
                         ScrollBar.vertical: ScrollBar {}
                         delegate: ItemDelegate {
                             id: cue
+                            required property int index
                             required property var modelData
                             width: ListView.view.width
-                            text: qsTr("%1–%2 ms    %3").arg(modelData.start_ms).arg(modelData.end_ms).arg(modelData.text)
+                            highlighted: ListView.isCurrentItem
+                            Accessible.name: cueText.text
+                            onClicked: cueList.currentIndex = index
+                            contentItem: Label {
+                                id: cueText
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                text: qsTr("%1–%2 ms    %3").arg(cue.modelData.start_ms).arg(cue.modelData.end_ms).arg(cue.modelData.text)
+                            }
                         }
                     }
                 }
                 RowLayout {
+                    Button {
+                        text: window.lab.previewPlaying ? qsTr("Stop preview") : qsTr("Preview cue")
+                        visible: window.lab.previewAvailable
+                        enabled: window.lab.previewPlaying || (!!window.activeReport?.result && cueList.currentIndex >= 0 && !window.lab.busy)
+                        onClicked: {
+                            if (window.lab.previewPlaying)
+                                window.lab.stopPreview()
+                            else
+                                window.lab.playPreview(reportChooser.currentIndex, levelChooser.currentIndex, cueList.currentIndex)
+                        }
+                    }
                     ComboBox { id: formatChooser; model: ["LRC", "Enhanced LRC", "JSON"] }
                     Button {
                         text: qsTr("Export…")
@@ -398,6 +459,13 @@ ApplicationWindow {
                             saveResult.format = ["lrc", "enhanced_lrc", "json"][formatChooser.currentIndex]
                             saveResult.open()
                         }
+                    }
+                    Item { Layout.fillWidth: true }
+                    Button {
+                        text: qsTr("Apply to Swiftify…")
+                        visible: window.lab.linked
+                        enabled: !!window.activeReport?.result && !window.lab.busy
+                        onClicked: applyResult.open()
                     }
                 }
             }

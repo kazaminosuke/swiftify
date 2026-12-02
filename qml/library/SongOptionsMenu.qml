@@ -143,6 +143,21 @@ StyledMenu {
         symbol: "radio"
         onTriggered: Library.startRadio(root.song)
     }
+    StyledMenuItem {
+        visible: App.alignmentLabAvailable && Player.hasSong && root.song.uri === Player.currentSong.uri
+                 && (root.local || root.song.youtubeMusic)
+        height: visible ? implicitHeight : 0
+        text: qsTr("Open Alignment Lab…")
+        symbol: "science"
+        onTriggered: App.openAlignmentLab()
+    }
+    StyledMenuItem {
+        visible: Player.hasSong && root.song.uri === Player.currentSong.uri && Player.hasLocalLyrics
+        height: visible ? implicitHeight : 0
+        text: qsTr("Stop using this song's lyrics file")
+        symbol: "lyrics"
+        onTriggered: Player.detachLocalLyrics()
+    }
     StyledMenuSeparator {}
     StyledMenuItem {
         visible: !root.queueActions

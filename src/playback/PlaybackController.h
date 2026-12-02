@@ -86,6 +86,7 @@ class PlaybackController : public QObject {
     Q_PROPERTY(bool hasLyrics READ hasLyrics NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(bool lyricsSynchronized READ lyricsSynchronized NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(QString lyricsProvider READ lyricsProvider NOTIFY lyricsChanged FINAL)
+    Q_PROPERTY(bool lyricsOriginalVersion READ lyricsOriginalVersion NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(bool loadingLyrics READ isLoadingLyrics NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(QString lyricsMessage READ lyricsMessage NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(int activeLyricIndex READ activeLyricIndex NOTIFY activeLyricIndexChanged FINAL)
@@ -164,6 +165,8 @@ public:
     QString lyricsMessage() const { return m_lyricsMessage; }
     int activeLyricIndex() const { return m_activeLyricIndex; }
     int activeLyricWord() const { return m_activeLyricWord; }
+    bool lyricsOriginalVersion() const { return m_lyrics && m_lyrics->originalVersion; }
+    Q_INVOKABLE qreal lyricPlayheadMs() const;
     bool canEditLyrics() const;
     int lyricsDelayMs() const { return m_lyricsDelayMs; }
     void setLyricsDelayMs(int delayMs);
@@ -244,6 +247,9 @@ public:
     Q_INVOKABLE void detachLocalLyrics();
     bool canAttachLyrics() const;
     bool hasLocalLyrics() const;
+    QString alignmentLyricsText() const;
+    bool applyAlignmentLyrics(const Song &song, const QByteArray &ttml);
+    quint64 youtubeSessionGeneration() const { return m_youtubeSessionGeneration; }
     /// where a YouTube Music song's own lyrics are kept, as a stand-in music
     /// path whose sidecars (.lrc, .ttml, .swiftify.ttml) Lyrics reads
     static QString youtubeLyricsBase(const Song &song);
@@ -298,6 +304,17 @@ private:
     QCoro::Task<> runSeek(quint32 positionMs, CancelToken token);
     QCoro::Task<> restartAudioOutput(CancelToken token);
     QCoro::Task<> runLoadLyrics(Song song, CancelToken token);
+    struct YoutubeLyrics {
+        std::optional<Lyrics> lyrics;
+        int durationMs = 0;
+        bool fromExternal = false;
+    };
+    QCoro::Task<YoutubeLyrics> fetchYoutubeLyrics(Song song, int durationMs, QStringList providers,
+                                                  CancelToken token, bool useCurrentDuration);
+    QCoro::Task<> runPrefetchYoutubeLyrics(Song song, QString key, QStringList providers, CancelToken token);
+    void rememberYoutubeLyrics(const QString &key, const YoutubeLyrics &found);
+    void cancelLyricsPrefetch();
+    void prefetchNextLyrics();
     void cancelPlaybackRequest();
     void silenceWithdrawnPlayback();
     void handleEndOfTrack();
@@ -306,7 +323,7 @@ private:
     void stopIfAudioOutputStalled();
     bool isPlaybackAtEnd() const;
     void loadLyrics(const Song &song);
-    void clearLyrics();
+    void clearLyrics(bool loading = false);
     void updateActiveLyricLine();
     void sleepTimerTick();
     void updatePlaybackWorkers();
@@ -331,6 +348,7 @@ private:
     void savePlaybackState();
     void schedulePlaybackSave();
     bool isCurrent(const Song &song) const { return m_currentSong && m_currentSong->isSameInstance(song); }
+    static QString managedLocalLyricsBase(const Song &song);
     void setCurrentSong(const std::optional<Song> &song, quint32 crossfadeMs = 0);
     void setPlaying(bool playing);
     void setLoading(bool loading);
@@ -409,6 +427,8 @@ private:
     LyricsModel *m_lyricsModel;
     std::optional<Lyrics> m_lyrics;
     TaskSlot m_lyricsRequest;
+    TaskSlot m_lyricsPrefetchRequest;
+    QString m_lyricsPrefetchKey;
     bool m_loadingLyrics = false;
     QString m_lyricsMessage;
     int m_activeLyricIndex = -1;
@@ -425,14 +445,14 @@ private:
     double m_volumeBeforeSleepTimer = -1;
     SleepFade m_sleepFade = SleepFade::None;
 
-    QHash<QString, Lyrics> m_lyricsCache;
-    QSet<QString> m_lyricsExternalCache;
+    QHash<QString, YoutubeLyrics> m_lyricsCache;
     void invalidateLyricsCache(const QString &uri);
     void updateYoutubeHistoryTimer();
     void triggerYoutubeHistoryReport();
     QCoro::Task<> runRecordYoutubeHistory(Song song, quint64 playSerial);
 
     bool m_youtubeSignedIn = false;
+    quint64 m_youtubeSessionGeneration = 0;
     quint64 m_playInstanceSerial = 0;
     bool m_youtubeHistoryRecorded = false;
     bool m_youtubeHistoryInFlight = false;

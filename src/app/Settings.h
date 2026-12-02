@@ -52,6 +52,7 @@ class Settings : public QObject {
     Q_PROPERTY(int streamingQuality READ streamingQuality WRITE setStreamingQuality NOTIFY streamingQualityChanged FINAL)
     Q_PROPERTY(bool normalizeVolume READ normalizeVolume WRITE setNormalizeVolume NOTIFY normalizeVolumeChanged FINAL)
     Q_PROPERTY(bool externalLyricsEnabled READ externalLyricsEnabled WRITE setExternalLyricsEnabled NOTIFY externalLyricsEnabledChanged FINAL)
+    Q_PROPERTY(bool smoothLyrics READ smoothLyrics WRITE setSmoothLyrics NOTIFY smoothLyricsChanged FINAL)
     /// compatibility toggle for legacy callers/tests
     Q_PROPERTY(bool externalLyricsSecondary READ externalLyricsSecondary WRITE setExternalLyricsSecondary NOTIFY externalLyricsSecondaryChanged FINAL)
     Q_PROPERTY(QStringList externalLyricsOrder READ externalLyricsOrder WRITE setExternalLyricsOrder NOTIFY externalLyricsProvidersChanged FINAL)
@@ -162,6 +163,8 @@ public:
     void setNormalizeVolume(bool value);
     bool externalLyricsEnabled() const { return m_externalLyricsEnabled; }
     void setExternalLyricsEnabled(bool value);
+    bool smoothLyrics() const { return m_smoothLyrics; }
+    void setSmoothLyrics(bool value);
     bool externalLyricsSecondary() const { return m_externalLyricsSecondary; }
     void setExternalLyricsSecondary(bool value);
     QStringList externalLyricsOrder() const { return m_externalLyricsOrder; }
@@ -278,6 +281,7 @@ signals:
     void streamingQualityChanged();
     void normalizeVolumeChanged();
     void externalLyricsEnabledChanged();
+    void smoothLyricsChanged();
     void externalLyricsSecondaryChanged();
     void externalLyricsProvidersChanged();
     void youtubeAudioQualityChanged();
@@ -332,6 +336,7 @@ private:
     int m_streamingQuality = 160;
     bool m_normalizeVolume = false;
     bool m_externalLyricsEnabled = false;
+    bool m_smoothLyrics = true;
     bool m_externalLyricsSecondary = true;
     QStringList m_externalLyricsOrder;
     QStringList m_externalLyricsEnabledProviders;

@@ -72,9 +72,12 @@ echo "output  $STAGE"
 cmake -S "$SOURCE" -B "$BUILD" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DENABLE_SPOTIFY=OFF \
+    -DSWIFTIFY_WITH_ALIGNMENT_LAB=ON \
     -DBUILD_TESTING=OFF \
     -DCMAKE_INSTALL_PREFIX=/usr
-CARGO_BUILD_JOBS="$JOBS" nice cmake --build "$BUILD" --parallel "$JOBS"
+# Corrosion runs Cargo as one Ninja job. Keep that job within the same budget
+# while Ninja compiles independent C++ and QML sources.
+CARGO_BUILD_JOBS=1 nice cmake --build "$BUILD" --parallel "$JOBS"
 
 mkdir -p "$OUT"
 rm -rf "$STAGE.tmp"

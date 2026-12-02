@@ -152,6 +152,7 @@ void Settings::load()
     }
     m_normalizeVolume = stored<bool>(m_store, "normalizeVolume", m_normalizeVolume);
     m_externalLyricsEnabled = stored<bool>(m_store, "externalLyricsEnabled", m_externalLyricsEnabled);
+    m_smoothLyrics = stored<bool>(m_store, "smoothLyrics", m_smoothLyrics);
     m_externalLyricsSecondary = stored<bool>(m_store, "externalLyricsSecondary", m_externalLyricsSecondary);
     {
         const QStringList all = allExternalLyricsProviders();
@@ -412,6 +413,14 @@ QStringList Settings::defaultExternalLyricsProviders()
         QStringLiteral("qqmusic"),
         QStringLiteral("kugou"),
     };
+}
+
+void Settings::setSmoothLyrics(bool value)
+{
+    if (m_smoothLyrics == value) return;
+    m_smoothLyrics = value;
+    m_store.setValue(QStringLiteral("smoothLyrics"), value);
+    emit smoothLyricsChanged();
 }
 
 void Settings::setExternalLyricsSecondary(bool value)

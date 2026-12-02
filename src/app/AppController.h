@@ -24,6 +24,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QPointF>
+#include <QProcess>
 #include <QTimer>
 #include <QtQml/qqmlregistration.h>
 
@@ -62,6 +63,7 @@ class AppController : public QObject {
     Q_PROPERTY(bool quitting READ isQuitting NOTIFY quittingChanged FINAL)
     /// the clock what turns with the music follows (UiState sets its speed)
     Q_PROPERTY(swiftify::AmbientClock *spinClock READ spinClock CONSTANT FINAL)
+    Q_PROPERTY(bool alignmentLabAvailable READ alignmentLabAvailable CONSTANT FINAL)
 
 public:
     /// no default argument: qml builds a singleton with a default constructor
@@ -118,6 +120,8 @@ public:
     Q_INVOKABLE void copyToClipboard(const QString &text) const;
     Q_INVOKABLE void openUrl(const QString &url) const;
     Q_INVOKABLE void setNativeTitleBar(QObject *target, bool enabled) const;
+    bool alignmentLabAvailable() const;
+    Q_INVOKABLE void openAlignmentLab();
 
 signals:
     void raiseRequested();
@@ -138,11 +142,13 @@ private:
     void writeCensus(const QString &path) const;
     void collect();
     void releaseMemory();
+    void stopAlignmentLab();
 
     bool m_trayAvailable = false;
     QPointer<QJSEngine> m_engine;
     QTimer m_trim;
     QTimer m_pointerRest;
+    QPointer<QProcess> m_alignmentLab;
     QPointF m_pointer;
     bool m_pointerResting = false;
     bool m_quitting = false;

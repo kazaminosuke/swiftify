@@ -16,6 +16,11 @@ qt_add_qml_module(alignment-lab
     QML_FILES gui/Main.qml
 )
 
+find_package(Qt6 6.8 QUIET COMPONENTS LinguistTools)
+if(TARGET Qt6::lrelease)
+    qt_add_translations(alignment-lab TS_FILES translations/alignment-lab_ja.ts)
+endif()
+
 add_custom_target(alignment-lab-backend ALL
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:alignment-lab>/alignment_lab"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different

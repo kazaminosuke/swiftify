@@ -19,7 +19,6 @@
 #pragma once
 
 #include <QAbstractListModel>
-#include <QColor>
 #include <QString>
 #include <QtQml/qqmlregistration.h>
 
@@ -39,6 +38,7 @@ struct LyricLine {
     quint32 endTimeMs = 0;
     QString words;
     QList<LyricWord> timings;
+    bool hasKnownEnd = false;
 };
 
 /// spotify's color-lyrics, as the core returns them (SpotifyLyrics.swift)
@@ -47,6 +47,7 @@ struct Lyrics {
     QString provider;
     bool synchronized = false;
     QList<LyricLine> lines;
+    bool originalVersion = false;
 
     static std::optional<Lyrics> fromJson(const QByteArray &json);
     static std::optional<Lyrics> fromYoutubeMusic(const QByteArray &json);
@@ -57,6 +58,7 @@ struct Lyrics {
     static QString editedPath(const QString &musicPath);
     QByteArray toTtml() const;
     bool editLine(int index, quint32 start, const QString &text);
+    void addInstrumentalGaps(quint32 durationMs);
     /// A timed sidecar with the same base name as the recording.
     static std::optional<Lyrics> besideFile(const QString &musicPath);
     /// the line playing at `positionMs`, by binary search. -1 before the first
@@ -88,9 +90,7 @@ public:
 
     int count() const { return int(m_lines.size()); }
     void setLines(const QList<LyricLine> &lines);
-    Q_INVOKABLE QString highlightedWords(int row, int word) const;
-    Q_INVOKABLE QString styledWords(int row, int positionMs, const QColor &sung, const QColor &upcoming) const;
-    quint32 startTimeMs(int row) const { return row >= 0 && row < m_lines.size() ? m_lines.at(row).startTimeMs : 0; }
+    const LyricLine *lineAt(int row) const { return row >= 0 && row < m_lines.size() ? &m_lines.at(row) : nullptr; }
 
 signals:
     void countChanged();

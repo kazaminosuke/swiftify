@@ -370,7 +370,6 @@ Item {
 
             ContentSection {
                 id: lyricsSection
-                visible: Library.youtubeMusic
                 title: qsTr("Lyrics")
                 symbol: "lyrics"
 
@@ -390,15 +389,28 @@ Item {
                     followlyrics: { label: "FollowLyrics", wordSync: false }
                 })
 
+                ConfigSelection {
+                    objectName: "lyricsDisplayMode"
+                    text: qsTr("Highlighting")
+                    stackWhenNarrow: true
+                    currentIndex: Settings.smoothLyrics ? 0 : 1
+                    segments: [
+                        Segment { text: qsTr("Karaoke") },
+                        Segment { text: qsTr("Whole line") }
+                    ]
+                    onActivated: (index) => Settings.smoothLyrics = index === 0
+                }
+
                 ConfigSwitch {
                     objectName: "externalLyricsMasterSwitch"
+                    visible: Library.youtubeMusic
                     text: qsTr("Use external lyrics sources")
                     checked: Settings.externalLyricsEnabled
                     onToggledTo: (checked) => Settings.externalLyricsEnabled = checked
                 }
 
                 Repeater {
-                    model: Settings.externalLyricsOrder
+                    model: Library.youtubeMusic ? Settings.externalLyricsOrder : []
 
                     Item {
                         id: providerRow
@@ -483,6 +495,7 @@ Item {
                 }
 
                 Item {
+                    visible: Library.youtubeMusic
                     width: parent.width
                     height: 44
 
@@ -498,7 +511,8 @@ Item {
                 }
 
                 NoteText {
-                    text: qsTr("When YouTube Music has no synced lyrics, enabled providers are queried in priority order using the song title, artist, album, and duration. Results are verified to avoid wrong versions.")
+                    visible: Library.youtubeMusic
+                    text: qsTr("When YouTube Music has no synced lyrics, enabled sources can receive the song title, artist, album, and duration. Swiftify searches several at a time and checks the match and timing quality.")
                 }
             }
 

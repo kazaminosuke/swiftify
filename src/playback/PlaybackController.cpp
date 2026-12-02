@@ -138,9 +138,12 @@ PlaybackController::PlaybackController(PlaybackCore *core, SpotifySession *sessi
     connect(m_settings, &Settings::trackListVisualizerChanged, this, updateVisualizers);
     connect(m_settings, &Settings::immersiveVisualizerChanged, this, updateVisualizers);
     const auto reloadExternalLyrics = [this] {
+        cancelLyricsPrefetch();
         if (m_currentSong && m_currentSong->isYoutubeMusic() && !hasLocalLyrics()
             && (!m_lyrics || !m_lyrics->synchronized || m_lyricsFromExternal)) {
             loadLyrics(*m_currentSong);
+        } else {
+            prefetchNextLyrics();
         }
     };
     connect(m_settings, &Settings::externalLyricsEnabledChanged, this, reloadExternalLyrics);
@@ -181,6 +184,7 @@ PlaybackController::~PlaybackController()
     m_playbackRequest.cancel();
     m_seekRequest.cancel();
     m_lyricsRequest.cancel();
+    cancelLyricsPrefetch();
     if (s_instance == this) {
         s_instance = nullptr;
     }
@@ -292,7 +296,8 @@ void PlaybackController::adoptRemoteSong(const Song &song)
     m_ytHeardElapsed.invalidate();
     m_ytHistoryTimer.stop();
     m_lyricsCache.clear();
-    m_lyricsExternalCache.clear();
+    m_lyricsRequest.cancel();
+    clearLyrics(true);
     m_resumeQueueAtTail = false;
     m_queue = {song};
     m_shuffledQueue = {song};
@@ -371,6 +376,8 @@ void PlaybackController::setPlaying(bool playing)
     updateYoutubeHistoryTimer();
     if (m_playing) {
         preloadNextTrack();
+    } else {
+        cancelLyricsPrefetch();
     }
 }
 
@@ -388,6 +395,7 @@ void PlaybackController::setLivePosition(quint32 positionMs)
     const bool couldRestart = m_livePositionMs > kRestartThresholdMs;
     const bool liveChanged = m_livePositionMs != positionMs;
     m_livePositionMs = positionMs;
+    updateActiveLyricLine();
     if (liveChanged) {
         emit livePositionChanged();
     }
@@ -400,7 +408,6 @@ void PlaybackController::setLivePosition(quint32 positionMs)
     if (couldRestart != (positionMs > kRestartThresholdMs)) {
         emit queueChanged();
     }
-    updateActiveLyricLine();
 }
 
 void PlaybackController::setDuration(quint32 durationMs)
@@ -602,6 +609,7 @@ void PlaybackController::preloadNextTrack()
             m_youtubePreload = uri;
             m_core->preloadYoutubeTrack(uri);
         }
+        prefetchNextLyrics();
         return;
     }
     if (!m_playing || !m_currentSong || m_currentSong->isLocalFile()
@@ -907,6 +915,10 @@ void PlaybackController::startPlayback(const Song &song, bool recordHistory, boo
     // the same occurrence loaded again (a retry, a reload after a lost device)
     // keeps the lyrics it already has
     const bool sameOccurrence = m_currentSong && m_currentSong->isSameInstance(song) && (m_lyrics || m_loadingLyrics);
+    if (!sameOccurrence) {
+        m_lyricsRequest.cancel();
+        clearLyrics(true);
+    }
     setCurrentSong(song, crossfadeDurationMs);
     setPlaying(false);
     setLoading(true);
@@ -1068,6 +1080,10 @@ QCoro::Task<> PlaybackController::runStartPlayback(Song song, CancelToken token,
         setStatus(QStringLiteral("Playing"));
         m_playbackNeedsLoad = false;
         m_resumePositionMs = 0;
+        if (song.isLocalFile() || song.isYoutubeMusic()) {
+            const auto clock = m_core->playbackClock();
+            if (clock.local) syncPositionAndDuration(clock);
+        }
         setLoading(false);
         setPlaying(true);
         if (fromSearch) {
@@ -1092,6 +1108,7 @@ void PlaybackController::togglePlayback()
 
 void PlaybackController::pause()
 {
+    const bool sampleAfterPause = m_playing && m_localClock && !m_playbackNeedsLoad;
     m_resumeQueueAtTail = false;
     if (m_networkRetryTimer.isActive()) {
         m_networkRetryTimer.stop();
@@ -1113,6 +1130,10 @@ void PlaybackController::pause()
     syncMediaSession();
     try {
         m_core->pause();
+        if (sampleAfterPause) {
+            const auto clock = m_core->playbackClock();
+            if (clock.local && clock.revision == m_clockRevision) syncPositionAndDuration(clock);
+        }
     } catch (const SpotifyError &error) {
         qCInfo(lcPlayer).noquote() << "pausing playback:" << error.message();
     }
@@ -1490,6 +1511,7 @@ void PlaybackController::cycleRepeatMode()
     }
     emit repeatModeChanged();
     emit queueChanged();
+    preloadNextTrack();
     syncMediaSession();
 }
 
@@ -1692,135 +1714,167 @@ void PlaybackController::handleEndOfTrack()
 
 // --- lyrics -------------------------------------------------------------------------
 
-void PlaybackController::clearLyrics()
+void PlaybackController::clearLyrics(bool loading)
 {
+    if (!m_lyrics && m_lyricsMessage.isEmpty() && m_loadingLyrics == loading) return;
     m_lyrics.reset();
     m_lyricsFromExternal = false;
     m_lyricsAwaitingDuration = false;
-    m_lyricsModel->setLines({});
     m_lyricsMessage.clear();
-    m_loadingLyrics = false;
-    emit lyricsChanged();
+    m_loadingLyrics = loading;
+    m_lyricsModel->setLines({});
     updateActiveLyricLine();
+    emit lyricsChanged();
 }
 
 void PlaybackController::loadLyrics(const Song &song)
 {
+    cancelLyricsPrefetch();
     const CancelToken token = m_lyricsRequest.renew();
-    m_lyrics.reset();
-    m_lyricsFromExternal = false;
-    m_lyricsAwaitingDuration = false;
-    m_lyricsModel->setLines({});
-    m_lyricsMessage.clear();
-    m_loadingLyrics = true;
-    emit lyricsChanged();
-    updateActiveLyricLine();
+    clearLyrics(true);
     detach(runLoadLyrics(song, token));
+}
+
+QCoro::Task<PlaybackController::YoutubeLyrics> PlaybackController::fetchYoutubeLyrics(
+    Song song, int durationMs, QStringList providers, CancelToken token, bool useCurrentDuration)
+{
+    YoutubeLyrics found;
+    const QString id = song.spotifyId();
+    try {
+        const QJsonObject query{{QStringLiteral("operation"), QStringLiteral("lyrics")},
+                                {QStringLiteral("id"), id}};
+        const QString response = co_await m_core->youtubeRequest(
+            QString::fromUtf8(QJsonDocument(query).toJson(QJsonDocument::Compact)), token);
+        throwIfCancelled(token);
+        found.lyrics = Lyrics::fromYoutubeMusic(response.toUtf8());
+    } catch (const SpotifyError &) {
+    }
+    throwIfCancelled(token);
+    found.durationMs = durationMs > 0 || !useCurrentDuration ? durationMs : int(m_durationMs);
+    if (!providers.isEmpty() && (!found.lyrics || !found.lyrics->synchronized)
+        && !song.name.trimmed().isEmpty() && !song.artists.trimmed().isEmpty()
+        && (found.durationMs > 0 || !id.isEmpty())) {
+        QJsonObject fallback{{QStringLiteral("operation"), QStringLiteral("fallback_lyrics")},
+                             {QStringLiteral("title"), song.name},
+                             {QStringLiteral("artist"), song.artists},
+                             {QStringLiteral("album"), song.albumName},
+                             {QStringLiteral("durationMs"), found.durationMs},
+                             {QStringLiteral("providers"), QJsonArray::fromStringList(providers)}};
+        if (!id.isEmpty()) fallback.insert(QStringLiteral("videoId"), id);
+        try {
+            const QString alternate = co_await m_core->youtubeRequest(
+                QString::fromUtf8(QJsonDocument(fallback).toJson(QJsonDocument::Compact)), token);
+            throwIfCancelled(token);
+            if (auto parsed = Lyrics::fromLrclib(alternate.toUtf8(), found.durationMs);
+                parsed && (!found.lyrics || parsed->synchronized)) {
+                found.lyrics = std::move(parsed);
+                found.fromExternal = true;
+            }
+        } catch (const SpotifyError &) {
+        }
+    }
+    throwIfCancelled(token);
+    co_return found;
+}
+
+void PlaybackController::rememberYoutubeLyrics(const QString &key, const YoutubeLyrics &found)
+{
+    if (!found.lyrics || found.lyrics->lines.isEmpty()) return;
+    if (m_lyricsCache.size() >= 64) m_lyricsCache.erase(m_lyricsCache.begin());
+    m_lyricsCache.insert(key, found);
+}
+
+void PlaybackController::cancelLyricsPrefetch()
+{
+    m_lyricsPrefetchKey.clear();
+    m_lyricsPrefetchRequest.cancel();
+}
+
+void PlaybackController::prefetchNextLyrics()
+{
+    const auto next = m_repeatMode == RepeatMode::One ? std::nullopt : upcomingSong();
+    const bool eligible = m_playing && !m_loadingLyrics && m_currentSong && m_currentSong->isYoutubeMusic()
+        && next && next->isYoutubeMusic() && next->uri != m_currentSong->uri && next->durationMs > 0
+        && m_settings->externalLyricsEnabled();
+    const auto providers = eligible ? m_settings->activeExternalLyricsProviders() : QStringList{};
+    if (providers.isEmpty()) {
+        cancelLyricsPrefetch();
+        return;
+    }
+    const QString key = lyricsCacheKey(*next, true, providers, next->durationMs);
+    if (key == m_lyricsPrefetchKey) return;
+    cancelLyricsPrefetch();
+    m_lyricsPrefetchKey = key;
+    if (m_lyricsCache.contains(key) || Lyrics::besideFile(youtubeLyricsBase(*next))) return;
+    detach(runPrefetchYoutubeLyrics(*next, key, providers, m_lyricsPrefetchRequest.renew()));
+}
+
+QCoro::Task<> PlaybackController::runPrefetchYoutubeLyrics(Song song, QString key, QStringList providers, CancelToken token)
+{
+    const int duration = song.durationMs;
+    try {
+        const auto found = co_await fetchYoutubeLyrics(
+            std::move(song), duration, std::move(providers), token, false);
+        if (!isCancelled(token)) rememberYoutubeLyrics(key, found);
+    } catch (const Cancelled &) {
+        if (isCancelled(token)) co_return;
+    }
+    m_lyricsPrefetchRequest.finish(token);
 }
 
 QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
 {
-    std::optional<Lyrics> lyrics;
-    bool fromExternal = false;
+    YoutubeLyrics found;
     const bool externalEnabled = m_settings->externalLyricsEnabled();
-    const QStringList activeProviders = m_settings->activeExternalLyricsProviders();
-    const int effectiveDurationMs = song.durationMs > 0 ? song.durationMs : int(m_durationMs);
-    const QString cacheKey = lyricsCacheKey(song, externalEnabled, activeProviders, effectiveDurationMs);
+    const QStringList providers = externalEnabled ? m_settings->activeExternalLyricsProviders() : QStringList{};
+    const int duration = song.durationMs > 0 ? song.durationMs : int(m_durationMs);
     if (song.uri == QLatin1StringView(kLoadingTestUri)) {
-        // nothing to ask anyone for
+        // Nothing to ask anyone for.
     } else if (song.isLocalFile()) {
-        // spotify has nothing for a file of the person's own; a .lrc kept
-        // beside it does
-        lyrics = Lyrics::besideFile(song.localPath());
-    } else if (song.isYoutubeMusic() && (lyrics = Lyrics::besideFile(youtubeLyricsBase(song)))) {
-        // the person's own file for this song comes before every provider
-    } else if (song.isYoutubeMusic() && m_lyricsCache.contains(cacheKey)) {
-        lyrics = m_lyricsCache.value(cacheKey);
-        fromExternal = m_lyricsExternalCache.contains(cacheKey);
-    } else {
-        if (song.isYoutubeMusic()) {
-            try {
-                const QJsonObject query{{QStringLiteral("operation"), QStringLiteral("lyrics")},
-                                        {QStringLiteral("id"), song.spotifyId()}};
-                const QString response = co_await m_core->youtubeRequest(
-                    QString::fromUtf8(QJsonDocument(query).toJson(QJsonDocument::Compact)));
+        found.lyrics = Lyrics::besideFile(managedLocalLyricsBase(song));
+        if (!found.lyrics) found.lyrics = Lyrics::besideFile(song.localPath());
+    } else if (song.isYoutubeMusic()) {
+        found.lyrics = Lyrics::besideFile(youtubeLyricsBase(song));
+        if (!found.lyrics) {
+            const QString key = lyricsCacheKey(song, externalEnabled, providers, duration);
+            if (const auto cached = m_lyricsCache.constFind(key); cached != m_lyricsCache.cend()) {
+                found = *cached;
+            } else {
+                try {
+                    found = co_await fetchYoutubeLyrics(song, duration, providers, token, true);
+                } catch (const Cancelled &) {
+                    if (isCancelled(token) || !isCurrent(song)) co_return;
+                }
                 if (isCancelled(token) || !isCurrent(song)) co_return;
-                lyrics = Lyrics::fromYoutubeMusic(response.toUtf8());
-            } catch (const Cancelled &) {
-                co_return;
-            } catch (const SpotifyError &) {
+                rememberYoutubeLyrics(lyricsCacheKey(song, externalEnabled, providers, found.durationMs), found);
             }
-            const int lookupDurationMs = effectiveDurationMs > 0 ? effectiveDurationMs : int(m_durationMs);
-            if (externalEnabled && !activeProviders.isEmpty() && (!lyrics || !lyrics->synchronized)
-                && !song.name.trimmed().isEmpty() && !song.artists.trimmed().isEmpty()) {
-                if (lookupDurationMs > 0 || !song.spotifyId().isEmpty()) {
-                    try {
-                        QJsonArray providers;
-                        for (const QString &providerId : activeProviders) {
-                            providers.append(providerId);
-                        }
-                        QJsonObject fallback{{QStringLiteral("operation"), QStringLiteral("fallback_lyrics")},
-                                             {QStringLiteral("title"), song.name},
-                                             {QStringLiteral("artist"), song.artists},
-                                             {QStringLiteral("album"), song.albumName},
-                                             {QStringLiteral("durationMs"), lookupDurationMs},
-                                             {QStringLiteral("providers"), providers}};
-                        if (!song.spotifyId().isEmpty()) {
-                            fallback.insert(QStringLiteral("videoId"), song.spotifyId());
-                        }
-                        const QString alternate = co_await m_core->youtubeRequest(
-                            QString::fromUtf8(QJsonDocument(fallback).toJson(QJsonDocument::Compact)));
-                        if (isCancelled(token) || !isCurrent(song)) co_return;
-                        if (auto parsed = Lyrics::fromLrclib(alternate.toUtf8(), lookupDurationMs);
-                            parsed && (!lyrics || parsed->synchronized)) {
-                            lyrics = std::move(parsed);
-                            fromExternal = true;
-                        }
-                    } catch (const Cancelled &) {
-                        co_return;
-                    } catch (const SpotifyError &) {
-                    }
-                }
-                if (lookupDurationMs == 0 && (!lyrics || !lyrics->synchronized)) {
-                    m_lyricsAwaitingDuration = true;
-                }
-            }
-            if (lyrics && !lyrics->lines.isEmpty()) {
-                if (m_lyricsCache.size() >= 64) {
-                    m_lyricsCache.clear();
-                    m_lyricsExternalCache.clear();
-                }
-                const QString finalKey = lyricsCacheKey(song, externalEnabled, activeProviders, lookupDurationMs);
-                m_lyricsCache.insert(finalKey, *lyrics);
-                if (fromExternal) {
-                    m_lyricsExternalCache.insert(finalKey);
-                } else {
-                    m_lyricsExternalCache.remove(finalKey);
-                }
-            }
-        } else {
-            try {
-                lyrics = Lyrics::fromJson((co_await m_core->lyricsJson(song.uri)).toUtf8());
-            } catch (const Cancelled &) {
-                co_return;
-            } catch (const SpotifyError &) {
-            }
+            m_lyricsAwaitingDuration = found.durationMs <= 0 && !providers.isEmpty()
+                && (!found.lyrics || !found.lyrics->synchronized);
+        }
+    } else {
+        try {
+            found.lyrics = Lyrics::fromJson((co_await m_core->lyricsJson(song.uri)).toUtf8());
+        } catch (const Cancelled &) {
+            if (isCancelled(token) || !isCurrent(song)) co_return;
+        } catch (const SpotifyError &) {
         }
     }
     if (isCancelled(token) || !isCurrent(song)) {
         co_return;
     }
     m_loadingLyrics = false;
-    m_lyricsFromExternal = fromExternal;
-    if (lyrics) {
-        m_lyrics = std::move(lyrics);
+    m_lyricsFromExternal = found.fromExternal;
+    if (found.lyrics) {
+        m_lyrics = std::move(found.lyrics);
+        if (found.fromExternal) m_lyrics->addInstrumentalGaps(quint32(std::max(found.durationMs, 0)));
         m_lyricsModel->setLines(m_lyrics->lines);
     } else {
         m_lyricsMessage = kCatchphrase;
     }
     m_lyricsRequest.finish(token);
-    emit lyricsChanged();
     updateActiveLyricLine();
+    emit lyricsChanged();
+    prefetchNextLyrics();
 }
 
 void PlaybackController::invalidateLyricsCache(const QString &uri)
@@ -1828,7 +1882,6 @@ void PlaybackController::invalidateLyricsCache(const QString &uri)
     const QString prefix = uri + QLatin1Char('|');
     for (auto it = m_lyricsCache.begin(); it != m_lyricsCache.end();) {
         if (it.key().startsWith(prefix)) {
-            m_lyricsExternalCache.remove(it.key());
             it = m_lyricsCache.erase(it);
         } else {
             ++it;
@@ -1879,6 +1932,19 @@ void PlaybackController::updateActiveLyricLine()
     }
 }
 
+qreal PlaybackController::lyricPlayheadMs() const
+{
+    // Detailed lyrics use the audible clock at the display cadence. This
+    // path has no extra timer and stops during a seek, while paused and when hidden.
+    if (m_playing && m_localClock && !m_loading && !m_seekRequest.isRunning()) {
+        const auto clock = m_core->playbackClock();
+        if (clock.local && clock.revision == m_clockRevision) {
+            return qreal(clock.positionMs) - m_lyricsDelayMs;
+        }
+    }
+    return qreal(m_livePositionMs) - m_lyricsDelayMs;
+}
+
 bool PlaybackController::canEditLyrics() const
 {
     return m_currentSong && (m_currentSong->isLocalFile() || m_currentSong->isYoutubeMusic())
@@ -1906,7 +1972,11 @@ bool PlaybackController::canAttachLyrics() const
 
 bool PlaybackController::hasLocalLyrics() const
 {
-    if (!m_currentSong || !m_currentSong->isYoutubeMusic()) return false;
+    if (!m_currentSong) return false;
+    if (m_currentSong->isLocalFile()) {
+        const auto base = managedLocalLyricsBase(*m_currentSong);
+        return !base.isEmpty() && QFileInfo::exists(Lyrics::editedPath(base));
+    }
     const QString base = youtubeLyricsBase(*m_currentSong);
     if (base.isEmpty()) return false;
     const QFileInfo info(base);
@@ -1930,23 +2000,26 @@ bool PlaybackController::attachLyricsFile(const QUrl &file)
     const QByteArray data = input.read(limit + 1);
     const bool ttml = source.endsWith(QLatin1StringView(".ttml"), Qt::CaseInsensitive)
         || source.endsWith(QLatin1StringView(".xml"), Qt::CaseInsensitive);
-    const QString text = QString::fromUtf8(data);
+    const QString text = data.size() <= limit ? QString::fromUtf8(data) : QString();
     const auto parsed = ttml ? Lyrics::fromTtml(text) : Lyrics::fromLrc(text);
     if (!parsed || parsed->lines.isEmpty()) {
         reportError(QStringLiteral("Attaching lyrics"), tr("That file has no lyrics Swiftify can read (LRC or TTML)."));
         return false;
     }
     const QString base = youtubeLyricsBase(*m_currentSong);
+    if (base.isEmpty()) return false;
     const QFileInfo info(base);
     QDir().mkpath(info.absolutePath());
-    // one file per song: the new one replaces any earlier file or edit
-    for (const char *suffix : {".swiftify.ttml", ".lrc", ".ttml"}) {
-        QFile::remove(info.dir().filePath(info.completeBaseName() + QLatin1StringView(suffix)));
-    }
-    QSaveFile output(info.dir().filePath(info.completeBaseName() + (ttml ? QStringLiteral(".ttml") : QStringLiteral(".lrc"))));
+    const QString destination = info.dir().filePath(info.completeBaseName() + (ttml ? QStringLiteral(".ttml") : QStringLiteral(".lrc")));
+    QSaveFile output(destination);
     if (!output.open(QIODevice::WriteOnly) || output.write(data) != data.size() || !output.commit()) {
         reportError(QStringLiteral("Attaching lyrics"), tr("The lyrics file could not be saved."));
         return false;
+    }
+    // Preserve the previous lyrics until their replacement has been written.
+    for (const char *suffix : {".swiftify.ttml", ".lrc", ".ttml"}) {
+        const QString other = info.dir().filePath(info.completeBaseName() + QLatin1StringView(suffix));
+        if (other != destination) QFile::remove(other);
     }
     invalidateLyricsCache(m_currentSong->uri);
     loadLyrics(*m_currentSong);
@@ -1955,7 +2028,15 @@ bool PlaybackController::attachLyricsFile(const QUrl &file)
 
 void PlaybackController::detachLocalLyrics()
 {
-    if (!m_currentSong || !m_currentSong->isYoutubeMusic()) return;
+    if (!m_currentSong) return;
+    if (m_currentSong->isLocalFile()) {
+        const auto base = managedLocalLyricsBase(*m_currentSong);
+        if (!base.isEmpty()) {
+            QFile::remove(Lyrics::editedPath(base));
+            loadLyrics(*m_currentSong);
+        }
+        return;
+    }
     const QString base = youtubeLyricsBase(*m_currentSong);
     if (base.isEmpty()) return;
     const QFileInfo info(base);
@@ -1991,7 +2072,7 @@ bool PlaybackController::saveLyricLine(int index, QString timeMs, QString text)
 
     const QByteArray document = edited.toTtml();
     const QString musicPath = m_currentSong->isYoutubeMusic() ? youtubeLyricsBase(*m_currentSong)
-                                                              : m_currentSong->localPath();
+        : hasLocalLyrics() ? managedLocalLyricsBase(*m_currentSong) : m_currentSong->localPath();
     if (musicPath.isEmpty()) return false;
     QDir().mkpath(QFileInfo(musicPath).absolutePath());
     QSaveFile file(Lyrics::editedPath(musicPath));
@@ -2211,6 +2292,9 @@ QCoro::Task<> PlaybackController::runRecordYoutubeHistory(Song song, quint64 pla
 
 void PlaybackController::youtubeSessionChanged(bool explicitChange)
 {
+    ++m_youtubeSessionGeneration;
+    cancelLyricsPrefetch();
+    m_lyricsCache.clear();
     const bool streaming = m_currentSong && m_currentSong->isYoutubeMusic();
     if (!explicitChange) {
         if (streaming && !m_restoredPlayback) {
@@ -2218,6 +2302,10 @@ void PlaybackController::youtubeSessionChanged(bool explicitChange)
             m_playbackNeedsLoad = true;
             m_resumePositionMs = m_livePositionMs;
             pause();
+            if (!hasLocalLyrics()) {
+                m_lyricsRequest.cancel();
+                clearLyrics();
+            }
         }
         return;
     }
@@ -2260,7 +2348,7 @@ void PlaybackController::reset()
     m_ytHeardElapsed.invalidate();
     m_ytHistoryTimer.stop();
     m_lyricsCache.clear();
-    m_lyricsExternalCache.clear();
+    cancelLyricsPrefetch();
     m_resumeQueueAtTail = false;
     m_saveTimer.stop();
     m_checkpointTimer.stop();
@@ -2270,6 +2358,7 @@ void PlaybackController::reset()
     m_playbackRequest.cancel();
     m_seekRequest.cancel();
     m_lyricsRequest.cancel();
+    clearLyrics();
     m_queue.clear();
     m_history.clear();
     m_shuffledQueue.clear();
@@ -2291,7 +2380,6 @@ void PlaybackController::reset()
         m_repeatMode = RepeatMode::Off;
         emit repeatModeChanged();
     }
-    clearLyrics();
     m_showingLyrics = true;
     m_showingQueue = false;
     emit panelsChanged();

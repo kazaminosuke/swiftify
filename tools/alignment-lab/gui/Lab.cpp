@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "Lab.h"
+#include "JobFiles.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -11,6 +12,9 @@
 #include <QStandardPaths>
 #include <QStringDecoder>
 #include <QTimer>
+#include <QXmlStreamWriter>
+
+#include <algorithm>
 
 #if defined(Q_OS_UNIX)
 #include <csignal>
@@ -19,7 +23,59 @@
 
 namespace {
 constexpr qsizetype MaxOutput = 16 * 1024 * 1024;
-constexpr qsizetype MaxLyrics = 64 * 1024;
+using swiftify::alignment::MaxLyrics;
+
+QByteArray timedDocument(const QVariantMap &result)
+{
+    const bool hasWordIntervals = result.value(QStringLiteral("timing")).toString() == QLatin1StringView("ctc");
+    QByteArray document;
+    QXmlStreamWriter xml(&document);
+    xml.writeStartDocument();
+    xml.writeStartElement(QStringLiteral("tt"));
+    xml.writeDefaultNamespace(QStringLiteral("http://www.w3.org/ns/ttml"));
+    xml.writeStartElement(QStringLiteral("body"));
+    xml.writeStartElement(QStringLiteral("div"));
+    auto interval = [&xml](QStringView element, int start, int end) {
+        xml.writeStartElement(element);
+        xml.writeAttribute(QStringLiteral("begin"), QString::number(start) + QLatin1StringView("ms"));
+        xml.writeAttribute(QStringLiteral("end"), QString::number(end) + QLatin1StringView("ms"));
+    };
+    for (const auto &cue : result.value(QStringLiteral("lines")).toList()) {
+        const auto line = cue.toMap();
+        const int start = line.value(QStringLiteral("start_ms")).toInt();
+        const int end = line.value(QStringLiteral("end_ms")).toInt();
+        const QString text = line.value(QStringLiteral("text")).toString();
+        if (start < 0 || end <= start || text.trimmed().isEmpty()) {
+            continue;
+        }
+        interval(u"p", start, end);
+        qsizetype cursor = 0;
+        if (hasWordIntervals) {
+            for (const auto &child : line.value(QStringLiteral("children")).toList()) {
+                const auto word = child.toMap();
+                const QString written = word.value(QStringLiteral("text")).toString();
+                const int wordStart = word.value(QStringLiteral("start_ms")).toInt();
+                const int wordEnd = word.value(QStringLiteral("end_ms")).toInt();
+                const qsizetype at = text.indexOf(written, cursor);
+                if (written.isEmpty() || at < 0 || wordStart < start || wordEnd <= wordStart || wordEnd > end) {
+                    continue;
+                }
+                xml.writeCharacters(QStringView(text).sliced(cursor, at - cursor));
+                interval(u"span", wordStart - start, wordEnd - start);
+                xml.writeCharacters(written);
+                xml.writeEndElement();
+                cursor = at + written.size();
+            }
+        }
+        xml.writeCharacters(QStringView(text).sliced(cursor));
+        xml.writeEndElement();
+        if (document.size() > swiftify::alignment::MaxResult) {
+            return {};
+        }
+    }
+    xml.writeEndDocument();
+    return xml.hasError() || document.size() > swiftify::alignment::MaxResult ? QByteArray{} : document;
+}
 
 bool sameFile(const QString &path, const QString &input)
 {
@@ -33,6 +89,10 @@ bool sameFile(const QString &path, const QString &input)
 
 Lab::Lab(QObject *parent) : QObject(parent)
 {
+    m_preview.setProgram(QStandardPaths::findExecutable(QStringLiteral("ffplay")));
+    m_preview.setStandardOutputFile(QProcess::nullDevice());
+    m_preview.setStandardErrorFile(QProcess::nullDevice());
+    connect(&m_preview, &QProcess::stateChanged, this, &Lab::previewPlayingChanged);
 #if defined(Q_OS_UNIX)
     m_worker.setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession);
 #endif
@@ -68,6 +128,37 @@ Lab::~Lab()
         interrupt(9);
         m_worker.waitForFinished(500);
     }
+}
+
+bool Lab::loadSwiftifyJob(const QString &inputPath)
+{
+    using namespace swiftify::alignment;
+    const QFileInfo info(inputPath);
+    QFile input(inputPath);
+    if (info.fileName() != QLatin1StringView(InputName) || !info.isFile() || info.isSymLink()
+        || info.size() > MaxInput || !input.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    const QByteArray data = input.read(MaxInput + 1);
+    const auto job = QJsonDocument::fromJson(data).object();
+    const auto title = job.value(QStringLiteral("title"));
+    if (data.size() > MaxInput || !title.isString()) {
+        return false;
+    }
+    m_trackTitle = title.toString();
+    m_trackArtist = job.value(QStringLiteral("artist")).toString();
+    m_uiLanguage = job.value(QStringLiteral("uiLanguage")).toString();
+    m_initialLyrics = job.value(QStringLiteral("lyrics")).toString();
+    if (m_initialLyrics.toUtf8().size() > MaxLyrics) {
+        return false;
+    }
+    const QString audio = job.value(QStringLiteral("audio")).toString();
+    if (QDir::isAbsolutePath(audio) && QFileInfo(audio).isFile()) {
+        m_initialAudio = QUrl::fromLocalFile(audio);
+    }
+    m_trackDurationMs = job.value(QStringLiteral("durationMs")).toInt();
+    m_resultPath = info.dir().filePath(QLatin1StringView(ResultName));
+    return true;
 }
 
 void Lab::refresh()
@@ -116,7 +207,9 @@ void Lab::run(QStringList ids, const QUrl &audio, QString lyrics, QString langua
         fail(tr("Lyrics exceed 64 KiB."));
         return;
     }
+    stopPreview();
     m_ids = ids;
+    m_reportAudio = audio.toLocalFile();
     m_runCount = ids.size();
     m_progress = 0.0;
     m_reports.clear();
@@ -199,7 +292,7 @@ void Lab::consume()
             m_progress = (completed + event.value(QStringLiteral("value")).toDouble()) / m_runCount;
             m_status = event.value(QStringLiteral("stage")).toString();
             emit stateChanged();
-        } else if (type == QStringLiteral("result")) {
+        } else if (type == QStringLiteral("result") && !m_gotReport) {
             m_gotReport = true;
             m_reports.append(event.value(QStringLiteral("report")).toObject().toVariantMap());
             emit reportsChanged();
@@ -338,23 +431,83 @@ void Lab::save(int reportIndex, QString format, const QUrl &url)
             return;
         }
     }
-    const auto result = m_reports[reportIndex].toMap().value(QStringLiteral("result")).toMap();
+    const auto result = resultAt(reportIndex);
     QByteArray data;
     if (format == QStringLiteral("json") && !result.isEmpty()) {
         data = QJsonDocument::fromVariant(result).toJson();
     } else {
         data = result.value(format).toString().toUtf8();
     }
-    if (data.isEmpty()) {
+    if (data.isEmpty() || !writeExport(path, data)) {
         return;
     }
+    m_error.clear();
+    m_status = tr("Saved %1").arg(QFileInfo(path).fileName());
+    emit stateChanged();
+}
+
+QVariantMap Lab::resultAt(int reportIndex) const
+{
+    return m_reports.value(reportIndex).toMap().value(QStringLiteral("result")).toMap();
+}
+
+bool Lab::writeExport(const QString &path, const QByteArray &data)
+{
     QSaveFile output(path);
     if (!output.open(QIODevice::WriteOnly) || output.write(data) != data.size() || !output.commit()) {
         fail(tr("The export could not be written (%1).").arg(output.errorString()));
-    } else {
-        m_error.clear();
-        m_status = tr("Saved %1").arg(QFileInfo(output.fileName()).fileName());
-        emit stateChanged();
+        return false;
+    }
+    return true;
+}
+
+bool Lab::applyToSwiftify(int reportIndex)
+{
+    const auto result = resultAt(reportIndex);
+    if (!linked() || busy() || result.isEmpty()) {
+        return false;
+    }
+    const int duration = result.value(QStringLiteral("duration_ms")).toInt();
+    // A local copy of a streamed recording can differ by container padding.
+    // Prevent applying a substantially different edit, even though equal
+    // lengths alone cannot identify a recording.
+    if (duration <= 0 || (m_initialAudio.isEmpty() && m_trackDurationMs > 0
+        && std::abs(qint64(duration) - m_trackDurationMs) > std::max(2000, m_trackDurationMs / 50))) {
+        fail(tr("The audio duration differs from the Swiftify track. Choose a local copy of the same recording."));
+        return false;
+    }
+    const auto data = timedDocument(result);
+    if (data.isEmpty()) {
+        fail(tr("The timed lyrics could not be prepared for Swiftify."));
+        return false;
+    }
+    return writeExport(m_resultPath, data);
+}
+
+void Lab::playPreview(int reportIndex, int level, int cueIndex)
+{
+    if (busy() || previewPlaying() || !previewAvailable() || !QFileInfo(m_reportAudio).isFile()) {
+        return;
+    }
+    const auto cue = cues(reportIndex, level).value(cueIndex).toMap();
+    if (cue.isEmpty()) {
+        return;
+    }
+    const int start = std::max(0, cue.value(QStringLiteral("start_ms")).toInt() - 750);
+    const int length = std::clamp(cue.value(QStringLiteral("end_ms")).toInt() - start + 750, 1000, 8000);
+    const auto seconds = [](int ms) { return QString::number(ms / 1000.0, 'f', 3); };
+    m_preview.setArguments({QStringLiteral("-nostats"), QStringLiteral("-loglevel"), QStringLiteral("error"),
+                            QStringLiteral("-nodisp"), QStringLiteral("-autoexit"), QStringLiteral("-vn"),
+                            QStringLiteral("-protocol_whitelist"), QStringLiteral("file,pipe"),
+                            QStringLiteral("-ss"), seconds(start), QStringLiteral("-t"), seconds(length),
+                            QFileInfo(m_reportAudio).absoluteFilePath()});
+    m_preview.start(QIODevice::ReadOnly);
+}
+
+void Lab::stopPreview()
+{
+    if (previewPlaying()) {
+        m_preview.kill();
     }
 }
 

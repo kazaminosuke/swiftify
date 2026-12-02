@@ -58,6 +58,7 @@ endif()
 # can be built and tested on a development machine without them.
 option(SWIFTIFY_DESKTOP_INTEGRATION "Build the Linux desktop integration" ${SWIFTIFY_IS_LINUX})
 option(ENABLE_SPOTIFY "Build the Spotify service integration" ON)
+option(SWIFTIFY_WITH_ALIGNMENT_LAB "Build and install the optional Alignment Lab companion" OFF)
 # spotify soloist plays spotify's songs for accounts spotify no longer gives
 # librespot the keys for.
 option(SWIFTIFY_SOLOIST "Play Spotify songs through Spotify Soloist when it is installed" ON)
@@ -68,7 +69,7 @@ endif()
 find_package(Qt6 6.12.1 REQUIRED COMPONENTS
     Core Gui Network Concurrent Qml Quick QuickControls2 ShaderTools)
 if(BUILD_TESTING)
-    find_package(Qt6 6.12.1 REQUIRED COMPONENTS Test QuickTest)
+    find_package(Qt6 6.12.1 REQUIRED COMPONENTS Test)
 endif()
 if(SWIFTIFY_IS_LINUX)
     find_package(Qt6 6.12.1 REQUIRED COMPONENTS DBus Widgets)
@@ -560,6 +561,14 @@ endif()
 
 if(BUILD_TESTING)
     add_subdirectory(tests)
+endif()
+
+if(SWIFTIFY_WITH_ALIGNMENT_LAB)
+    add_subdirectory(tools/alignment-lab)
+    set_target_properties(alignment-lab PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+    if(TARGET tst_alignment_worker)
+        set_target_properties(tst_alignment_worker PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
 endif()
 
 install(TARGETS swiftify

@@ -58,56 +58,16 @@ Item {
         description: Player.lyricsMessage.length > 0 ? qsTranslate("Errors", Player.lyricsMessage) : UiState.catchphrase
     }
 
-    ListView {
+    LyricsList {
         id: list
         objectName: "immersiveLyricsList"
         anchors.fill: parent
-        Reveal.shown: !Player.loadingLyrics && Player.hasLyrics
-        model: Player.lyrics
         spacing: 26
         topMargin: 30
         bottomMargin: 30
         leftMargin: 8
         rightMargin: 8
-        // dragged past either end, it stretches and springs back
-        boundsBehavior: Flickable.DragAndOvershootBounds
         cacheBuffer: 1200
-        // the fade hides lines scrolled past the edge, the clip keeps them
-        // from taking clicks meant for the top bar
-        clip: true
-        // a step moves every line at once; each then springs from where it
-        // was to its new place, the ones nearest the sung line first, so the
-        // column arrives as a wave rather than a block
-        signal stepped(real delta)
-        property bool manualBrowsing: false
-
-        Timer {
-            id: resumeFollowTimer
-            interval: 4500
-            onTriggered: {
-                list.manualBrowsing = false
-                list.follow(true)
-            }
-        }
-
-        onDragStarted: {
-            manualBrowsing = true
-            resumeFollowTimer.restart()
-        }
-        onFlickStarted: {
-            manualBrowsing = true
-            resumeFollowTimer.restart()
-        }
-
-        WheelHandler {
-            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-            onWheel: (event) => {
-                list.manualBrowsing = true
-                resumeFollowTimer.restart()
-                event.accepted = false
-            }
-        }
-
         layer.enabled: true
         layer.textureSize: Qt.size(Math.ceil(width * (Settings.zoom > 0 ? Settings.zoom : 1) * (Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1)),
                                    Math.ceil(height * (Settings.zoom > 0 ? Settings.zoom : 1) * (Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1)))
@@ -118,104 +78,12 @@ Item {
             fragmentShader: "qrc:/shaders/edge_fade.frag.qsb"
         }
 
-        function alignToActive(animated: bool) {
-            const index = Player.activeLyricIndex
-            if (list.manualBrowsing || list.height <= 0 || list.count <= 0) {
-                return
-            }
-            if (index < 0) {
-                if (Player.lyricsSynchronized) {
-                    scroll.stop()
-                    list.contentY = list.originY - list.topMargin
-                }
-                return
-            }
-            const item = list.itemAtIndex(index)
-            if (!item) {
-                scroll.stop()
-                list.positionViewAtIndex(index, ListView.Center)
-                Qt.callLater(() => list.alignToActive(false))
-                return
-            }
-            const maxY = Math.max(list.originY - list.topMargin,
-                                  list.contentHeight + list.originY - list.height + list.bottomMargin)
-            const target = Math.max(list.originY - list.topMargin,
-                                    Math.min(item.y + item.height / 2 - list.height * 0.34, maxY))
-            const delta = target - list.contentY
-            if (Math.abs(delta) < 0.5) {
-                return
-            }
-            scroll.stop()
-            const farJump = Math.abs(delta) > list.height * 1.2
-            if (animated && (Appearance.reduceMotion || farJump) && !Appearance.performanceMode) {
-                scroll.to = target
-                scroll.start()
-                return
-            }
-            list.contentY = target
-            if (animated && !Appearance.reduceMotion && !farJump) {
-                list.stepped(delta)
-            }
-        }
-
-        function follow(animated: bool) {
-            alignToActive(animated)
-        }
-
-        NumberAnimation {
-            id: scroll
-            target: list
-            property: "contentY"
-            duration: 420
-            easing.type: Easing.OutCubic
-        }
-
-        onCountChanged: {
-            if (visible && count > 0 && !manualBrowsing) {
-                Qt.callLater(() => list.follow(false))
-            }
-        }
-        onVisibleChanged: {
-            if (visible && count > 0 && !manualBrowsing) {
-                Qt.callLater(() => list.follow(false))
-            }
-        }
-        onHeightChanged: {
-            if (visible && count > 0 && !manualBrowsing) {
-                Qt.callLater(() => list.follow(false))
-            }
-        }
-
-        Connections {
-            target: Player
-            function onCurrentSongChanged() {
-                list.manualBrowsing = false
-                resumeFollowTimer.stop()
-                scroll.stop()
-                list.positionViewAtBeginning()
-            }
-            function onLyricsChanged() {
-                list.manualBrowsing = false
-                resumeFollowTimer.stop()
-                if (!Player.loadingLyrics && Player.hasLyrics) {
-                    Qt.callLater(() => list.follow(false))
-                }
-            }
-            function onActiveLyricIndexChanged() { list.follow(true) }
-            function onSeeked() {
-                list.manualBrowsing = false
-                resumeFollowTimer.stop()
-                list.follow(true)
-            }
-        }
-        Component.onCompleted: Qt.callLater(() => list.follow(false))
 
         delegate: Item {
             id: line
 
             required property int index
             required property string words
-            required property int startTimeMs
             required property bool hasWordTimings
             readonly property bool active: !Player.lyricsSynchronized || Player.activeLyricIndex === index
             property bool highlighted: false
@@ -225,8 +93,8 @@ Item {
                 NumberAnimation { duration: Appearance.duration(320); easing.type: Easing.InOutQuad }
             }
 
-            width: list.width - list.leftMargin - list.rightMargin
-            height: label.implicitHeight + 16
+            width: Math.max(0, list.width - list.leftMargin - list.rightMargin)
+            height: label.implicitHeight + 44
 
             property real lag: 0
             transform: Translate { y: line.lag }
@@ -284,26 +152,19 @@ Item {
                 }
             }
 
-            StyledText {
+            LyricText {
                 id: label
                 objectName: "lyricText"
-                width: parent.width
-                y: 8
-                leftPadding: 24
-                rightPadding: 24
-                topPadding: 14
-                bottomPadding: 14
-                readonly property bool wordHighlight: Player.lyricsSynchronized && line.active && line.hasWordTimings
-                textFormat: wordHighlight ? Text.StyledText : Text.PlainText
-                text: wordHighlight
-                    ? Player.lyrics.styledWords(line.index,
-                                                Math.max(0, Player.livePositionMs - Player.lyricsDelayMs),
-                                                "white",
-                                                Qt.rgba(1, 1, 1, 0.45))
-                    : (line.words.length > 0 ? line.words : "♪")
-                wrapMode: Text.Wrap
+                width: Math.max(0, parent.width - 48)
+                x: 24
+                y: 22
+                text: line.words.length > 0 || !Player.lyricsSynchronized ? line.words : "♪"
+                model: wordHighlight ? Player.lyrics : null
+                timedRow: Settings.smoothLyrics && Player.lyricsSynchronized && line.active && line.hasWordTimings
+                          ? line.index : -1
+                inViewport: wordHighlight && line.y + line.height >= list.contentY && line.y <= list.contentY + list.height
+                upcomingColor: Qt.rgba(1, 1, 1, 0.45)
                 font.pixelSize: 30
-                font.weight: Font.Bold
                 color: "white"
                 opacity: line.active ? 1 : 0.28
 
@@ -311,7 +172,7 @@ Item {
                     NumberAnimation { duration: Appearance.duration(320); easing.type: Easing.InOutQuad }
                 }
 
-                layer.enabled: line.glowStrength > 0.01
+                layer.enabled: Player.lyricsSynchronized && line.glowStrength > 0.01
                 layer.effect: MultiEffect {
                     shadowEnabled: true
                     shadowColor: root.glow
@@ -334,20 +195,19 @@ Item {
                 enabled: Player.lyricsSynchronized
                 cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                 onClicked: {
-                    list.manualBrowsing = false
-                    resumeFollowTimer.stop()
                     line.highlighted = true
                     flash.restart()
-                    Player.seekToLyricLine(line.index)
+                    list.seekToLine(line.index)
                 }
             }
         }
 
         footer: StyledText {
+            width: Math.max(0, list.width - list.leftMargin - list.rightMargin)
+            wrapMode: Text.Wrap
             leftPadding: 18
             topPadding: 46
-            text: qsTr("Lyrics provided by ") + qsTranslate("LyricsProvider", Player.lyricsProvider)
-                  + (Player.lyricsSynchronized ? "" : " · " + qsTr("Unsynced"))
+            text: list.attribution
             Accessible.role: Accessible.StaticText
             Accessible.name: text
             font.pixelSize: Appearance.fontSize.smaller
