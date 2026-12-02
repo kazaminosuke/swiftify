@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::{future::Future, time::Duration};
+use std::{borrow::Cow, future::Future, time::Duration};
 
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use serde::Deserialize;
@@ -10,13 +10,14 @@ use tokio::time::{self, Instant};
 use super::{
     Evidence, Found, MAX_TRACK_MS, Provider, Session, Signature, YoutubeError, captions,
     cover_info, is_video_id,
-    matching::{Cover, artist_matches},
+    matching::{Cover, artist_matches, plain_work_title, requires_verified_timeline},
     normalize, parse_lrc_tag_ms, query_provider, strip_html_tags, strip_inline_lrc_stamps,
     valid_lyrics, version_mismatch, xml_tags,
 };
 
 const PARALLEL_PROVIDERS: usize = 3;
-const SPECULATIVE_PROVIDER_DELAY: Duration = Duration::from_millis(150);
+const PARALLEL_START_DELAYS: [Duration; PARALLEL_PROVIDERS - 1] =
+    [Duration::from_millis(90), Duration::from_millis(240)];
 const SOURCE_DEADLINE: Duration = Duration::from_secs(4);
 const LOOKUP_DEADLINE: Duration = Duration::from_secs(12);
 const QUALITY_WINDOW: Duration = Duration::from_millis(700);
@@ -29,6 +30,7 @@ const COVER_LYRICS_DEADLINE: Duration = Duration::from_secs(4);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Quality {
     AutomaticCaptions,
+    OriginalPlain,
     Plain,
     ManualCaptions,
     QueryLine,
@@ -78,6 +80,7 @@ impl Candidate {
         ) {
             (Evidence::Captions(captions::Kind::Automatic), _, true) => Quality::AutomaticCaptions,
             (Evidence::Captions(captions::Kind::Manual), true, _) => Quality::ManualCaptions,
+            (Evidence::OriginalWork, false, true) => Quality::OriginalPlain,
             (_, true, _) => {
                 let verified =
                     provider.verifies_duration() && found.evidence != Evidence::QueryOnly;
@@ -112,6 +115,9 @@ impl Candidate {
         if let Evidence::Captions(kind) = self.found.evidence {
             value["captionKind"] = json!(kind.name());
         }
+        if self.found.evidence == Evidence::OriginalWork {
+            value["originalVersion"] = json!(true);
+        }
         value
     }
 }
@@ -138,26 +144,52 @@ where
     F: Fn(Provider) -> Fut,
     Fut: Future<Output = Result<Found, YoutubeError>>,
 {
-    let deadline = Instant::now() + LOOKUP_DEADLINE;
-    let mut settling = deadline;
+    let started = Instant::now();
+    let mut settling = started + LOOKUP_DEADLINE;
     let mut completed = vec![false; providers.len()];
     let mut active = FuturesUnordered::new();
-    let mut waiting = providers.iter().copied().enumerate();
-    for (index, provider) in waiting.by_ref().take(PARALLEL_PROVIDERS - 1) {
-        active.push(bounded_provider(index, provider, &query));
-    }
-    let speculative_at = Instant::now() + SPECULATIVE_PROVIDER_DELAY;
-    let mut room_for_speculation = providers.len() >= PARALLEL_PROVIDERS;
+    let mut waiting = providers.iter().copied().enumerate().peekable();
+    let mut parallelism = 1;
     let mut best: Option<Candidate> = None;
     let mut failure = None;
-    while !active.is_empty() {
+    loop {
+        if let Some(current) = best.as_ref()
+            && !providers.iter().enumerate().any(|(index, provider)| {
+                !completed[index] && current.outranked_by(index, provider.best_quality())
+            })
+        {
+            break;
+        }
+        // A quick definitive match need not start a second provider. An
+        // empty active set starts the next eligible lookup immediately.
+        while active.len() < parallelism
+            && let Some((index, provider)) = waiting.next()
+        {
+            if best
+                .as_ref()
+                .is_some_and(|current| !current.outranked_by(index, provider.best_quality()))
+            {
+                completed[index] = true;
+                continue;
+            }
+            active.push(bounded_provider(index, provider, &query));
+        }
+        if active.is_empty() {
+            break;
+        }
+        let next_start = PARALLEL_START_DELAYS
+            .get(parallelism - 1)
+            .filter(|_| waiting.peek().is_some())
+            .map(|delay| started + *delay);
         let hit = tokio::select! {
             biased;
-            hit = active.next() => hit,
             _ = time::sleep_until(settling) => break,
-            _ = time::sleep_until(speculative_at), if room_for_speculation => None,
+            hit = active.next() => hit,
+            _ = time::sleep_until(next_start.unwrap_or(settling)), if next_start.is_some() => {
+                parallelism += 1;
+                continue;
+            },
         };
-        room_for_speculation = false;
         if let Some((index, provider, result)) = hit {
             completed[index] = true;
             match result {
@@ -182,27 +214,6 @@ where
                 Err(error) => failure = Some(error),
             }
         }
-        if let Some(current) = best.as_ref()
-            && !providers.iter().enumerate().any(|(index, provider)| {
-                !completed[index] && current.outranked_by(index, provider.best_quality())
-            })
-        {
-            break;
-        }
-        // Do not start more requests whose best possible timing and
-        // configured priority cannot improve the current candidate.
-        while active.len() < PARALLEL_PROVIDERS
-            && let Some((index, provider)) = waiting.next()
-        {
-            if best
-                .as_ref()
-                .is_some_and(|current| !current.outranked_by(index, provider.best_quality()))
-            {
-                completed[index] = true;
-                continue;
-            }
-            active.push(bounded_provider(index, provider, &query));
-        }
     }
 
     match (best, failure) {
@@ -211,7 +222,8 @@ where
     }
 }
 
-fn candidate_providers(signature: &Signature<'_>, cover: Option<&Cover>) -> Vec<Provider> {
+fn candidate_providers(signature: &Signature<'_>) -> Vec<Provider> {
+    let verified_only = requires_verified_timeline(signature);
     signature
         .providers()
         .into_iter()
@@ -219,18 +231,39 @@ fn candidate_providers(signature: &Signature<'_>, cover: Option<&Cover>) -> Vec<
             if *provider == Provider::YoutubeCaptions {
                 is_video_id(signature.video_id)
             } else {
-                signature.duration_ms > 0 && (cover.is_none() || provider.verifies_duration())
+                signature.duration_ms > 0 && (!verified_only || provider.verifies_duration())
             }
         })
         .collect()
 }
 
+enum OriginalWork<'a> {
+    Cover(&'a Cover),
+    Video { title: String, artist: Cow<'a, str> },
+}
+
+impl OriginalWork<'_> {
+    fn title(&self) -> &str {
+        match self {
+            Self::Cover(cover) => &cover.title,
+            Self::Video { title, .. } => title,
+        }
+    }
+
+    fn artist(&self) -> Option<&str> {
+        match self {
+            Self::Cover(cover) => cover.original_artist.as_deref(),
+            Self::Video { artist, .. } => Some(artist),
+        }
+    }
+}
+
 fn original_recording<'a>(
     signature: &Signature<'_>,
-    cover: &Cover,
+    work: &OriginalWork<'_>,
     songs: &'a [Value],
 ) -> Option<Signature<'a>> {
-    let target = normalize(&cover.title);
+    let target = normalize(work.title());
     if target.is_empty() {
         return None;
     }
@@ -261,23 +294,25 @@ fn original_recording<'a>(
             || normalize(title) != target
             || cover_info(title, artist).is_some()
             || version_mismatch("", title)
-            || artist_matches(signature.artist, artist)
-            || cover
-                .performer
-                .as_deref()
-                .is_some_and(|name| artist_matches(name, artist))
-            || cover
-                .original_artist
-                .as_deref()
+            || work
+                .artist()
                 .is_some_and(|name| !artist_matches(name, artist))
         {
             continue;
         }
-        // Song length is only a plausibility check here. It cannot establish
-        // that an original timeline applies to another arrangement.
-        let playing = u64::from(signature.duration_ms);
-        if playing > 0 && !(playing / 2..=playing.saturating_mul(3) / 2).contains(&duration) {
-            continue;
+        if let OriginalWork::Cover(cover) = work {
+            if artist_matches(signature.artist, artist)
+                || cover
+                    .performer
+                    .as_deref()
+                    .is_some_and(|name| artist_matches(name, artist))
+            {
+                continue;
+            }
+            let playing = u64::from(signature.duration_ms);
+            if playing > 0 && !(playing / 2..=playing.saturating_mul(3) / 2).contains(&duration) {
+                continue;
+            }
         }
         let found = Signature {
             title,
@@ -303,7 +338,7 @@ fn original_recording<'a>(
     match_
 }
 
-fn text_without_times(found: Found) -> Option<String> {
+pub(super) fn text_without_times(found: Found) -> Option<String> {
     if let Some(text) = found.plain.filter(|text| valid_lyrics(text)) {
         return Some(text);
     }
@@ -348,10 +383,10 @@ fn original_value(plain: String, provider: &str) -> Value {
             "provider": provider, "originalVersion": true })
 }
 
-async fn find_cover_origin(session: &Session, cover: &Cover) -> Option<Value> {
-    let term = cover.original_artist.as_ref().map_or_else(
-        || cover.title.clone(),
-        |artist| format!("{} {artist}", cover.title),
+async fn find_original_work(session: &Session, work: &OriginalWork<'_>) -> Option<Value> {
+    let term = work.artist().map_or_else(
+        || work.title().to_owned(),
+        |artist| format!("{} {artist}", work.title()),
     );
     let search = json!({ "operation": "search", "filter": "songs", "query": term });
     // These are first-party read operations. The boxed recursive edge is
@@ -362,13 +397,13 @@ async fn find_cover_origin(session: &Session, cover: &Cover) -> Option<Value> {
         .ok()
 }
 
-async fn cover_original(
+async fn lookup_original_text(
     session: &Session,
     signature: &Signature<'_>,
-    cover: &Cover,
+    work: &OriginalWork<'_>,
     response: &Value,
 ) -> Option<Value> {
-    let original = original_recording(signature, cover, response["items"].as_array()?)?;
+    let original = original_recording(signature, work, response["items"].as_array()?)?;
     let request = json!({ "operation": "lyrics", "id": original.video_id });
     if let Ok(response) = Box::pin(session.catalogue(request)).await
         && let Some(rows) = response["lines"].as_array()
@@ -405,26 +440,37 @@ pub(super) async fn lookup(session: &Session, request: &Value) -> Result<Value, 
         return Err(YoutubeError::InvalidRequest);
     }
     let cover = cover_info(signature.title, signature.artist);
-    let providers = candidate_providers(&signature, cover.as_ref());
+    let providers = candidate_providers(&signature);
+    let work = match cover.as_ref() {
+        Some(cover) if !cover.altered_lyrics => Some(OriginalWork::Cover(cover)),
+        None => plain_work_title(&signature).map(|title| OriginalWork::Video {
+            title,
+            artist: signature.credited_artist(),
+        }),
+        Some(_) => None,
+    };
     let direct = choose(&providers, |provider| {
         query_provider(session, provider, &signature)
     });
-    let direct = if let Some(cover) = cover.as_ref().filter(|cover| !cover.altered_lyrics)
-        && !signature.providers().is_empty()
+    let direct = if let Some(work) = work.as_ref()
+        && (providers.iter().any(|provider| provider.verifies_duration())
+            || (matches!(work, OriginalWork::Cover(_)) && !signature.providers().is_empty()))
     {
-        // Only the first-party identity search overlaps an unresolved cover
-        // lookup. Original lyrics queries start after a direct-recording miss.
+        // LRCLIB can return plain text for a positively identified work.
+        // For covers or other providers, overlap only the catalogue search.
         tokio::pin!(direct);
+        let search_during_direct =
+            matches!(work, OriginalWork::Cover(_)) || !providers.contains(&Provider::Lrclib);
         let origin = async {
             time::sleep(COVER_LOOKUP_DELAY).await;
-            find_cover_origin(session, cover).await
+            find_original_work(session, work).await
         };
         tokio::pin!(origin);
         let mut resolved = None;
         let direct = tokio::select! {
             biased;
             direct = &mut direct => direct,
-            response = &mut origin => {
+            response = &mut origin, if search_during_direct => {
                 resolved = Some(response);
                 direct.await
             }
@@ -432,16 +478,17 @@ pub(super) async fn lookup(session: &Session, request: &Value) -> Result<Value, 
         if !direct.as_ref().is_ok_and(|result| {
             result
                 .as_ref()
-                .is_some_and(|hit| hit.quality >= Quality::Plain)
+                .is_some_and(|hit| hit.quality >= Quality::OriginalPlain)
         }) {
             let response = match resolved {
                 Some(response) => response,
-                None => origin.await,
+                None if search_during_direct => origin.await,
+                None => find_original_work(session, work).await,
             };
             if let Some(response) = response
                 && let Ok(Some(original)) = time::timeout(
                     COVER_LYRICS_DEADLINE,
-                    cover_original(session, &signature, cover, &response),
+                    lookup_original_text(session, &signature, work, &response),
                 )
                 .await
             {
@@ -471,9 +518,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn quick_verified_match_avoids_the_speculative_third_provider() {
+    async fn quick_verified_match_avoids_speculative_providers() {
         use std::sync::atomic::{AtomicBool, Ordering};
-        let third_started = &AtomicBool::new(false);
+        let speculative_started = &AtomicBool::new(false);
         let selected = choose(
             &[
                 Provider::PetitLyrics,
@@ -486,9 +533,8 @@ mod tests {
                         time::sleep(Duration::from_millis(15)).await;
                         Ok(lyrics(true))
                     }
-                    Provider::LyricsPlus => std::future::pending().await,
-                    Provider::NetEase => {
-                        third_started.store(true, Ordering::Relaxed);
+                    Provider::LyricsPlus | Provider::NetEase => {
+                        speculative_started.store(true, Ordering::Relaxed);
                         Ok(lyrics(true))
                     }
                     _ => unreachable!(),
@@ -499,7 +545,7 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(selected.provider, Provider::PetitLyrics);
-        assert!(!third_started.load(Ordering::Relaxed));
+        assert!(!speculative_started.load(Ordering::Relaxed));
     }
 
     #[tokio::test]
@@ -513,16 +559,12 @@ mod tests {
         }
         let dropped = &AtomicBool::new(false);
         let selected = choose(
-            &[
-                Provider::Lrclib,
-                Provider::PetitLyrics,
-                Provider::NetEase,
-            ],
+            &[Provider::Lrclib, Provider::PetitLyrics, Provider::NetEase],
             |provider| async move {
                 match provider {
                     Provider::Lrclib => Ok(lyrics(false)),
                     Provider::PetitLyrics => {
-                        time::sleep(Duration::from_millis(25)).await;
+                        time::sleep(Duration::from_millis(130)).await;
                         Ok(lyrics(true))
                     }
                     _ => {
@@ -583,9 +625,26 @@ mod tests {
             providers: Some(vec!["lrclib", "lyricsplus", "youtube_captions"]),
         };
         assert_eq!(
-            candidate_providers(&signature, None),
+            candidate_providers(&signature),
             vec![Provider::YoutubeCaptions]
         );
+        for title in ["Live Forever", "Luov「ロールプレイングライフ」Music Video"] {
+            let normal = Signature {
+                artist: "Luov",
+                title,
+                duration_ms: 221_000,
+                providers: signature.providers.clone(),
+                ..signature
+            };
+            assert_eq!(
+                candidate_providers(&normal),
+                vec![
+                    Provider::Lrclib,
+                    Provider::LyricsPlus,
+                    Provider::YoutubeCaptions
+                ]
+            );
+        }
     }
 
     #[tokio::test]
@@ -638,8 +697,9 @@ mod tests {
             json!({"name":"点.mp4（feat. v4 flower）", "artists":"安見すや","albumName":"点.mp4",
                    "id":"mu3OnG2Zs6U","durationMs":129000}),
         ];
+        let work = OriginalWork::Cover(&cover);
         assert_eq!(
-            original_recording(&signature, &cover, &candidates)
+            original_recording(&signature, &work, &candidates)
                 .unwrap()
                 .artist,
             "安見すや"
@@ -648,7 +708,7 @@ mod tests {
             json!({"name":"点.mp4", "artists":"別の原曲", "albumName":"Another",
                                "id":"12345678902","durationMs":131000}),
         );
-        assert!(original_recording(&signature, &cover, &candidates).is_none());
+        assert!(original_recording(&signature, &work, &candidates).is_none());
         let plain = text_without_times(Found {
             synced: Some("[00:02.0]<00:02.0>一行<00:02.5>目<00:02.9>\n[00:03.0]二行目".into()),
             ..Found::default()
@@ -658,5 +718,37 @@ mod tests {
         assert_eq!(response["plainLyrics"], "一行目\n二行目");
         assert!(response["syncedLyrics"].is_null());
         assert_eq!(response["originalVersion"], true);
+    }
+
+    #[test]
+    fn anime_clip_choses_only_its_credited_full_song_for_plain_lyrics() {
+        let signature = Signature {
+            title: "TVアニメ『チー付与』ノンクレジットエンディング映像／Luov「ロールプレイングライフ」",
+            artist: "SHOCHIKU anime Channel",
+            album: "",
+            duration_ms: 90_000,
+            video_id: "1__lAvsdai8",
+            providers: Some(vec!["lyricsplus", "qqmusic", "lrclib", "youtube_captions"]),
+        };
+        assert_eq!(
+            candidate_providers(&signature),
+            vec![Provider::Lrclib, Provider::YoutubeCaptions]
+        );
+        let work = OriginalWork::Video {
+            title: plain_work_title(&signature).unwrap(),
+            artist: signature.credited_artist(),
+        };
+        let songs = [
+            json!({"id":"12345678901", "name":"ロールプレイングライフ", "artists":"別の人",
+                   "albumName":"Different Work", "durationMs":220000}),
+            json!({"id":"ze8zMuysnJA", "name":"ロールプレイングライフ", "artists":"Luov",
+                   "albumName":"Single", "durationMs":221000}),
+        ];
+        assert_eq!(
+            original_recording(&signature, &work, &songs)
+                .unwrap()
+                .video_id,
+            "ze8zMuysnJA"
+        );
     }
 }

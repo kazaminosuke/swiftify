@@ -32,6 +32,7 @@
 #include <QFileInfo>
 #include <QFile>
 #include <QDir>
+#include <QHash>
 #include <QJsonObject>
 #include <QLocale>
 #include <QLoggingCategory>
@@ -63,6 +64,10 @@ const QString kVolumeKey = QStringLiteral("playerVolume");
 const QString kVolumeBeforeMuteKey = QStringLiteral("playerVolumeBeforeMute");
 const QString kLyricsDelayKey = QStringLiteral("lyricsDelayMs");
 constexpr int kLyricsDelayLimitMs = 10'000;
+constexpr qsizetype kLyricsCacheBytes = 8 * 1024 * 1024;
+// Charge at least 1/64 of the budget per entry so short lyrics keep the
+// previous count limit as longer word-timed documents consume their own cost.
+constexpr qsizetype kLyricsCacheMinimumEntryBytes = kLyricsCacheBytes / 64;
 
 QString trackLyricsDelayKey(const Song &song)
 {
@@ -75,6 +80,17 @@ QString lyricsCacheKey(const Song &song, bool externalEnabled, const QStringList
     return song.uri + QLatin1Char('|') + (externalEnabled ? QLatin1Char('1') : QLatin1Char('0'))
         + QLatin1Char('|') + providers.join(QLatin1Char(','))
         + QLatin1Char('|') + QString::number(durationMs);
+}
+
+qsizetype lyricsStorageBytes(const Lyrics &lyrics)
+{
+    qsizetype bytes = sizeof(Lyrics)
+        + lyrics.lines.capacity() * sizeof(LyricLine)
+        + (lyrics.language.capacity() + lyrics.provider.capacity()) * sizeof(QChar);
+    for (const auto &line : lyrics.lines) {
+        bytes += line.words.capacity() * sizeof(QChar) + line.timings.capacity() * sizeof(LyricWord);
+    }
+    return bytes;
 }
 
 const QString kPlaybackStateKey = QStringLiteral("lastPlaybackState");
@@ -95,6 +111,7 @@ PlaybackController::PlaybackController(PlaybackCore *core, SpotifySession *sessi
     , m_upNext(new SongListModel(this))
     , m_previouslyPlayed(new SongListModel(this))
     , m_lyricsModel(new LyricsModel(this))
+    , m_lyricsCache(kLyricsCacheBytes)
 {
     if (!s_instance) {
         s_instance = this;
@@ -1780,8 +1797,9 @@ QCoro::Task<PlaybackController::YoutubeLyrics> PlaybackController::fetchYoutubeL
 void PlaybackController::rememberYoutubeLyrics(const QString &key, const YoutubeLyrics &found)
 {
     if (!found.lyrics || found.lyrics->lines.isEmpty()) return;
-    if (m_lyricsCache.size() >= 64) m_lyricsCache.erase(m_lyricsCache.begin());
-    m_lyricsCache.insert(key, found);
+    const qsizetype bytes = lyricsStorageBytes(*found.lyrics) + key.capacity() * sizeof(QChar);
+    const qsizetype cost = std::max(kLyricsCacheMinimumEntryBytes, bytes);
+    if (cost <= m_lyricsCache.maxCost()) m_lyricsCache.insert(key, new YoutubeLyrics(found), cost);
 }
 
 void PlaybackController::cancelLyricsPrefetch()
@@ -1837,7 +1855,7 @@ QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
         found.lyrics = Lyrics::besideFile(youtubeLyricsBase(song));
         if (!found.lyrics) {
             const QString key = lyricsCacheKey(song, externalEnabled, providers, duration);
-            if (const auto cached = m_lyricsCache.constFind(key); cached != m_lyricsCache.cend()) {
+            if (const auto *cached = m_lyricsCache.object(key)) {
                 found = *cached;
             } else {
                 try {
@@ -1880,12 +1898,8 @@ QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
 void PlaybackController::invalidateLyricsCache(const QString &uri)
 {
     const QString prefix = uri + QLatin1Char('|');
-    for (auto it = m_lyricsCache.begin(); it != m_lyricsCache.end();) {
-        if (it.key().startsWith(prefix)) {
-            it = m_lyricsCache.erase(it);
-        } else {
-            ++it;
-        }
+    for (const auto &key : m_lyricsCache.keys()) {
+        if (key.startsWith(prefix)) m_lyricsCache.remove(key);
     }
 }
 

@@ -18,6 +18,7 @@
 //   - followlyrics     FollowLyrics (`followlyrics.com`, line-synced LRC)
 //
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     io::Read,
     ops::Deref,
@@ -45,8 +46,9 @@ mod search;
 mod ttml;
 
 use matching::{
-    cover_info, first_artist_name, normalize, recording_artist_matches, same_recording,
-    same_recording_within, title_matches_with_variants, title_search_variants, version_mismatch,
+    artist_matches, cover_info, first_artist_name, normalize, plain_work_title,
+    recording_artist_matches, same_recording, same_recording_within, synthetic_voice,
+    title_matches_with_variants, title_search_variants, version_mismatch, video_credit,
 };
 
 const LRCLIB_GET: &str = "https://lrclib.net/api/get";
@@ -220,7 +222,26 @@ impl Signature<'_> {
         {
             variants.push(cover.title);
         }
+        if let Some(credit) = video_credit(self.title) {
+            let work = credit.work_title(self.artist);
+            if !variants.iter().any(|title| title == work) {
+                variants.push(work.to_owned());
+            }
+        }
         variants
+    }
+
+    fn credited_artist(&self) -> Cow<'_, str> {
+        if let Some(performer) =
+            cover_info(self.title, self.artist).and_then(|cover| cover.performer)
+            && !synthetic_voice(&performer)
+        {
+            return Cow::Owned(performer);
+        }
+        match video_credit(self.title).and_then(|credit| credit.artist) {
+            Some(artist) => Cow::Owned(artist),
+            None => Cow::Borrowed(self.artist.trim()),
+        }
     }
 }
 
@@ -390,6 +411,7 @@ enum Evidence {
     #[default]
     Recording,
     QueryOnly,
+    OriginalWork,
     Captions(captions::Kind),
 }
 
@@ -894,34 +916,66 @@ struct LrclibRecord {
 
 impl LrclibRecord {
     fn matching(self, signature: &Signature<'_>) -> Option<Found> {
-        if self.instrumental
-            || !same_recording(
-                signature,
-                &self.track_name,
-                &self.artist_name,
-                Some(self.duration * 1000.0),
-            )
-        {
+        if self.instrumental {
             return None;
         }
-        Some(Found {
+        let duration_ms = self.duration * 1000.0;
+        if !same_recording(
+            signature,
+            &self.track_name,
+            &self.artist_name,
+            Some(duration_ms),
+        ) {
+            let work = plain_work_title(signature)?;
+            // A TV edit or live video may use the same lyrics as the studio
+            // release, but the timings of that release cannot be transferred.
+            if version_mismatch("", &self.track_name)
+                || cover_info(&self.track_name, &self.artist_name).is_some()
+                || !title_matches_with_variants(&work, &self.track_name)
+                || !artist_matches(&signature.credited_artist(), &self.artist_name)
+                || !(1000.0..=MAX_TRACK_MS as f64).contains(&duration_ms)
+            {
+                return None;
+            }
+            return search::text_without_times(Found {
+                synced: self.synced_lyrics,
+                plain: self.plain_lyrics,
+                ..Found::default()
+            })
+            .map(|plain| Found {
+                evidence: Evidence::OriginalWork,
+                plain: Some(plain),
+                ..Found::default()
+            });
+        }
+        let found = Found {
             synced: self.synced_lyrics.filter(|text| {
                 valid_lyrics(text) && inspect_lrc(text, signature.duration_ms).is_some()
             }),
             plain: self.plain_lyrics.filter(|text| valid_lyrics(text)),
             word_synced: false,
             ..Found::default()
-        })
+        };
+        (found.synced.is_some() || found.plain.is_some()).then_some(found)
     }
 }
 
 async fn lrclib(transport: &Transport, signature: &Signature<'_>) -> Result<Found, YoutubeError> {
     let mut best = Found::default();
+    let artist = signature.credited_artist();
+    let variants = signature.title_variants();
+    let recording_title = if matching::requires_verified_timeline(signature) {
+        variants
+            .last()
+            .map_or(signature.title.trim(), String::as_str)
+    } else {
+        signature.title.trim()
+    };
     if signature.duration_ms > 0 {
         let duration = ((signature.duration_ms + 500) / 1000).to_string();
         let mut exact = vec![
-            ("track_name", signature.title.trim()),
-            ("artist_name", signature.artist.trim()),
+            ("track_name", recording_title),
+            ("artist_name", artist.as_ref()),
             ("duration", duration.as_str()),
         ];
         if !signature.album.trim().is_empty() {
@@ -958,9 +1012,9 @@ async fn lrclib(transport: &Transport, signature: &Signature<'_>) -> Result<Foun
         }
     }
 
-    let first_artist = first_artist_name(signature.artist);
-    for title_query in signature.title_variants() {
-        let response = request_lyrics(
+    let first_artist = first_artist_name(&artist);
+    for title_query in variants.iter().rev() {
+        let response = match request_lyrics(
             transport,
             Provider::Lrclib,
             transport
@@ -972,7 +1026,12 @@ async fn lrclib(transport: &Transport, signature: &Signature<'_>) -> Result<Foun
                     ("artist_name", first_artist),
                 ]),
         )
-        .await?;
+        .await
+        {
+            Ok(response) => response,
+            Err(_) if best.plain.is_some() => break,
+            Err(error) => return Err(error),
+        };
         match response.status().as_u16() {
             200 => {
                 let body = response.read().await?;
@@ -986,8 +1045,11 @@ async fn lrclib(transport: &Transport, signature: &Signature<'_>) -> Result<Foun
                     if found.synced.is_some() {
                         return Ok(found);
                     }
-                    if best.plain.is_none() {
-                        best.plain = found.plain;
+                    if best.plain.is_none()
+                        || (best.evidence == Evidence::OriginalWork
+                            && found.evidence != Evidence::OriginalWork)
+                    {
+                        best = found;
                     }
                 }
             }
@@ -995,6 +1057,7 @@ async fn lrclib(transport: &Transport, signature: &Signature<'_>) -> Result<Foun
             429 | 503 => {
                 return Ok(best);
             }
+            _ if best.plain.is_some() => break,
             code => return Err(YoutubeError::HttpStatus(code)),
         }
     }
@@ -1125,10 +1188,11 @@ async fn petitlyrics(
     transport: &Transport,
     signature: &Signature<'_>,
 ) -> Result<Found, YoutubeError> {
-    let first_artist = first_artist_name(signature.artist);
+    let artist = signature.credited_artist();
+    let first_artist = first_artist_name(&artist);
     let variants = signature.title_variants();
     let mut queries: Vec<String> = Vec::new();
-    for title_query in variants.iter().take(2) {
+    for title_query in variants.iter().rev().take(2) {
         queries.push(format!(
             "clientAppId={PETIT_APP_ID}&key_title={}&key_artist={}&lyricsType=3&terminalType=10&maxCount=5",
             url_encode(title_query),
@@ -1348,7 +1412,8 @@ async fn lyricsplus(
     signature: &Signature<'_>,
 ) -> Result<Found, YoutubeError> {
     let clean_title = signature.title_variants().pop().unwrap_or_default();
-    let artist = first_artist_name(signature.artist);
+    let credit = signature.credited_artist();
+    let artist = first_artist_name(&credit);
     let album = signature.album.trim();
     let preferred = *transport.lyric_requests.lyricsplus_mirror.lock().await;
     let [primary, secondary] = if preferred == Some(LYRICSPLUS_MIRRORS[1]) {
@@ -1356,6 +1421,7 @@ async fn lyricsplus(
     } else {
         LYRICSPLUS_MIRRORS
     };
+    let mirror_delay = if preferred.is_some() { 500 } else { 250 };
     let fetch = |host| {
         fetch_lyricsplus_mirror(
             transport,
@@ -1367,30 +1433,30 @@ async fn lyricsplus(
         )
     };
     let mut first = std::pin::pin!(fetch(primary));
-    let (winner, result) = match tokio::time::timeout(Duration::from_millis(250), &mut first).await
-    {
-        Ok(Some(found)) if found.synced.is_some() => (primary, Some(found)),
-        Ok(first_result) => (secondary, fetch(secondary).await.or(first_result)),
-        Err(_) => {
-            let mut second = std::pin::pin!(fetch(secondary));
-            tokio::select! {
-                first_result = &mut first => {
-                    if first_result.as_ref().is_some_and(|found| found.synced.is_some()) {
-                        (primary, first_result)
-                    } else {
-                        (secondary, second.await.or(first_result))
+    let (winner, result) =
+        match tokio::time::timeout(Duration::from_millis(mirror_delay), &mut first).await {
+            Ok(Some(found)) if found.synced.is_some() => (primary, Some(found)),
+            Ok(first_result) => (secondary, fetch(secondary).await.or(first_result)),
+            Err(_) => {
+                let mut second = std::pin::pin!(fetch(secondary));
+                tokio::select! {
+                    first_result = &mut first => {
+                        if first_result.as_ref().is_some_and(|found| found.synced.is_some()) {
+                            (primary, first_result)
+                        } else {
+                            (secondary, second.await.or(first_result))
+                        }
                     }
-                }
-                second_result = &mut second => {
-                    if second_result.as_ref().is_some_and(|found| found.synced.is_some()) {
-                        (secondary, second_result)
-                    } else {
-                        (primary, first.await.or(second_result))
+                    second_result = &mut second => {
+                        if second_result.as_ref().is_some_and(|found| found.synced.is_some()) {
+                            (secondary, second_result)
+                        } else {
+                            (primary, first.await.or(second_result))
+                        }
                     }
                 }
             }
-        }
-    };
+        };
     if let Some(found) = result {
         if found.synced.is_some() {
             *transport.lyric_requests.lyricsplus_mirror.lock().await = Some(winner);
@@ -1464,7 +1530,8 @@ async fn netease(transport: &Transport, signature: &Signature<'_>) -> Result<Fou
         .title_variants()
         .pop()
         .unwrap_or_else(|| signature.title.trim().to_owned());
-    let first_artist = first_artist_name(signature.artist);
+    let artist = signature.credited_artist();
+    let first_artist = first_artist_name(&artist);
     let keyword = format!("{clean_title} {first_artist}");
     let body = format!("s={}&type=1&offset=0&limit=10", url_encode(keyword.trim()));
     let response = request_lyrics(
@@ -1580,7 +1647,8 @@ async fn qqmusic(transport: &Transport, signature: &Signature<'_>) -> Result<Fou
         .title_variants()
         .pop()
         .unwrap_or_else(|| signature.title.trim().to_owned());
-    let first_artist = first_artist_name(signature.artist);
+    let artist = signature.credited_artist();
+    let first_artist = first_artist_name(&artist);
     let key = format!("{clean_title} {first_artist}");
     let mut items: Vec<Value> = Vec::new();
     for query_key in [key.trim(), clean_title.trim()] {
@@ -1791,7 +1859,8 @@ fn parse_krc_to_ttml(krc: &str, max_duration_ms: u64) -> Option<String> {
 }
 
 async fn kugou(transport: &Transport, signature: &Signature<'_>) -> Result<Found, YoutubeError> {
-    let first_artist = first_artist_name(signature.artist);
+    let artist = signature.credited_artist();
+    let first_artist = first_artist_name(&artist);
     let clean_title = signature
         .title_variants()
         .pop()
@@ -1957,7 +2026,8 @@ async fn paxsenix(transport: &Transport, signature: &Signature<'_>) -> Result<Fo
         .title_variants()
         .pop()
         .unwrap_or_else(|| signature.title.trim().to_owned());
-    let first_artist = first_artist_name(signature.artist);
+    let artist = signature.credited_artist();
+    let first_artist = first_artist_name(&artist);
     let term = format!("{clean_title} {first_artist}");
     let has_cjk = signature
         .title
@@ -2079,7 +2149,8 @@ async fn binilyrics(
         .title_variants()
         .pop()
         .unwrap_or_else(|| signature.title.trim().to_owned());
-    let first_artist = first_artist_name(signature.artist);
+    let artist = signature.credited_artist();
+    let first_artist = first_artist_name(&artist);
     let mut query: Vec<(&str, String)> =
         vec![("title", clean_title), ("artist", first_artist.to_owned())];
     if !signature.album.trim().is_empty() {
@@ -2196,7 +2267,8 @@ async fn lrcred(transport: &Transport, signature: &Signature<'_>) -> Result<Foun
         .title_variants()
         .pop()
         .unwrap_or_else(|| signature.title.trim().to_owned());
-    let first_artist = first_artist_name(signature.artist);
+    let artist = signature.credited_artist();
+    let first_artist = first_artist_name(&artist);
     let q = format!("{clean_title} {first_artist}");
     let resp = request_lyrics(
         transport,
@@ -2269,7 +2341,8 @@ async fn betterlyrics(
         .title_variants()
         .pop()
         .unwrap_or_else(|| signature.title.trim().to_owned());
-    let first_artist = first_artist_name(signature.artist);
+    let artist = signature.credited_artist();
+    let first_artist = first_artist_name(&artist);
     let mut query: Vec<(&str, String)> = vec![("s", clean_title), ("a", first_artist.to_owned())];
     if signature.duration_ms > 0 {
         query.push(("d", ((signature.duration_ms + 500) / 1000).to_string()));
@@ -2339,7 +2412,8 @@ async fn unison(transport: &Transport, signature: &Signature<'_>) -> Result<Foun
         .title_variants()
         .pop()
         .unwrap_or_else(|| signature.title.trim().to_owned());
-    let first_artist = first_artist_name(signature.artist);
+    let artist = signature.credited_artist();
+    let first_artist = first_artist_name(&artist);
     let mut query: Vec<(&str, String)> =
         vec![("song", clean_title), ("artist", first_artist.to_owned())];
     if !signature.album.trim().is_empty() {
@@ -2760,6 +2834,140 @@ mod tests {
             matching::artists("DECO*27 feat. 初音ミク"),
             vec!["deco27", "初音ミク"]
         );
+    }
+
+    #[test]
+    fn extracts_anime_credit_and_refuses_to_transfer_full_length_timings() {
+        let release = Signature {
+            title: "TVアニメ『チー付与』ノンクレジットエンディング映像／Luov「ロールプレイングライフ」",
+            artist: "SHOCHIKU anime Channel",
+            duration_ms: 90_000,
+            video_id: "1__lAvsdai8",
+            ..signature()
+        };
+        assert_eq!(release.credited_artist(), "Luov");
+        assert_eq!(
+            release.title_variants().last().unwrap(),
+            "ロールプレイングライフ"
+        );
+        for title in [
+            "ロールプレイングライフ (TV Size)",
+            "ロールプレイングライフ - TVサイズ",
+            "ロールプレイングライフ テレビ版",
+        ] {
+            assert!(
+                same_recording(&release, title, "Luov", Some(90_500.0)),
+                "{title}"
+            );
+            assert!(!same_recording(&release, title, "Luov", Some(104_000.0)));
+            assert!(!same_recording(
+                &release,
+                title,
+                "SHOCHIKU anime Channel",
+                Some(90_000.0)
+            ));
+        }
+        // Even the same running time alone does not identify a TV edit.
+        assert!(!same_recording(
+            &release,
+            "ロールプレイングライフ",
+            "Luov",
+            Some(90_000.0)
+        ));
+        let full = LrclibRecord {
+            track_name: "ロールプレイングライフ".into(),
+            artist_name: "Luov".into(),
+            duration: 221.0,
+            plain_lyrics: None,
+            ..record()
+        };
+        let found = full.matching(&release).unwrap();
+        assert_eq!(found.evidence, Evidence::OriginalWork);
+        assert!(found.synced.is_none());
+        assert_eq!(found.plain.as_deref(), Some("a\nb\nc"));
+    }
+
+    #[test]
+    fn separates_publisher_performer_and_live_editions() {
+        let mv = Signature {
+            title: "Luov「ロールプレイングライフ」Music Video",
+            artist: "Label official",
+            ..signature()
+        };
+        assert_eq!(mv.credited_artist(), "Luov");
+        assert!(same_recording(
+            &mv,
+            "ロールプレイングライフ",
+            "Luov",
+            Some(244_500.0)
+        ));
+        assert!(!same_recording(
+            &mv,
+            "ロールプレイングライフ",
+            "Label official",
+            Some(244_500.0)
+        ));
+        let official = Signature {
+            title: "Luov - ロールプレイングライフ (Official MV)",
+            artist: "Luov",
+            ..signature()
+        };
+        assert_eq!(
+            official.title_variants().last().unwrap(),
+            "ロールプレイングライフ"
+        );
+        assert!(same_recording(
+            &official,
+            "ロールプレイングライフ",
+            "Luov",
+            Some(244_500.0)
+        ));
+        let cover = Signature {
+            title: "「カノン」を歌ってみた / Hana（原曲: 柊マグネタイト）",
+            artist: "Different uploader",
+            ..signature()
+        };
+        assert_eq!(cover.credited_artist(), "Hana");
+        assert!(same_recording(&cover, "カノン", "Hana", Some(244_500.0)));
+        assert!(!same_recording(
+            &cover,
+            "カノン",
+            "Different uploader",
+            Some(244_500.0)
+        ));
+        let live = Signature {
+            title: "カノン - Live Version",
+            artist: "Hana",
+            ..signature()
+        };
+        assert!(same_recording(
+            &live,
+            "カノン (Live)",
+            "Hana",
+            Some(244_000.0)
+        ));
+        assert!(!same_recording(&live, "カノン", "Hana", Some(244_000.0)));
+        assert!(!same_recording(
+            &live,
+            "カノン (Live)",
+            "Hana",
+            Some(249_000.0)
+        ));
+        assert!(!same_recording(
+            &live,
+            "カノン (Live at Budokan)",
+            "Hana",
+            Some(244_000.0)
+        ));
+        assert!(!same_recording(
+            &Signature {
+                title: "カノン (Live at Osaka)",
+                ..live
+            },
+            "カノン (Live at Budokan)",
+            "Hana",
+            Some(244_000.0)
+        ));
     }
 
     #[test]

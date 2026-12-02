@@ -29,6 +29,18 @@ also support their authored absolute spans. A document with collapsed timings ca
 still be read as plain text. External timed lyrics gain music notes at a long
 intro or a gap with a known end to the previous vocal cue.
 
+External lookups can read song and artist credits from music video titles and
+creditless anime opening or ending titles. TV edits, live recordings and
+covers need matching version metadata and a closely matching duration from
+an external source for timed lyrics. Captions identified by the playing video's
+ID keep their own timing. When the original work can be confirmed, its lyrics
+may be shown under **Original version (unsynced)**.
+
+Enabled sources enter the lookup in the configured order. Additional sources
+start while the first requests are pending, and the lookup closes when further
+results cannot improve the selected match. The playback cache evicts
+least-recently used lyrics within an 8 MiB estimated storage budget.
+
 The current recording's menu can open the separate [Alignment Lab](../tools/alignment-lab/README.md)
 to preview and apply locally generated lyrics.
 When checking synchronization, cover pause, seek in both directions, tempo

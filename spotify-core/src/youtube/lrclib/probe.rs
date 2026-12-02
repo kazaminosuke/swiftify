@@ -253,3 +253,52 @@ async fn live_lyrics_accuracy_probe() {
         );
     }
 }
+
+#[tokio::test]
+#[ignore = "opt-in anonymous probe for the anime ED and its separately released MV"]
+async fn live_anime_video_probe() {
+    let transport = Arc::new(Transport::new().expect("transport"));
+    transport.set_locale("ja");
+    let session = Session::new(transport, None);
+    let samples = [
+        (
+            "TVアニメ『チー付与』ノンクレジットエンディング映像／Luov「ロールプレイングライフ」",
+            "SHOCHIKU anime Channel",
+            "1__lAvsdai8",
+            90_000,
+        ),
+        (
+            "Luov「ロールプレイングライフ」Music Video",
+            "Luov",
+            "ze8zMuysnJA",
+            221_000,
+        ),
+    ];
+    for (title, artist, video_id, duration_ms) in samples {
+        let standard = session
+            .catalogue(json!({"operation": "lyrics", "id": video_id}))
+            .await;
+        let standard_lines = standard
+            .as_ref()
+            .ok()
+            .and_then(|response| response["lines"].as_array())
+            .map_or(0, Vec::len);
+        let signature = Signature {
+            title,
+            artist,
+            video_id,
+            duration_ms,
+            album: "",
+            providers: Some(PROVIDERS.to_vec()),
+        };
+        let result = measure(&session, &signature, false).await;
+        println!(
+            "{video_id} standard={standard_lines} fallback={} provider={} elapsed={}ms external={} first-party={}",
+            result.quality,
+            result.provider,
+            result.elapsed_ms,
+            result.lookup_requests,
+            result.first_party_requests
+        );
+    }
+}

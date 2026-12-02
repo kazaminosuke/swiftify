@@ -24,10 +24,10 @@
 #include "playback/Lyrics.h"
 #include "spotify/SpotifyTypes.h"
 
+#include <QCache>
 #include <QDateTime>
 #include <QDeadlineTimer>
 #include <QElapsedTimer>
-#include <QHash>
 #include <QObject>
 #include <QSet>
 #include <QTimer>
@@ -445,7 +445,7 @@ private:
     double m_volumeBeforeSleepTimer = -1;
     SleepFade m_sleepFade = SleepFade::None;
 
-    QHash<QString, YoutubeLyrics> m_lyricsCache;
+    QCache<QString, YoutubeLyrics> m_lyricsCache;
     void invalidateLyricsCache(const QString &uri);
     void updateYoutubeHistoryTimer();
     void triggerYoutubeHistoryReport();

@@ -1476,6 +1476,46 @@ private slots:
                           << " us, p95 " << warmNs[37] / 1000 << " us, 0 lyric requests";
     }
 
+    void largeLyricsEvictOlderResponsesBeforeTheCountLimit()
+    {
+        RadioRig rig;
+        rig.settings.setExternalLyricsEnabled(false);
+        const QString words(300'000, u'a');
+        const QString response = QString::fromUtf8(QJsonDocument(QJsonObject{
+            {QStringLiteral("lines"), QJsonArray{QJsonObject{
+                {QStringLiteral("text"), words}, {QStringLiteral("startMs"), 1000}}}},
+            {QStringLiteral("timed"), true},
+        }).toJson(QJsonDocument::Compact));
+        constexpr int tracks = 16;
+        for (int index = 0; index < tracks; ++index) {
+            const auto song = youtubeSong(index);
+            rig.player.play(song, {song});
+            const auto play = rig.core.take(QStringLiteral("playTrack"));
+            const auto request = rig.core.take(QStringLiteral("youtubeRequest"));
+            QVERIFY(play && request);
+            play->succeed();
+            request->succeed(response);
+            QTRY_VERIFY(!rig.player.isLoadingLyrics());
+            QVERIFY(rig.player.hasLyrics());
+        }
+
+        const auto oldest = youtubeSong(0);
+        rig.player.play(oldest, {oldest});
+        const auto request = rig.core.take(QStringLiteral("youtubeRequest"));
+        const auto play = rig.core.take(QStringLiteral("playTrack"));
+        QVERIFY(play && request);
+        request->succeed(QStringLiteral("{}"));
+        play->succeed();
+        Rig::settle();
+
+        const auto newest = youtubeSong(tracks - 1);
+        rig.player.play(newest, {newest});
+        QVERIFY(rig.player.hasLyrics());
+        QVERIFY(!rig.core.take(QStringLiteral("youtubeRequest")));
+        QVERIFY(rig.player.lyrics()->lineAt(0));
+        QCOMPARE(rig.player.lyrics()->lineAt(0)->words, words);
+    }
+
     void aScrubOnlyCommitsForTheSameSong()
     {
         ScrubSession session;
