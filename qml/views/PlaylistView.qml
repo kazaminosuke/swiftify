@@ -37,6 +37,9 @@ Item {
     }
     readonly property bool filterActive: Library.playlistFilterQuery.trim().length > 0
 
+    function suspendRows() { tracks.suspendRows() }
+    function restoreRows() { tracks.restoreRows() }
+
     EmptyState {
         anchors.centerIn: parent
         Reveal.shown: !root.playlist.valid
@@ -45,11 +48,14 @@ Item {
     }
 
     SongListPage {
+        id: tracks
+        objectName: "playlistTracks"
         anchors.fill: parent
         Reveal.shown: root.playlist.valid
         songs: Library.displayedPlaylistSongs
         loading: Library.loadingSongs
         loadingMore: Library.playlistPagesLoading
+        deferOffscreenArtwork: true
         allowsPlaylistRemoval: Library.selectedPlaylistEditable
         reorderable: Library.canReorderPlaylist
         showsEmpty: Library.playlistSongs.count === 0 || Library.displayedPlaylistSongs.count === 0

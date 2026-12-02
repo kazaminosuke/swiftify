@@ -43,15 +43,49 @@ ListView {
     /// more rows are on their way below the ones shown (a long playlist)
     property bool loadingMore: false
     property string loadingMoreText: qsTr("Loading more songs…")
+    property bool deferOffscreenArtwork: false
+    property bool rowsSuspended: false
+    property bool restorePending: false
+    property real savedContentOffset: 0
 
     readonly property real margin: Appearance.sizes.pageMargin
 
-    model: loading ? null : songs
+    model: loading || rowsSuspended ? null : songs
     boundsBehavior: Flickable.StopAtBounds
     reuseItems: true
-    cacheBuffer: 600
+    cacheBuffer: deferOffscreenArtwork ? 160 : 600
     bottomMargin: Appearance.sizes.playerBarClearance
     ScrollBar.vertical: StyledScrollBar { topPadding: 3 + Appearance.sizes.topBarHeight }
+
+    onCountChanged: if (restorePending) Qt.callLater(restoreScrollPosition)
+    onLoadingChanged: if (restorePending) Qt.callLater(restoreScrollPosition)
+    onLoadingMoreChanged: if (restorePending) Qt.callLater(restoreScrollPosition)
+    onMovementStarted: restorePending = false
+
+    function suspendRows() {
+        cancelFlick()
+        restorePending = false
+        savedContentOffset = contentY - originY
+        rowsSuspended = true
+    }
+
+    function restoreRows() {
+        if (!rowsSuspended) return
+        rowsSuspended = false
+        restorePending = true
+        Qt.callLater(restoreScrollPosition)
+    }
+
+    function restoreScrollPosition() {
+        if (!restorePending) return
+        forceLayout()
+        const first = originY - topMargin
+        const last = originY + contentHeight + bottomMargin - height
+        const saved = originY + savedContentOffset
+        if (saved > last && (loading || loadingMore)) return
+        restorePending = false
+        contentY = Math.max(first, Math.min(saved, last))
+    }
 
     header: Column {
         width: root.width
@@ -78,13 +112,16 @@ ListView {
             height: 240
             Reveal.shown: root.loading
 
-            Column {
+            Loader {
                 anchors.centerIn: parent
-                spacing: 12
-                LoadingSpinner { anchors.horizontalCenter: parent.horizontalCenter }
-                StyledText {
-                    text: root.loadingText
-                    color: Appearance.colors.onSurfaceVariant
+                active: parent.visible
+                sourceComponent: Column {
+                    spacing: 12
+                    LoadingSpinner { anchors.horizontalCenter: parent.horizontalCenter }
+                    StyledText {
+                        text: root.loadingText
+                        color: Appearance.colors.onSurfaceVariant
+                    }
                 }
             }
         }
@@ -94,11 +131,14 @@ ListView {
             height: 280
             Reveal.shown: !root.loading && root.showsEmpty
 
-            EmptyState {
+            Loader {
                 anchors.centerIn: parent
-                symbol: root.emptySymbol
-                title: root.emptyTitle
-                description: root.emptyDescription
+                active: parent.visible
+                sourceComponent: EmptyState {
+                    symbol: root.emptySymbol
+                    title: root.emptyTitle
+                    description: root.emptyDescription
+                }
             }
         }
     }
@@ -107,15 +147,17 @@ ListView {
         width: root.width
         height: root.loadingMore ? 72 : 0
 
-        Row {
+        Loader {
             anchors.centerIn: parent
-            spacing: 12
-            visible: root.loadingMore
-            LoadingSpinner { anchors.verticalCenter: parent.verticalCenter }
-            StyledText {
-                anchors.verticalCenter: parent.verticalCenter
-                text: root.loadingMoreText
-                color: Appearance.colors.onSurfaceVariant
+            active: root.loadingMore && root.visible
+            sourceComponent: Row {
+                spacing: 12
+                LoadingSpinner { anchors.verticalCenter: parent.verticalCenter }
+                StyledText {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.loadingMoreText
+                    color: Appearance.colors.onSurfaceVariant
+                }
             }
         }
     }
@@ -127,6 +169,12 @@ ListView {
         width: root.width - 2 * root.margin
         songs: root.songs
         allowsPlaylistRemoval: root.allowsPlaylistRemoval
+        artworkWanted: !root.deferOffscreenArtwork || (root.visible && !row.inReusePool
+                       && row.y + row.height >= root.contentY - row.height
+                       && row.y <= root.contentY + root.height + row.height)
+        property bool inReusePool: false
+        ListView.onPooled: inReusePool = true
+        ListView.onReused: inReusePool = false
 
         // reordering: hold and drag a row; a line shows where it will land
         DragHandler {

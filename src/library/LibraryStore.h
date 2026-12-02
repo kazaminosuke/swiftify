@@ -26,6 +26,7 @@
 #include "spotify/SpotifyLink.h"
 #include "spotify/SpotifyTypes.h"
 
+#include <QCache>
 #include <QHash>
 #include <QPointer>
 #include <QObject>
@@ -121,7 +122,7 @@ class LibraryStore : public QObject {
 
     /// the open playlist as stored, and as shown (filtered and sorted)
     Q_PROPERTY(swiftify::SongListModel *playlistSongs READ playlistSongs CONSTANT FINAL)
-    Q_PROPERTY(swiftify::SongListModel *displayedPlaylistSongs READ displayedPlaylistSongs CONSTANT FINAL)
+    Q_PROPERTY(swiftify::SongListModel *displayedPlaylistSongs READ displayedPlaylistSongs NOTIFY displayedPlaylistSongsChanged FINAL)
     Q_PROPERTY(QString playlistFilterQuery READ playlistFilterQuery WRITE setPlaylistFilterQuery NOTIFY playlistViewChanged FINAL)
     Q_PROPERTY(SortOrder playlistSortOrder READ playlistSortOrder WRITE setPlaylistSortOrder NOTIFY playlistViewChanged FINAL)
     Q_PROPERTY(bool playlistSortReversed READ playlistSortReversed WRITE setPlaylistSortReversed NOTIFY playlistViewChanged FINAL)
@@ -431,6 +432,7 @@ signals:
     void profileChanged();
     void pinsChanged();
     void playlistViewChanged();
+    void displayedPlaylistSongsChanged();
     void searchChanged();
     void savedChanged();
     void savedSongTotalChanged();
@@ -480,6 +482,9 @@ private:
     void persistSearchHistory();
     void setSearchHistory(const QList<Song> &songs);
     void appendPlaylistSongs(const QList<Song> &rows);
+    void trimPlaylistSongs(int count);
+    void reconcileYoutubePlaylistPage(const QList<Song> &rows, int offset);
+    void rememberPlaylistSongs(const QString &playlistId);
     void adjustPlaylistSongCount(const QString &id, int delta);
     void reportError(const QString &context, const QString &message);
     void reset();
@@ -559,7 +564,7 @@ private:
     QCoro::Task<> runArtistReleases(Artist artist, ArtistInfo info, quint64 generation);
     QCoro::Task<> loadYoutubeAccount(quint64 generation);
     QCoro::Task<> runHistoryRemove(Song song, quint64 generation);
-    QCoro::Task<> appendPlaylistPages(Playlist playlist, QJsonObject request, CancelToken token);
+    QCoro::Task<> appendPlaylistPages(Playlist playlist, QJsonObject request, int loadedCount, CancelToken token);
     QCoro::Task<> fillYoutubePlaylistCounts(QStringList ids, quint64 generation, CancelToken token);
     void loadYoutubePlaylistCounts();
     void saveYoutubePlaylistCounts() const;
@@ -593,8 +598,8 @@ private:
     PlaylistListModel *m_playlists;
     PlaylistListModel *m_pinnedPlaylists;
 
-    QList<Song> m_songs;
     SongListModel *m_playlistSongs;
+    SongListModel *m_projectedPlaylistSongs;
     SongListModel *m_displayedPlaylistSongs;
     QString m_playlistFilterQuery;
     SortOrder m_sortOrder = SortOrder::Playlist;
@@ -646,7 +651,8 @@ private:
     bool m_loadingArtist = false;
     bool m_savingPlaylist = false;
 
-    RecentlyOpened<QList<Song>> m_openedPlaylists {8};
+    // The active playlist lives in its model. Only departed lists use this cache.
+    QCache<QString, QList<Song>> m_openedPlaylists {16 * 1024 * 1024};
     /// the playlists' and saved songs' last loaded lists, kept across restarts
     SongListCache m_songListCache {paths::cacheDirectory() + QStringLiteral("/song-lists")};
     RecentlyOpened<QList<Song>> m_openedAlbums {8};

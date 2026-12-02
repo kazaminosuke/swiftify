@@ -71,20 +71,16 @@ QHash<int, QByteArray> SongListModel::roleNames() const
     };
 }
 
-qint64 SongListModel::totalDurationMs() const
-{
-    qint64 total = 0;
-    for (const Song &song : m_songs) {
-        total += song.durationMs;
-    }
-    return total;
-}
-
 void SongListModel::setSongs(const QList<Song> &songs)
 {
+    if (m_songs.isEmpty() && songs.isEmpty()) {
+        return;
+    }
     if (!applyAsEdits(songs)) {
         beginResetModel();
         m_songs = songs;
+        m_totalDurationMs = 0;
+        for (const Song &song : songs) m_totalDurationMs += song.durationMs;
         endResetModel();
     }
     // the total duration changes with any new list, even one of the same length.
@@ -93,9 +89,10 @@ void SongListModel::setSongs(const QList<Song> &songs)
 
 bool SongListModel::applyAsEdits(const QList<Song> &songs)
 {
+    if (m_songs.isEmpty() || songs.isEmpty()) return false;
     // a page added below the rows already shown (a long playlist loading in the
     // background) inserts once, so the view keeps its place
-    if (!m_songs.isEmpty() && songs.size() > m_songs.size()) {
+    if (songs.size() > m_songs.size()) {
         bool prefix = true;
         for (qsizetype row = 0; row < m_songs.size(); ++row) {
             if (m_songs.at(row).instanceId == 0 || m_songs.at(row).instanceId != songs.at(row).instanceId) {
@@ -107,6 +104,7 @@ bool SongListModel::applyAsEdits(const QList<Song> &songs)
             const qsizetype first = m_songs.size();
             beginInsertRows({}, int(first), int(songs.size() - 1));
             m_songs.append(songs.mid(first));
+            for (qsizetype row = first; row < songs.size(); ++row) m_totalDurationMs += songs.at(row).durationMs;
             endInsertRows();
             return true;
         }
@@ -148,6 +146,7 @@ bool SongListModel::applyAsEdits(const QList<Song> &songs)
     for (qsizetype row = m_songs.size() - 1; row >= 0; --row) {
         if (!next.contains(m_songs.at(row).instanceId)) {
             beginRemoveRows({}, int(row), int(row));
+            m_totalDurationMs -= m_songs.at(row).durationMs;
             m_songs.removeAt(row);
             endRemoveRows();
         }
@@ -155,11 +154,13 @@ bool SongListModel::applyAsEdits(const QList<Song> &songs)
     // what is left runs in the new list's order, so the gaps fill top down
     for (qsizetype row = 0; row < songs.size(); ++row) {
         if (row < m_songs.size() && m_songs.at(row).instanceId == songs.at(row).instanceId) {
+            m_totalDurationMs += qint64(songs.at(row).durationMs) - m_songs.at(row).durationMs;
             m_songs[row] = songs.at(row);
             continue;
         }
         beginInsertRows({}, int(row), int(row));
         m_songs.insert(row, songs.at(row));
+        m_totalDurationMs += songs.at(row).durationMs;
         endInsertRows();
     }
     if (!m_songs.isEmpty()) {
@@ -190,6 +191,7 @@ void SongListModel::removeAll(const std::function<bool(const Song &)> &predicate
     for (int row = int(m_songs.size()) - 1; row >= 0; --row) {
         if (predicate(m_songs.at(row))) {
             beginRemoveRows({}, row, row);
+            m_totalDurationMs -= m_songs.at(row).durationMs;
             m_songs.removeAt(row);
             endRemoveRows();
         }
@@ -201,6 +203,7 @@ void SongListModel::append(const Song &song)
 {
     beginInsertRows({}, int(m_songs.size()), int(m_songs.size()));
     m_songs.append(song);
+    m_totalDurationMs += song.durationMs;
     endInsertRows();
     emit countChanged();
 }
@@ -213,7 +216,23 @@ void SongListModel::appendSongs(const QList<Song> &songs)
     const int first = int(m_songs.size());
     beginInsertRows({}, first, first + int(songs.size()) - 1);
     m_songs.append(songs);
+    for (const Song &song : songs) m_totalDurationMs += song.durationMs;
     endInsertRows();
+    emit countChanged();
+}
+
+void SongListModel::truncate(int count)
+{
+    Q_ASSERT(count >= 0);
+    if (count >= m_songs.size()) return;
+    beginRemoveRows({}, count, int(m_songs.size()) - 1);
+    for (qsizetype row = count; row < m_songs.size(); ++row) m_totalDurationMs -= m_songs.at(row).durationMs;
+    if (count == 0) {
+        m_songs = QList<Song> {};
+    } else {
+        m_songs.remove(count, m_songs.size() - count);
+    }
+    endRemoveRows();
     emit countChanged();
 }
 

@@ -587,14 +587,13 @@ void LibraryStore::clearRecentSearches()
 
 // --- long playlists ------------------------------------------------------------------
 
-QCoro::Task<> LibraryStore::appendPlaylistPages(Playlist playlist, QJsonObject request, CancelToken token)
+QCoro::Task<> LibraryStore::appendPlaylistPages(Playlist playlist, QJsonObject request, int loadedCount, CancelToken token)
 {
     // Pages after the first are appended as they arrive, so a playlist of
     // thousands of songs can be browsed and played at once. Editing the order
     // waits until every page and occurrence id is known (canReorderPlaylist).
     const Destination target {Page::Playlist, playlist.id};
     const QPointer<LibraryStore> owner(this);
-    setLoading(m_playlistPagesLoading, true);
     QSet<QString> cursors;
     bool completeOrder = true;
     try {
@@ -609,16 +608,20 @@ QCoro::Task<> LibraryStore::appendPlaylistPages(Playlist playlist, QJsonObject r
             if (!owner || !(m_destination == target)) co_return;
             if (!page.value(QStringLiteral("completePlaylistOrder")).toBool()) completeOrder = false;
             const QList<Song> rows = youtubeSongs(page.value(QStringLiteral("items")).toArray());
-            appendPlaylistSongs(rows);
+            reconcileYoutubePlaylistPage(rows, loadedCount);
+            loadedCount += int(rows.size());
             request.insert(QStringLiteral("continuation"), page.value(QStringLiteral("continuation")).toString());
         }
         if (!owner || !(m_destination == target)) co_return;
-        QSet<QString> occurrences;
-        for (const Song &song : std::as_const(m_songs)) occurrences.insert(song.playlistItemId);
-        m_youtubePlaylistOrderComplete = m_youtubePlaylistOrderComplete && completeOrder
-            && !occurrences.contains(QString()) && occurrences.size() == m_songs.size();
+        trimPlaylistSongs(loadedCount);
+        if (m_youtubePlaylistOrderComplete && completeOrder) {
+            QSet<QString> occurrences;
+            for (const Song &song : m_playlistSongs->songs()) occurrences.insert(song.playlistItemId);
+            completeOrder = !occurrences.contains(QString()) && occurrences.size() == loadedCount;
+        }
+        m_youtubePlaylistOrderComplete = m_youtubePlaylistOrderComplete && completeOrder;
         Playlist updated = selectedPlaylist();
-        updated.songCount = int(m_songs.size());
+        updated.songCount = loadedCount;
         recordYoutubePlaylistCount(updated.id, updated.songCount);
         m_destination.playlist = updated;
         QList<Playlist> playlists = m_playlistList;
@@ -632,11 +635,13 @@ QCoro::Task<> LibraryStore::appendPlaylistPages(Playlist playlist, QJsonObject r
         emit selectedPlaylistChanged();
         emit playlistViewChanged();
     } catch (const Cancelled &) {
-        if (owner) setLoading(m_playlistPagesLoading, false);
+        // A newly selected destination owns its own loading flag.
+        if (owner && !isCancelled(token)) setLoading(m_playlistPagesLoading, false);
     } catch (const SpotifyError &error) {
-        if (!owner) co_return;
+        if (!owner || isCancelled(token)) co_return;
         setLoading(m_playlistPagesLoading, false);
         if (m_destination == target) {
+            trimPlaylistSongs(loadedCount);
             m_youtubePlaylistOrderComplete = false;
             emit playlistViewChanged();
             reportError(QStringLiteral("Loading more songs from \"%1\"").arg(playlist.name),

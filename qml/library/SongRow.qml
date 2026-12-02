@@ -33,6 +33,7 @@ T.AbstractButton {
     property bool showsNumber: true
     property bool fromSearch: false
     property bool allowsPlaylistRemoval: false
+    property bool artworkWanted: true
 
     readonly property bool isCurrent: Player.hasSong && Player.currentSong.instanceId === song.instanceId
     readonly property bool saved: Library.savedRevision >= 0 && Library.isSaved(song.uri)
@@ -146,10 +147,13 @@ T.AbstractButton {
             height: 44
             opacity: root.song.isPlayable ? 1 : 0.38
 
-            ArtworkImage {
+            Loader {
                 anchors.fill: parent
-                radius: 6
-                source: root.song.artworkUrl
+                active: root.artworkWanted
+                sourceComponent: ArtworkImage {
+                    radius: 6
+                    source: root.song.artworkUrl
+                }
             }
 
             // the playing row's meter, built for it alone, and kept as the

@@ -58,6 +58,7 @@ public:
     QCoro::Task<> restartAudioOutput() override;
     QCoro::Task<QString> youtubeRequest(QString json) override;
     QCoro::Task<QString> youtubeRequest(QString json, CancelToken token) override;
+    QCoro::Task<QByteArray> youtubeRequestBytes(QByteArray json, CancelToken token) override;
     QCoro::Task<> setYoutubeSession(QByteArray json);
     QCoro::Task<QString> lyricsJson(QString spotifyUri) override;
     QCoro::Task<QString> playlistJson(QString playlistUri) override;
@@ -98,6 +99,8 @@ private:
     /// starts a call through `start` and waits for its completion
     template <typename Start>
     QCoro::Task<QString> request(Start start, CancelToken token = {});
+    template <typename Start>
+    QCoro::Task<QByteArray> requestBytes(Start start, CancelToken token);
 
     SwiftifyCore *m_core = nullptr;
     int m_youtubeQuality = 0;

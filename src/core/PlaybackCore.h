@@ -20,6 +20,7 @@
 
 #include "core/Async.h"
 
+#include <QByteArray>
 #include <QJsonObject>
 #include <QList>
 #include <QObject>
@@ -83,6 +84,11 @@ public:
         const auto result = co_await youtubeRequest(std::move(json));
         throwIfCancelled(token);
         co_return result;
+    }
+    virtual QCoro::Task<QByteArray> youtubeRequestBytes(QByteArray json, CancelToken token)
+    {
+        const auto result = co_await youtubeRequest(QString::fromUtf8(json), std::move(token));
+        co_return result.toUtf8();
     }
     virtual QCoro::Task<QString> lyricsJson(QString spotifyUri) = 0;
     /// a playlist's songs read through the session, shaped like the web api's

@@ -59,7 +59,7 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     int count() const { return int(m_songs.size()); }
-    qint64 totalDurationMs() const;
+    qint64 totalDurationMs() const { return m_totalDurationMs; }
     const QList<Song> &songs() const { return m_songs; }
     /// a list that keeps some of these rows, in the same order, arrives as
     /// removals and insertions, so a view keeps its rows and can animate the
@@ -71,6 +71,7 @@ public:
     void removeAll(const std::function<bool(const Song &)> &predicate);
     void append(const Song &song);
     void appendSongs(const QList<Song> &songs);
+    void truncate(int count);
 
     Q_INVOKABLE swiftify::Song at(int row) const;
     Q_INVOKABLE int indexOfInstance(quint64 instanceId) const;
@@ -82,6 +83,7 @@ private:
     bool applyAsEdits(const QList<Song> &songs);
 
     QList<Song> m_songs;
+    qint64 m_totalDurationMs = 0;
 };
 
 } // namespace swiftify

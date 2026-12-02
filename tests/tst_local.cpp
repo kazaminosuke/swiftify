@@ -663,6 +663,91 @@ private slots:
         core.reset();
     }
 
+    void youtubePlaylistRefreshKeepsConfirmedRowsAndCancelsOldPages()
+    {
+        QTemporaryDir storage;
+        Settings settings(storage.filePath(QStringLiteral("swiftify.conf")));
+        ErrorCenter errors {nullptr};
+        QNetworkAccessManager network;
+        testing::FakeCore core;
+        SpotifySession session(&core, nullptr, &network, &errors, nullptr, false);
+        LibraryStore store(&session, &settings, &errors, nullptr, true);
+        Playlist playlist;
+        playlist.id = QStringLiteral("PLfirst");
+        playlist.uri = QStringLiteral("youtube:playlist:PLfirst");
+        const QString first = QStringLiteral(R"({"continuation":"second-page","items":[
+            {"name":"One","uri":"youtube:track:NPdgPZ0u3zQ","playlistItemId":"first","durationMs":1000}]})");
+        const QString second = QStringLiteral(R"({"items":[
+            {"name":"Two","uri":"youtube:track:Pk9vPMurHVo","playlistItemId":"second","durationMs":2000}]})");
+        const QString empty = QStringLiteral(R"({"items":[]})");
+        const auto nextRequest = [&] { return core.take(QStringLiteral("youtubeRequest")); };
+        const auto finishRequest = [&](const QString &payload) {
+            const auto request = nextRequest();
+            if (!request) return false;
+            request->succeed(payload);
+            return true;
+        };
+
+        store.selectPlaylist(playlist);
+        QVERIFY(finishRequest(first));
+        QTRY_COMPARE(store.playlistSongs()->count(), 1);
+        QCOMPARE(store.displayedPlaylistSongs(), store.playlistSongs());
+        QCOMPARE(store.playlistSongs()->totalDurationMs(), 1000);
+        QVERIFY(store.playlistPagesLoading());
+        store.setPlaylistFilterQuery(QStringLiteral("Two"));
+        QCOMPARE(store.displayedPlaylistSongs()->count(), 0);
+        QVERIFY(finishRequest(second));
+        QTRY_COMPARE(store.playlistSongs()->count(), 2);
+        QCOMPARE(store.displayedPlaylistSongs()->count(), 1);
+        QCOMPARE(store.displayedPlaylistSongs()->totalDurationMs(), 2000);
+        QCOMPARE(store.playlistSongs()->totalDurationMs(), 3000);
+        QTRY_VERIFY(!store.playlistPagesLoading());
+        const quint64 firstInstance = store.playlistSongs()->at(0).instanceId;
+
+        store.showPlaylists();
+        QCOMPARE(store.playlistSongs()->count(), 0);
+        QCOMPARE(store.displayedPlaylistSongs()->count(), 0);
+        store.goBack();
+        QCOMPARE(store.displayedPlaylistSongs(), store.playlistSongs());
+        QCOMPARE(store.playlistSongs()->count(), 2);
+        QSignalSpy resets(store.playlistSongs(), &SongListModel::modelReset);
+        QSignalSpy removals(store.playlistSongs(), &SongListModel::rowsRemoved);
+        QVERIFY(finishRequest(first));
+        QTRY_VERIFY(store.playlistPagesLoading());
+        QCOMPARE(store.playlistSongs()->count(), 2);
+        QCOMPARE(store.playlistSongs()->at(0).instanceId, firstInstance);
+        QCOMPARE(resets.count(), 0);
+        QVERIFY(finishRequest(empty));
+        QTRY_VERIFY(!store.playlistPagesLoading());
+        QCOMPARE(store.playlistSongs()->count(), 1);
+        QCOMPARE(store.playlistSongs()->totalDurationMs(), 1000);
+        QCOMPARE(removals.count(), 1);
+        QCOMPARE(resets.count(), 0);
+
+        store.selectPlaylist(playlist);
+        QVERIFY(finishRequest(first));
+        QTRY_VERIFY(store.playlistPagesLoading());
+        const auto obsoleteContinuation = nextRequest();
+        QVERIFY(obsoleteContinuation);
+        Playlist other = playlist;
+        other.id = QStringLiteral("PLother");
+        other.uri = QStringLiteral("youtube:playlist:PLother");
+        store.selectPlaylist(other);
+        QVERIFY(!store.playlistPagesLoading());
+        QVERIFY(finishRequest(first));
+        QTRY_VERIFY(store.playlistPagesLoading());
+        const auto currentContinuation = nextRequest();
+        QVERIFY(currentContinuation);
+        obsoleteContinuation->succeed(second);
+        QCoreApplication::processEvents();
+        QVERIFY(store.playlistPagesLoading());
+        QCOMPARE(store.playlistSongs()->count(), 1);
+        currentContinuation->succeed(second);
+        QTRY_VERIFY(!store.playlistPagesLoading());
+        QCOMPARE(store.playlistSongs()->count(), 2);
+        core.reset();
+    }
+
     void youtubeCollectionsSavesAndLongPlaylists()
     {
         QTemporaryDir storage;

@@ -47,7 +47,7 @@ public:
     using QObject::QObject;
 
 signals:
-    void finished(bool ok, bool cancelled, const QString &payload);
+    void finished(bool ok, bool cancelled, const QByteArray &payload);
 };
 
 namespace {
@@ -172,15 +172,24 @@ void RustCore::drainCompletions()
     bool ok = false;
     char *payload = nullptr;
     while (m_core && m_generation == generation && swiftify_core_take_completion(m_core, &id, &ok, &payload)) {
-        const QString text = takeString(payload);
+        std::unique_ptr<char, decltype(&swiftify_string_free)> owned(payload, swiftify_string_free);
         if (const auto request = m_pending.take(id)) {
-            emit request->finished(ok, false, text);
+            const QByteArray bytes(owned.get());
+            owned.reset();
+            emit request->finished(ok, false, bytes);
         }
     }
 }
 
 template <typename Start>
 QCoro::Task<QString> RustCore::request(Start start, CancelToken token)
+{
+    const auto payload = co_await requestBytes(std::move(start), std::move(token));
+    co_return QString::fromUtf8(payload);
+}
+
+template <typename Start>
+QCoro::Task<QByteArray> RustCore::requestBytes(Start start, CancelToken token)
 {
     if (!m_core) throw Cancelled();
     throwIfCancelled(token);
@@ -202,10 +211,10 @@ QCoro::Task<QString> RustCore::request(Start start, CancelToken token)
         throw Cancelled();
     }
     if (!ok) {
-        throw SpotifyError(payload == QLatin1StringView(SWIFTIFY_CORE_SUPERSEDED)     ? SpotifyError::Kind::Superseded
-                           : payload == QLatin1StringView(SWIFTIFY_CORE_UNAVAILABLE) ? SpotifyError::Kind::Unavailable
-                                                                                      : SpotifyError::Kind::Core,
-                           payload);
+        throw SpotifyError(payload == SWIFTIFY_CORE_SUPERSEDED     ? SpotifyError::Kind::Superseded
+                           : payload == SWIFTIFY_CORE_UNAVAILABLE ? SpotifyError::Kind::Unavailable
+                                                                  : SpotifyError::Kind::Core,
+                           QString::fromUtf8(payload));
     }
     co_return payload;
 }
@@ -284,9 +293,14 @@ QCoro::Task<QString> RustCore::youtubeRequest(QString json)
 
 QCoro::Task<QString> RustCore::youtubeRequest(QString json, CancelToken token)
 {
-    const QByteArray payload = json.toUtf8();
-    co_return co_await request([&](quint64 id) { swiftify_core_youtube_request(m_core, id, payload.constData()); },
-                               std::move(token));
+    const auto result = co_await youtubeRequestBytes(json.toUtf8(), std::move(token));
+    co_return QString::fromUtf8(result);
+}
+
+QCoro::Task<QByteArray> RustCore::youtubeRequestBytes(QByteArray json, CancelToken token)
+{
+    co_return co_await requestBytes(
+        [&](quint64 id) { swiftify_core_youtube_request(m_core, id, json.constData()); }, std::move(token));
 }
 
 QCoro::Task<> RustCore::setYoutubeSession(QByteArray payload)

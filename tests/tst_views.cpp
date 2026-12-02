@@ -49,7 +49,9 @@
 #include <QUrlQuery>
 #include <QFontDatabase>
 #include <QJSValue>
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QMouseEvent>
 #include <QNetworkAccessManager>
 #include <QPainter>
@@ -1669,6 +1671,46 @@ private slots:
         rig.library.showSearch();
         QVERIFY(page() != second.data());
         QVERIFY(page() != first.data());
+    }
+
+    void hiddenPlaylistReleasesRowsAndRestoresScrollPosition()
+    {
+        Rig rig(false, true);
+        Playlist playlist;
+        playlist.id = QStringLiteral("PLtest");
+        playlist.name = QStringLiteral("Playlist for scrolling");
+        playlist.uri = QStringLiteral("youtube:playlist:PLtest");
+        rig.library.selectPlaylist(playlist);
+        const auto request = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(request);
+        QJsonArray rows;
+        for (int index = 0; index < 100; ++index) {
+            rows.append(QJsonObject {{QStringLiteral("name"), QStringLiteral("Song %1").arg(index)},
+                                     {QStringLiteral("uri"), QStringLiteral("youtube:track:NPdgPZ0u3zQ")},
+                                     {QStringLiteral("playlistItemId"), QString::number(index)}});
+        }
+        request->succeed(QString::fromUtf8(QJsonDocument(QJsonObject {{QStringLiteral("items"), rows}}).toJson()));
+        QCOMPARE(rig.library.playlistSongs()->count(), 100);
+        const auto host = rig.show(QStringLiteral("PageHost"));
+        QVERIFY(host);
+        const auto page = [&] { return host->property("currentPage").value<QQuickItem *>(); };
+        auto *tracks = page()->findChild<QQuickItem *>(QStringLiteral("playlistTracks"));
+        QVERIFY(tracks);
+        tracks->setProperty("contentY", 2000.0);
+        QVERIFY(QMetaObject::invokeMethod(tracks, "forceLayout"));
+        Rig::settle();
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY(QMetaObject::invokeMethod(tracks, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, 40)) && row);
+        const QPointer<QQuickItem> parkedRow = row;
+        const qreal offset = tracks->property("contentY").toReal() - tracks->property("originY").toReal();
+
+        rig.library.showPlaylists();
+        QVERIFY(!tracks->isVisible());
+        QTRY_VERIFY(!parkedRow);
+        rig.library.goBack();
+        QCOMPARE(page()->findChild<QQuickItem *>(QStringLiteral("playlistTracks")), tracks);
+        QTRY_VERIFY(qAbs(tracks->property("contentY").toReal() - tracks->property("originY").toReal() - offset) < 1);
+        QCOMPARE(rig.library.playlistSongs()->count(), 100);
     }
 
     void aRingIsCutAlongTheSquiggle()

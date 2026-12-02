@@ -107,6 +107,9 @@ Item {
         } else {
             behind.returnCover = null
         }
+        if (behind.page === playlistPage && behind.view) {
+            (behind.view as PlaylistView).suspendRows()
+        }
         behind.visible = false
         const slot = slotFor(componentFor(Library.page), true)
         const grown = withoutLast()
@@ -144,6 +147,9 @@ Item {
             back.built = true
         }
         back.visible = true
+        if (back.page === playlistPage && back.view) {
+            (back.view as PlaylistView).restoreRows()
+        }
         if (flies && cover.visible) {
             UiState.launchReturn(from, cover, back.returnSource, back.returnCircular)
         }
