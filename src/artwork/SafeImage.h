@@ -18,9 +18,9 @@ inline QImage readSafeImage(QIODevice &device, int maxSide)
         && format != "gif" && format != "bmp" && format != "avif") return {};
     const QSize size = reader.size();
     constexpr qint64 maxPixels = 32 * 1024 * 1024;
-    if (size.isEmpty() || qint64(size.width()) * size.height() > maxPixels) return {};
+    if (maxSide < 1 || size.isEmpty() || qint64(size.width()) * size.height() > maxPixels) return {};
     if (qMax(size.width(), size.height()) > maxSide) {
-        reader.setScaledSize(size.scaled(maxSide, maxSide, Qt::KeepAspectRatio));
+        reader.setScaledSize(size.scaled(maxSide, maxSide, Qt::KeepAspectRatio).expandedTo(QSize(1, 1)));
     }
     const QImage image = reader.read();
     if (qint64(image.width()) * image.height() > maxPixels) return {};

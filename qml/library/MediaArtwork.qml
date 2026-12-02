@@ -60,6 +60,7 @@ Item {
         placeholderSymbol: root.placeholderSymbol
         fallbackKey: root.fallbackKey
         circular: root.circular
+        cropNonSquare: root.circular
         radius: root.radius
         scale: root.hovered ? 1.015 : 1
         // hidden while a cover flies home to it

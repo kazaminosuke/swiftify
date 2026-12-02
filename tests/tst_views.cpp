@@ -52,6 +52,7 @@
 #include <QJsonDocument>
 #include <QMouseEvent>
 #include <QNetworkAccessManager>
+#include <QPainter>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlListReference>
@@ -1741,6 +1742,70 @@ private slots:
         QVERIFY(red(rig.render().pixel(160, 160)));
     }
 
+    void nonSquareArtworkKeepsItsEdges_data()
+    {
+        QTest::addColumn<QSize>("size");
+        QTest::newRow("wide") << QSize(320, 180);
+        QTest::newRow("tall") << QSize(180, 320);
+        QTest::newRow("square") << QSize(320, 320);
+    }
+
+    void nonSquareArtworkKeepsItsEdges()
+    {
+        QFETCH(QSize, size);
+        Rig rig;
+        if (!rig.gpu) {
+            QSKIP("no GPU backend to draw the shaders with");
+        }
+        rig.engine.addImageProvider(QStringLiteral("art"), new ArtworkImageProvider);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QImage thumbnail(size, QImage::Format_RGB32);
+        thumbnail.fill(Qt::red);
+        {
+            QPainter painter(&thumbnail);
+            if (size.width() >= size.height()) {
+                painter.fillRect(0, 0, size.width() / 5, size.height(), Qt::green);
+                painter.fillRect(size.width() * 4 / 5, 0, size.width() / 5, size.height(), Qt::blue);
+            } else {
+                painter.fillRect(0, 0, size.width(), size.height() / 5, Qt::green);
+                painter.fillRect(0, size.height() * 4 / 5, size.width(), size.height() / 5, Qt::blue);
+            }
+        }
+        const QString path = directory.filePath(QStringLiteral("thumbnail.png"));
+        QVERIFY(thumbnail.save(path));
+
+        QQmlComponent component(&rig.engine);
+        component.setData("import QtQuick\nimport Swiftify\n"
+                          "ArtworkImage { x: 20; y: 20; width: 120; height: 120; radius: 0; fades: false }",
+                          QUrl());
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *cover = qobject_cast<QQuickItem *>(object.get());
+        QVERIFY(cover);
+        cover->setParentItem(rig.window->contentItem());
+        cover->setProperty("source", QUrl::fromLocalFile(path));
+        QTRY_VERIFY(cover->property("ready").toBool());
+        Rig::settle();
+        const QImage frame = rig.render();
+        const auto at = [&](QPoint point) { return pixelAt(rig, frame, point); };
+        QCOMPARE(at({80, 80}), QColor(Qt::red));
+        if (size.width() >= size.height()) {
+            QCOMPARE(at({30, 80}), QColor(Qt::green));
+            QCOMPARE(at({130, 80}), QColor(Qt::blue));
+            if (size.width() > size.height()) QVERIFY(at({80, 30}) != QColor(Qt::red));
+        } else {
+            QCOMPARE(at({80, 30}), QColor(Qt::green));
+            QCOMPARE(at({80, 130}), QColor(Qt::blue));
+            QVERIFY(at({30, 80}) != QColor(Qt::red));
+        }
+
+        cover->setVisible(false);
+        QTRY_VERIFY(!cover->property("ready").toBool());
+        cover->setVisible(true);
+        QTRY_VERIFY(cover->property("ready").toBool());
+    }
+
     void theCornerCameoComesUpForItsSoundtracks()
     {
         Rig rig;
@@ -3162,6 +3227,7 @@ private slots:
                                              "    property color borderColor: \"transparent\"\n"
                                              "    property size uvScale: Qt.size(1, 1)\n"
                                              "    property point uvOffset: Qt.point(0, 0)\n"
+                                             "    property color letterboxColor: \"transparent\"\n"
                                              "    property real waviness: %1\n"
                                              "    property real wavelength: 20\n"
                                              "    property real phase: 0\n"

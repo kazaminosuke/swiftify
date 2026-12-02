@@ -18,9 +18,7 @@
 
 #include "artwork/ArtworkPalette.h"
 
-#include <QBuffer>
 #include <QHash>
-#include "artwork/SafeImage.h"
 
 #include <algorithm>
 #include <cmath>
@@ -242,13 +240,6 @@ std::optional<WeightedPalette> extract(const QImage &cover)
         result.weights.append(0);
     }
     return result;
-}
-
-std::optional<WeightedPalette> extract(const QByteArray &encoded)
-{
-    QBuffer buffer;
-    buffer.setData(encoded);
-    return extract(readSafeImage(buffer, 4 * kGridSize));
 }
 
 } // namespace swiftify::palette

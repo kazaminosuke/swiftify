@@ -24,6 +24,7 @@
 #include "theme/ColorMath.h"
 #include "theme/Theme.h"
 
+#include <QPointer>
 #include <QQmlEngine>
 #include <QtConcurrent>
 
@@ -129,17 +130,18 @@ void PlayerStyle::artworkChanged()
     // the old palette stays until this resolves, so the accent never flashes.
     // a cover that will not load or be read gives way to the theme's, not
     // the last song's
-    m_artwork->bytes(url, [this, url](const QByteArray &data) {
-        if (url != m_artworkUrl) {
+    const QPointer<PlayerStyle> self(this);
+    m_artwork->image(url, palette::kThumbnailPixels, [this, self, url](const QImage &image) {
+        if (!self || url != m_artworkUrl) {
             return;
         }
-        if (data.isEmpty()) {
+        if (image.isNull()) {
             adoptFallback();
             return;
         }
         const bool dark = m_theme->dark();
-        QtConcurrent::run([data, dark]() -> std::optional<Target> {
-            const std::optional<WeightedPalette> palette = palette::extract(data);
+        QtConcurrent::run([image, dark]() -> std::optional<Target> {
+            const std::optional<WeightedPalette> palette = palette::extract(image);
             if (!palette) {
                 return std::nullopt;
             }

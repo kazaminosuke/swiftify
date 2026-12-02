@@ -72,6 +72,7 @@ Item {
         property color borderColor: "transparent"
         property size uvScale: Qt.size(1, 1)
         property point uvOffset: Qt.point(0, 0)
+        property color letterboxColor: "transparent"
         property real waviness: root.waviness
         property real wavelength: root.wavelength
         property real phase: root.phase

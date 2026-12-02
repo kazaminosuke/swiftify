@@ -162,6 +162,7 @@ StyledDialog {
                 property color borderColor: "transparent"
                 property size uvScale: Qt.size(1, 1)
                 property point uvOffset: Qt.point(0, 0)
+                property color letterboxColor: "transparent"
 
                 property real waviness: 0
                 property real wavelength: 22

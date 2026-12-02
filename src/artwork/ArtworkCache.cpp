@@ -27,7 +27,6 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QImageReader>
 #include <QLoggingCategory>
 #include <QNetworkAccessManager>
 #include <QNetworkDiskCache>
@@ -38,9 +37,7 @@
 #include <QtConcurrent>
 
 #include <algorithm>
-#include <optional>
 #include <utility>
-#include <QCoroSignal>
 
 namespace swiftify {
 
@@ -58,6 +55,7 @@ constexpr qint64 kDiskCacheBytes = 200LL * 1024 * 1024;
 // again (another size of it, its colours) does so within moments
 constexpr int kEncodedCacheBytes = 8 * 1024 * 1024;
 constexpr int kDecodedCacheBytes = 16 * 1024 * 1024;
+constexpr qsizetype kEntryOverhead = 256;
 constexpr int kMaxDownloads = 6;
 constexpr int kMaxPending = 256;
 constexpr int kMaxWaiters = 32;
@@ -68,9 +66,9 @@ QImage decode(const QByteArray &data, int pixels)
 {
     QBuffer buffer;
     buffer.setData(data);
-    const QImage image = readSafeImage(buffer, pixels);
+    QImage image = readSafeImage(buffer, pixels);
     // the format the scene graph uploads without converting
-    return image.isNull() ? image : image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    return std::move(image).convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
 } // namespace
@@ -136,24 +134,25 @@ bool ArtworkCache::allowsRemote(const QUrl &url, Remote remote)
     return false;
 }
 
-void ArtworkCache::bytes(const QUrl &url, BytesCallback callback)
+void ArtworkCache::requestBytes(const QUrl &url, DownloadRequest request)
 {
     const bool local = url.isLocalFile() && url.host().isEmpty() && !url.hasQuery() && !url.hasFragment()
         && QDir::isAbsolutePath(url.toLocalFile());
     if (!local && !allowsRemote(url, m_remote)) {
-        callback({});
+        request.deliver({});
         return;
     }
     if (const QByteArray *cached = m_encoded.object(url)) {
-        callback(*cached);
+        const QByteArray data = *cached;
+        request.deliver(data);
         return;
     }
     if (auto pending = m_downloads.find(url); pending != m_downloads.end()) {
         if (m_waiting.removeOne(url)) {
             m_waiting.enqueue(url);
         }
-        if (pending->size() >= kMaxWaiters) callback({});
-        else pending->append(std::move(callback));
+        if (pending->size() >= kMaxWaiters) request.deliver({});
+        else pending->append(std::move(request));
         return;
     }
     if (m_downloads.size() >= kMaxPending) {
@@ -161,11 +160,11 @@ void ArtworkCache::bytes(const QUrl &url, BytesCallback callback)
             const QUrl evicted = m_waiting.dequeue();
             deliver(evicted, {});
         } else {
-            callback({});
+            request.deliver({});
             return;
         }
     }
-    m_downloads.insert(url, {std::move(callback)});
+    m_downloads.insert(url, {std::move(request)});
     m_waiting.enqueue(url);
     pumpDownloads();
 }
@@ -174,6 +173,10 @@ void ArtworkCache::pumpDownloads()
 {
     while (m_active < kMaxDownloads && !m_waiting.isEmpty()) {
         const QUrl url = m_waiting.takeLast();
+        if (!wantsBytes(url)) {
+            deliver(url, {});
+            continue;
+        }
         ++m_active;
         if (url.isLocalFile()) {
             QtConcurrent::run(&m_workers, [path = url.toLocalFile()] {
@@ -219,102 +222,99 @@ void ArtworkCache::cancelRemote()
     for (auto *reply : m_replies.values()) reply->abort();
 }
 
-/// what a coroutine waits on while the callback form fetches
-class BytesWaiter : public QObject {
-    Q_OBJECT
-
-signals:
-    void done();
-};
-
-QCoro::Task<QByteArray> ArtworkCache::bytes(QUrl url)
-{
-    const auto waiter = std::make_shared<BytesWaiter>();
-    const auto result = std::make_shared<std::optional<QByteArray>>();
-    bytes(url, [waiter, result](const QByteArray &data) {
-        *result = data;
-        emit waiter->done();
-    });
-    if (!result->has_value()) {
-        co_await qCoro(waiter.get(), &BytesWaiter::done);
-    }
-    co_return result->value_or(QByteArray());
-}
-
 void ArtworkCache::finishDownload(const QUrl &url, const QByteArray &data)
 {
     --m_active;
-    if (!data.isEmpty() && data.size() <= kEncodedCacheBytes) {
-        m_encoded.insert(url, new QByteArray(data), int(data.size()));
+    const qsizetype cost = std::max(data.size(), data.capacity()) + kEntryOverhead + url.toEncoded().size();
+    if (!data.isEmpty() && cost <= kEncodedCacheBytes && wantsBytes(url)) {
+        m_encoded.insert(url, new QByteArray(data), cost);
     }
     deliver(url, data);
     pumpDownloads();
 }
 
+bool ArtworkCache::wantsBytes(const QUrl &url) const
+{
+    const auto pending = m_downloads.constFind(url);
+    return pending != m_downloads.cend() && std::ranges::any_of(*pending, [](const DownloadRequest &request) {
+        return request.wanted();
+    });
+}
+
 void ArtworkCache::deliver(const QUrl &url, const QByteArray &data)
 {
-    const QList<BytesCallback> callbacks = m_downloads.take(url);
-    for (const BytesCallback &callback : callbacks) {
-        callback(data);
+    const auto requests = m_downloads.take(url);
+    for (const DownloadRequest &request : requests) {
+        request.deliver(request.wanted() ? data : QByteArray());
     }
 }
 
-void ArtworkCache::image(const QUrl &url, int pixels, ImageCallback callback)
+bool ArtworkCache::wantsImage(const QString &key) const
 {
+    const auto pending = m_decodes.constFind(key);
+    return pending != m_decodes.cend() && std::ranges::any_of(*pending, &ImageRequest::wanted);
+}
+
+void ArtworkCache::finishImage(const QString &key, const QImage &image)
+{
+    const qsizetype cost = image.sizeInBytes() + kEntryOverhead + key.size() * sizeof(QChar);
+    if (!image.isNull() && cost <= kDecodedCacheBytes && wantsImage(key)) {
+        m_decoded.insert(key, new QImage(image), cost);
+    }
+    const auto requests = m_decodes.take(key);
+    for (const ImageRequest &request : requests) {
+        request.deliver(request.wanted() ? image : QImage());
+    }
+}
+
+void ArtworkCache::image(const QUrl &url, int pixels, ImageCallback callback,
+                         std::shared_ptr<const std::atomic_bool> cancelled)
+{
+    ImageRequest request {std::move(callback), std::move(cancelled)};
+    if (!request.wanted()) {
+        request.deliver({});
+        return;
+    }
     const int size = bucket(pixels);
     const QString key = QString::number(size) + u':' + url.toString();
     if (const QImage *cached = m_decoded.object(key)) {
-        callback(*cached);
+        const QImage image = *cached;
+        request.deliver(image);
         return;
     }
     auto pending = m_decodes.find(key);
     if (pending != m_decodes.end()) {
-        if (pending->size() >= kMaxWaiters) callback({});
-        else pending->append(std::move(callback));
+        if (pending->size() >= kMaxWaiters) request.deliver({});
+        else pending->append(std::move(request));
         return;
     }
     if (m_decodes.size() >= kMaxPending) {
-        callback({});
+        request.deliver({});
         return;
     }
-    m_decodes.insert(key, {std::move(callback)});
+    m_decodes.insert(key, {std::move(request)});
 
     if (url.scheme() == QStringLiteral("swiftify-cover")) {
         const QString identity = QUrlQuery(url).queryItemValue(QStringLiteral("key"), QUrl::FullyDecoded);
         const bool dark = url.path() == QStringLiteral("/dark");
         QtConcurrent::run(&m_workers, covers::fallback, identity, dark, size)
-            .then(this, [this, key](const QImage &image) {
-                m_decoded.insert(key, new QImage(image), int(image.sizeInBytes()));
-                const QList<ImageCallback> callbacks = m_decodes.take(key);
-                for (const ImageCallback &callback : callbacks) {
-                    callback(image);
-                }
-            });
+            .then(this, [this, key](const QImage &image) { finishImage(key, image); });
         return;
     }
 
-    bytes(url, [this, key, size](const QByteArray &data) {
-        if (data.isEmpty() || m_decodingBytes + data.size() > kMaxDecodingBytes) {
-            const QList<ImageCallback> callbacks = m_decodes.take(key);
-            for (const ImageCallback &callback : callbacks) {
-                callback({});
-            }
+    requestBytes(url, {[this, key, size](const QByteArray &data) {
+        const auto bytes = std::max(data.size(), data.capacity());
+        if (data.isEmpty() || m_decodingBytes + bytes > kMaxDecodingBytes) {
+            finishImage(key, {});
             return;
         }
-        const auto bytes = data.size();
         m_decodingBytes += bytes;
         QtConcurrent::run(&m_workers, decode, data, size)
             .then(this, [this, key, bytes](const QImage &image) {
                 m_decodingBytes -= bytes;
-                if (!image.isNull()) {
-                    m_decoded.insert(key, new QImage(image), int(std::min<qsizetype>(image.sizeInBytes(), kDecodedCacheBytes)));
-                }
-                const QList<ImageCallback> callbacks = m_decodes.take(key);
-                for (const ImageCallback &callback : callbacks) {
-                    callback(image);
-                }
+                finishImage(key, image);
             });
-    });
+    }, [this, key] { return wantsImage(key); }});
 }
 
 void ArtworkCache::invalidate(const QUrl &url)
@@ -339,16 +339,24 @@ public:
     {
         // the provider may be asked from the image loader's thread; the cache
         // and its network live on the gui thread.
-        QPointer<ArtworkResponse> self(this);
-        QMetaObject::invokeMethod(ArtworkCache::instance(), [self, url, pixels] {
-            ArtworkCache::instance()->image(url, pixels, [self](const QImage &image) {
-                if (self) {
-                    self->m_image = image;
-                    emit self->finished();
-                }
-            });
-        }, Qt::QueuedConnection);
+        const QPointer<ArtworkResponse> self(this);
+        auto *cache = ArtworkCache::instance();
+        if (cache) {
+            QMetaObject::invokeMethod(cache, [self, cache, url, pixels, cancelled = m_cancelled] {
+                if (!self) return;
+                cache->image(url, pixels, [self](const QImage &image) {
+                    if (self) {
+                        self->m_image = image;
+                        emit self->finished();
+                    }
+                }, cancelled);
+            }, Qt::QueuedConnection);
+        } else {
+            QMetaObject::invokeMethod(this, &ArtworkResponse::finished, Qt::QueuedConnection);
+        }
     }
+
+    void cancel() override { m_cancelled->store(true, std::memory_order_relaxed); }
 
     QQuickTextureFactory *textureFactory() const override
     {
@@ -361,6 +369,7 @@ public:
     }
 
 private:
+    const std::shared_ptr<std::atomic_bool> m_cancelled = std::make_shared<std::atomic_bool>(false);
     QImage m_image;
 };
 
@@ -375,5 +384,3 @@ QQuickImageResponse *ArtworkImageProvider::requestImageResponse(const QString &i
 }
 
 } // namespace swiftify
-
-#include "ArtworkCache.moc"

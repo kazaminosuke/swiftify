@@ -55,11 +55,11 @@ void ArtworkColors::setSource(const QUrl &source)
     }
     // the old colours stay until the new ones are ready
     QPointer<ArtworkColors> self(this);
-    ArtworkCache::instance()->bytes(source, [self, source](const QByteArray &data) {
-        if (!self || data.isEmpty() || self->m_source != source) {
+    ArtworkCache::instance()->image(source, palette::kThumbnailPixels, [self, source](const QImage &image) {
+        if (!self || image.isNull() || self->m_source != source) {
             return;
         }
-        QtConcurrent::run([data] { return palette::extract(data); })
+        QtConcurrent::run([image] { return palette::extract(image); })
             .then(self.data(), [self, source](const std::optional<WeightedPalette> &palette) {
                 if (!self || !palette) {
                     return;

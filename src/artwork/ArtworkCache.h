@@ -26,8 +26,7 @@
 #include <QQueue>
 #include <QThreadPool>
 #include <QUrl>
-#include <QCoroTask>
-
+#include <atomic>
 #include <functional>
 #include <memory>
 
@@ -46,7 +45,6 @@ class ArtworkCache : public QObject {
     Q_OBJECT
 
 public:
-    using BytesCallback = std::function<void(const QByteArray &)>;
     using ImageCallback = std::function<void(const QImage &)>;
 
     enum class Remote { Playback, YouTube, Disabled };
@@ -61,14 +59,27 @@ public:
     /// `pixels` rounded up to 32, from 32 up to 2048
     static int bucket(int pixels);
 
-    void bytes(const QUrl &url, BytesCallback callback);
-    QCoro::Task<QByteArray> bytes(QUrl url);
-    /// an image at least `pixels` on its longer side, from memory when there
-    void image(const QUrl &url, int pixels, ImageCallback callback);
+    /// Decode at up to `pixels` on the longer side, rounded to the cache bucket.
+    void image(const QUrl &url, int pixels, ImageCallback callback,
+               std::shared_ptr<const std::atomic_bool> cancelled = {});
     /// drops a url whose bytes changed under it, as a playlist cover's does
     void invalidate(const QUrl &url);
 
 private:
+    struct DownloadRequest {
+        std::function<void(const QByteArray &)> deliver;
+        std::function<bool()> wanted;
+    };
+    struct ImageRequest {
+        ImageCallback deliver;
+        std::shared_ptr<const std::atomic_bool> cancelled;
+        bool wanted() const { return !cancelled || !cancelled->load(std::memory_order_relaxed); }
+    };
+
+    void requestBytes(const QUrl &url, DownloadRequest request);
+    bool wantsBytes(const QUrl &url) const;
+    bool wantsImage(const QString &key) const;
+    void finishImage(const QString &key, const QImage &image);
     void pumpDownloads();
     void finishDownload(const QUrl &url, const QByteArray &data);
     void deliver(const QUrl &url, const QByteArray &data);
@@ -82,11 +93,11 @@ private:
     qint64 m_decodingBytes = 0;
     QCache<QUrl, QByteArray> m_encoded;
     QCache<QString, QImage> m_decoded;
-    QHash<QUrl, QList<BytesCallback>> m_downloads;
-    QHash<QString, QList<ImageCallback>> m_decodes;
+    QHash<QUrl, QList<DownloadRequest>> m_downloads;
+    QHash<QString, QList<ImageRequest>> m_decodes;
 };
 
-/// image://art/<size>/<url> for qml images
+/// image://art/<percent-encoded-url> for QML images
 class ArtworkImageProvider : public QQuickAsyncImageProvider {
 public:
     QQuickImageResponse *requestImageResponse(const QString &id, const QSize &requestedSize) override;

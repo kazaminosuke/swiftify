@@ -100,6 +100,7 @@ iconShape: "square"
                                            root.crop.height / Math.max(1, root.maker.photoSize.height))
             property point uvOffset: Qt.point(root.crop.x / Math.max(1, root.maker.photoSize.width),
                                               root.crop.y / Math.max(1, root.maker.photoSize.height))
+            property color letterboxColor: "transparent"
 
             property real waviness: 0
             property real wavelength: 22

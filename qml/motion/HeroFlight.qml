@@ -108,6 +108,7 @@ Item {
             scale: flyer.size / Math.max(1, UiState.heroBaseSize)
             source: UiState.heroSource
             circular: UiState.heroCircular
+            cropNonSquare: UiState.heroCircular
             // the corners keep the size they look on screen
             radius: Math.max(0, root.cornerRadius) / Math.max(0.01, scale)
             fades: false
@@ -122,6 +123,7 @@ Item {
             scale: flyer.size / width
             source: UiState.heroSource
             circular: UiState.heroCircular
+            cropNonSquare: UiState.heroCircular
             radius: Math.max(0, root.cornerRadius) / Math.max(0.01, scale)
             squiggleTurning: false
         }

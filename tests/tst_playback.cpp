@@ -1672,6 +1672,9 @@ private slots:
     void youtubePlaybackArtworkUpgradeAndHistoryTracking()
     {
         RadioRig rig;
+#if defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
+        Mpris mpris(&rig.player);
+#endif
         rig.player.setYoutubeSignedIn(true);
         rig.player.setYoutubeHistoryDelayMs(25);
         Song song = youtubeSong(42);
@@ -1687,12 +1690,13 @@ private slots:
         if (auto lyricReq = rig.core.take(QStringLiteral("youtubeRequest"))) {
             lyricReq->succeed(QStringLiteral("{}"));
         }
+        const QUrl videoArtwork(QStringLiteral("https://lh3.googleusercontent.com/hi-res=w640-h360-l90-rj"));
         rig.core.streamFormat = QJsonObject {
             {QStringLiteral("codec"), QStringLiteral("Opus")},
             {QStringLiteral("bitrate"), 135000},
             {QStringLiteral("sampleRate"), 48000},
             {QStringLiteral("itag"), 251},
-            {QStringLiteral("artworkUrl"), QStringLiteral("https://lh3.googleusercontent.com/hi-res=w544-h544-l90-rj")},
+            {QStringLiteral("artworkUrl"), videoArtwork.toString()},
         };
         const auto playCall = rig.core.take(QStringLiteral("playTrack"));
         QVERIFY(playCall);
@@ -1701,8 +1705,10 @@ private slots:
 
         QCOMPARE(songChanged.count(), 1);
         QVERIFY(artworkChanged.count() >= 2);
-        QCOMPARE(rig.player.currentArtworkUrl(),
-                 QUrl(QStringLiteral("https://lh3.googleusercontent.com/hi-res=w544-h544-l90-rj")));
+        QCOMPARE(rig.player.currentArtworkUrl(), videoArtwork);
+#if defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
+        QCOMPARE(mpris.metadata().value(QStringLiteral("mpris:artUrl")).toString(), videoArtwork.toString());
+#endif
 
         QTRY_VERIFY(std::any_of(rig.core.pending.cbegin(), rig.core.pending.cend(), [](const auto &call) {
             return call->name == QLatin1StringView("youtubeRequest");

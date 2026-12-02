@@ -18,7 +18,7 @@
 
 #version 440
 // artwork clipped to a rounded rectangle (or circle) with an optional inner
-// border, cropped to fill, in one pass with no layer or mask. with
+// border, cropped to fill or letterboxed, in one pass with no layer or mask. with
 // `waviness`, the edge is scalloped: a wave measured along the outline, so
 // the scallops run evenly down the sides and round the corners and meet
 // without a seam. it costs nothing while the waviness is zero.
@@ -43,6 +43,7 @@ layout(std140, binding = 0) uniform buf {
     vec4 borderColor;
     vec2 uvScale;
     vec2 uvOffset;
+    vec4 letterboxColor;
     // how deep the scallops cut, in pixels; 0 is a plain edge
     float waviness;
     // one scallop's length along the outline, in pixels
@@ -64,6 +65,15 @@ layout(binding = 1) uniform sampler2D source;
 
 const float PI = 3.14159265;
 const float REVEAL_SOFTNESS = 0.4;
+
+vec4 artworkColor()
+{
+    vec2 uv = qt_TexCoord0 * uvScale + uvOffset;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+        return letterboxColor;
+    }
+    return texture(source, uv);
+}
 
 float revealed()
 {
@@ -149,7 +159,7 @@ void main()
         float edge = curve - 2.0 * ringThickness;
         float edgeSlope = rise / max(edge, 1.0);
         float inside = (r - edge) / sqrt(1.0 + edgeSlope * edgeSlope);
-        vec4 art = texture(source, qt_TexCoord0 * uvScale + uvOffset) * clamp(0.5 - inside, 0.0, 1.0);
+        vec4 art = artworkColor() * clamp(0.5 - inside, 0.0, 1.0);
         fragColor = (art * (1.0 - line) + vec4(ringColor.rgb, 1.0) * line) * (qt_Opacity * revealed());
         return;
     }
@@ -160,7 +170,7 @@ void main()
     float corner = min(radius, min(halfSize.x, halfSize.y));
     float distanceToEdge = edgeDistance(point, halfSize, corner, scallopCount(0.5 * itemSize));
     float coverage = clamp(0.5 - distanceToEdge, 0.0, 1.0);
-    vec4 color = texture(source, qt_TexCoord0 * uvScale + uvOffset);
+    vec4 color = artworkColor();
     if (borderWidth > 0.0) {
         float inner = clamp(0.5 - (distanceToEdge + borderWidth), 0.0, 1.0);
         float band = coverage - inner;

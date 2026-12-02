@@ -75,6 +75,46 @@ private slots:
         QTRY_VERIFY(failed);
     }
 
+    void cancelledDecodeDoesNotKeepTheImage()
+    {
+        QNetworkAccessManager network;
+        ArtworkCache cache(&network);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath(QStringLiteral("wide-cover.jpg"));
+        QImage source(640, 360, QImage::Format_RGB32);
+        source.fill(Qt::blue);
+        QVERIFY(source.save(path));
+        const QUrl url = QUrl::fromLocalFile(path);
+        const auto cancelled = std::make_shared<std::atomic_bool>(false);
+        bool finished = false;
+        cache.image(url, 128, [&](const QImage &image) {
+            QVERIFY(image.isNull());
+            finished = true;
+        }, cancelled);
+        cancelled->store(true);
+        QTRY_VERIFY(finished);
+
+        QImage loaded;
+        cache.image(url, 128, [&](const QImage &image) { loaded = image; });
+        QVERIFY(loaded.isNull());
+        QTRY_VERIFY(!loaded.isNull());
+        QCOMPARE(loaded.size(), QSize(128, 72));
+
+        const auto abandoned = std::make_shared<std::atomic_bool>(false);
+        bool abandonedFinished = false;
+        cache.image(url, 64, [&](const QImage &image) {
+            QVERIFY(image.isNull());
+            abandonedFinished = true;
+        }, abandoned);
+        QImage shared;
+        cache.image(url, 64, [&](const QImage &image) { shared = image; });
+        abandoned->store(true);
+        QTRY_VERIFY(abandonedFinished);
+        QTRY_VERIFY(!shared.isNull());
+        QCOMPARE(shared.size(), QSize(64, 36));
+    }
+
     void fallbackIsStableAndVaried()
     {
         QSet<QByteArray> sleeves;

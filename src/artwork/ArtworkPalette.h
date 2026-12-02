@@ -39,10 +39,9 @@ struct WeightedPalette {
 namespace palette {
 
 constexpr int kDesiredCount = 5;
+constexpr int kThumbnailPixels = 128;
 
 std::optional<WeightedPalette> extract(const QImage &cover);
-/// decodes `encoded` at thumbnail size first, which is all the palette needs
-std::optional<WeightedPalette> extract(const QByteArray &encoded);
 
 } // namespace palette
 } // namespace swiftify

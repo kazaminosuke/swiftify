@@ -34,6 +34,7 @@ Item {
     property real borderWidth: 0
     property color borderColor: Qt.rgba(1, 1, 1, 0.12)
     property bool crossfade: false
+    property bool cropNonSquare: false
     /// a cover that arrives fades in over the placeholder; without, it is
     /// simply there, as a cover already decoded should be
     property bool fades: true
@@ -67,8 +68,8 @@ Item {
         const pixels = Math.min(maximumPixelSize, Math.max(16, Math.ceil(Math.max(width, height) * totalRatio / 32) * 32))
         return Math.ceil(pixels / screenRatio)
     }
-    /// what back holds is the cover front is loading, at another size
-    readonly property bool sameCover: back.status === Image.Ready && back.source.toString() === front.source.toString()
+    property string displayedSource: ""
+    readonly property bool sameCover: displayedSource.length > 0 && displayedSource === front.source.toString()
     /// how deep the edge's scallops cut, in pixels; 0 is a plain edge. while
     /// it is not 0 the scallops run slowly round the edge
     property real waviness: 0
@@ -115,6 +116,12 @@ Item {
             back.source = ""
         }
     }
+    onVisibleChanged: {
+        if (!visible) {
+            back.source = ""
+            displayedSource = ""
+        }
+    }
 
     function artworkUrl(url: url): string {
         const text = url.toString()
@@ -124,14 +131,23 @@ Item {
     component Layer: ShaderEffect {
         required property Item image
         property real imageAspect: 1
-        readonly property real itemAspect: height > 0 ? width / height : 1
+        readonly property real itemAspect: width > 0 && height > 0 ? width / height : 1
+        readonly property bool fitArtwork: !root.cropNonSquare && Math.abs(imageAspect - 1) > 0.02
         property variant source: image
         property size itemSize: Qt.size(width, height)
         property real radius
         property real borderWidth
         property color borderColor
-        property size uvScale: imageAspect > itemAspect ? Qt.size(itemAspect / imageAspect, 1) : Qt.size(1, imageAspect / itemAspect)
+        property size uvScale: {
+            if (fitArtwork) {
+                return imageAspect > itemAspect ? Qt.size(1, imageAspect / itemAspect)
+                                                : Qt.size(itemAspect / imageAspect, 1)
+            }
+            return imageAspect > itemAspect ? Qt.size(itemAspect / imageAspect, 1)
+                                            : Qt.size(1, imageAspect / itemAspect)
+        }
         property point uvOffset: Qt.point((1 - uvScale.width) / 2, (1 - uvScale.height) / 2)
+        property color letterboxColor: Appearance.colors.surfaceContainerHighest
         property real waviness: Settings.noShapes ? 0 : root.waviness
         property real wavelength: root.wavelength
         property real phase: root.wavePhase
@@ -177,17 +193,18 @@ Item {
             anchors.fill: parent
             visible: false
             asynchronous: true
-            source: root.artworkUrl("swiftify-cover:/" + (Theme.dark ? "dark" : "light")
-                                    + "?key=" + encodeURIComponent(root.fallbackKey))
+            source: placeholderLayer.visible ? root.artworkUrl("swiftify-cover:/" + (Theme.dark ? "dark" : "light")
+                                                                + "?key=" + encodeURIComponent(root.fallbackKey)) : ""
             sourceSize: Qt.size(root.pixelSize, root.pixelSize)
         }
 
         Layer {
+            id: placeholderLayer
             image: placeholder
             radius: root.effectiveRadius
             borderWidth: root.borderWidth
             borderColor: root.borderColor
-            visible: (!root.ready || frontLayer.opacity < 1) && !backLayer.visible
+            visible: (!frontLayer.visible || frontLayer.opacity < 1) && !backLayer.visible
         }
 
         // the cover last shown, at the size it was shown: what stands in
@@ -205,11 +222,13 @@ Item {
             visible: false
             asynchronous: true
             cache: root.cache
-            source: root.artworkUrl(root.source)
+            retainWhileLoading: !root.crossfade
+            source: root.visible ? root.artworkUrl(root.source) : ""
             sourceSize: Qt.size(root.pixelSize, root.pixelSize)
             onStatusChanged: {
                 if (status === Image.Error) {
                     back.source = ""
+                    root.displayedSource = ""
                     return
                 }
                 if (status !== Image.Ready) {
@@ -219,7 +238,9 @@ Item {
                 sweep.stop()
                 frontLayer.reveal = 1
                 // the same cover at a new size is simply there
-                if (root.fades && !root.sameCover) {
+                const sameCover = root.sameCover
+                root.displayedSource = source.toString()
+                if (root.fades && !sameCover) {
                     const sweepLeft = root.revealDuration - (Date.now() - root.sourceChangedAt)
                     if (root.crossfade && back.status === Image.Ready && sweepLeft > 400 && !Appearance.reduceMotion) {
                         fadeIn.stop()
@@ -248,7 +269,7 @@ Item {
             borderColor: root.borderColor
             // a new cover crossfades over it; the same one, at another size,
             // stands in for it while it decodes
-            visible: back.status === Image.Ready && (root.sameCover || root.crossfade)
+            visible: root.crossfade && front.source.toString().length > 0 && back.status === Image.Ready
                      && (!root.ready || frontLayer.opacity < 1 || frontLayer.reveal < 1)
         }
 
@@ -259,7 +280,7 @@ Item {
             radius: root.effectiveRadius
             borderWidth: root.borderWidth
             borderColor: root.borderColor
-            visible: root.ready
+            visible: root.ready || (!root.crossfade && root.sameCover && front.status === Image.Loading)
         }
     }
 
@@ -287,6 +308,8 @@ Item {
     /// back takes the cover front shows, already decoded, so the cache hands
     /// it over at once
     function keepShown() {
+        if (!crossfade || !ready)
+            return
         // emptied first, so changing the size alone does not decode the old
         // cover again
         back.source = ""
