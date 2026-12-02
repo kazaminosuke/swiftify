@@ -31,7 +31,6 @@ Item {
     required property ImmersiveLayout layout
     property real metadataWidth: 300
     /// the panel is coming or going, so sizes ease rather than jump
-    property bool animateLayout: false
     property MaterialScheme scheme: PlayerStyle.darkScheme
     property real controlsOpacity: 1
     readonly property real controlsShift: compactHorizontal ? 0 : Math.round((transport.implicitHeight + volume.implicitHeight + details.spacing * 2) / 2)
@@ -98,11 +97,6 @@ Item {
         colBackgroundHover: hasShape ? "transparent" : Qt.rgba(1, 1, 1, 0.1)
         colBackgroundToggled: "transparent"
         colBackgroundToggledHover: hasShape ? "transparent" : Qt.rgba(1, 1, 1, 0.1)
-    }
-
-    Behavior on artworkSize {
-        enabled: root.animateLayout
-        ElementMove {}
     }
 
     implicitWidth: compactHorizontal ? artworkSize + 24 + Math.max(220, details.implicitWidth)

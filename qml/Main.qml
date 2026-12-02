@@ -47,17 +47,14 @@ ApplicationWindow {
     readonly property bool lyricsPanelFits: availableInspectorWidth >= Settings.minimumLyricsPanelWidth
     readonly property bool queuePanelFits: availableInspectorWidth >= Appearance.sizes.sideSheetWidth
     readonly property int effectiveLyricsPanelWidth: Math.min(Settings.lyricsPanelWidth, availableInspectorWidth)
-    property bool resizingPanels: false
 
     function closeCrowdedPanels() {
-        resizingPanels = true
         if (!lyricsPanelFits && Player.showingLyrics) {
             Player.showingLyrics = false
         }
         if (!queuePanelFits && Player.showingQueue) {
             Player.showingQueue = false
         }
-        resizingPanels = false
     }
     onLyricsPanelFitsChanged: closeCrowdedPanels()
     onQueuePanelFitsChanged: closeCrowdedPanels()
@@ -85,7 +82,6 @@ ApplicationWindow {
 
     Component.onCompleted: {
         if (App.windows) App.setNativeTitleBar(window, Settings.nativeTitleBar)
-        findZoomedItems()
     }
 
     Connections {
@@ -208,64 +204,57 @@ ApplicationWindow {
         target: window
     }
 
-    // the zoom scales the window's content and its overlay (the popups,
-    // menus and dialogs) from the top left corner, and lays each out at the
-    // window's size divided by it. qt sizes both to the window itself as it
-    // resizes, so each is set back whenever it changes
+    // The scene owns its logical size. ApplicationWindow remains free to
+    // resize its own content and safe-area items when the compositor changes
+    // the surface size, without relaying out this scene at two sizes.
+    Item {
+        id: viewport
+        objectName: "mainViewport"
+        width: window.layoutWidth
+        height: window.layoutHeight
+        scale: window.zoom
+        transformOrigin: Item.TopLeft
+    }
+
     readonly property real zoomStep: 0.1
     function setZoom(value: real) {
         Settings.zoom = Math.round(Math.min(2, Math.max(0.5, value)) * 10) / 10
         toast.show(qsTr("Zoom ") + Math.round(Settings.zoom * 100) + "%")
     }
-    property list<Item> zoomedItems
-    function fitZoomed(item: Item) {
-        // worked out here rather than read off layoutWidth, whose binding
-        // has not caught up yet while the window's own size changes
-        const scale = Settings.zoom
-        item.transformOrigin = Item.TopLeft
-        item.scale = scale
-        item.smooth = true
-        if (Math.abs(item.width - width / scale) > 0.01) {
-            item.width = width / scale
+    // The popup positioner uses the overlay's bounds for centering and edge
+    // constraints. Keep those in logical units when zoom scales the overlay.
+    readonly property Item popupOverlay: Overlay.overlay
+    function fitPopupOverlay() {
+        const overlay = popupOverlay
+        if (!overlay || (zoom === 1 && overlay.scale === 1)) {
+            return
         }
-        if (Math.abs(item.height - height / scale) > 0.01) {
-            item.height = height / scale
+        // Both dimensions must use this resize/zoom. QML can notify the two
+        // derived dimensions separately, including when returning to 100%.
+        const logicalWidth = Math.max(1, width / zoom)
+        const logicalHeight = Math.max(1, height / zoom)
+        overlay.transformOrigin = Item.TopLeft
+        if (Math.abs(overlay.width - logicalWidth) > 0.01) {
+            overlay.width = logicalWidth
         }
-    }
-    function fitAllZoomed() {
-        for (const item of zoomedItems) {
-            fitZoomed(item)
+        if (Math.abs(overlay.height - logicalHeight) > 0.01) {
+            overlay.height = logicalHeight
         }
+        overlay.scale = zoom
     }
-    onZoomChanged: fitAllZoomed()
-    onWidthChanged: {
-        inspectorSpringTimer.stop()
-        inspector.animateToggle = false
-        fitAllZoomed()
-    }
-    onHeightChanged: {
-        inspectorSpringTimer.stop()
-        inspector.animateToggle = false
-        fitAllZoomed()
-    }
-    Instantiator {
-        model: window.zoomedItems
-        delegate: Connections {
-            required property Item modelData
-            target: modelData
-            function onWidthChanged() { window.fitZoomed(modelData) }
-            function onHeightChanged() { window.fitZoomed(modelData) }
-        }
-    }
-    // the content's control and the overlay, the root item's children
-    function findZoomedItems() {
-        const root = contentItem.parent.parent
-        zoomedItems = root.children.filter(item => item === contentItem.parent || String(item).startsWith("QQuickOverlay"))
-        fitAllZoomed()
+    onPopupOverlayChanged: fitPopupOverlay()
+    onLayoutWidthChanged: fitPopupOverlay()
+    onLayoutHeightChanged: fitPopupOverlay()
+    Connections {
+        target: window.popupOverlay
+        enabled: window.zoom !== 1
+        function onWidthChanged() { window.fitPopupOverlay() }
+        function onHeightChanged() { window.fitPopupOverlay() }
     }
 
     Item {
         id: shell
+        parent: viewport
         anchors.fill: parent
         // nothing under the opaque immersive player is drawn, or animates
         visible: window.onScreen && !Session.evaluatingStoredLogin && window.immersiveReveal < 1
@@ -391,56 +380,40 @@ ApplicationWindow {
         Item {
             id: inspector
             objectName: "mainInspector"
-            readonly property bool shown: !UiState.immersiveOpen && ((Player.showingLyrics && window.lyricsPanelFits)
-                                          || (Player.showingQueue && window.queuePanelFits))
-            readonly property int panelWidth: Player.showingLyrics ? window.effectiveLyricsPanelWidth : Appearance.sizes.sideSheetWidth
-            property bool animateToggle: false
-            property real animatedWidth: shown ? panelWidth : 0
+            property bool lyricsWasSelected: true
+            readonly property bool requested: Player.showingLyrics || Player.showingQueue
+            readonly property bool lyricsSize: Player.showingLyrics || (!Player.showingQueue && lyricsWasSelected)
+            readonly property bool fits: lyricsSize ? window.lyricsPanelFits : window.queuePanelFits
+            readonly property bool shown: !UiState.immersiveOpen && requested && fits
+            readonly property int panelWidth: lyricsSize ? window.effectiveLyricsPanelWidth : Appearance.sizes.sideSheetWidth
+            // Animate the amount revealed. Its width always comes from this
+            // window size, even during the same frame as a panel transition.
+            property real reveal: requested ? 1 : 0
+            readonly property real fraction: Math.max(0, Math.min(1, reveal))
             anchors.right: parent.right
-            anchors.rightMargin: shown ? 8 : 0
+            anchors.rightMargin: width > 0 ? 8 * fraction : 0
             anchors.top: parent.top
             anchors.topMargin: 8 + (window.inAppWindowControls && Settings.windowControlsOnRight ? 36 : 0)
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 8
-            width: Math.max(0, Math.min(animatedWidth, window.availableInspectorWidth))
+            width: fits && !UiState.immersiveOpen ? panelWidth * fraction : 0
             clip: true
             // shut, it is hidden rather than only cut to nothing: the lyrics
             // in it went on following the song, unseen
             visible: width > 0.5
 
-            Timer {
-                id: inspectorSpringTimer
-                interval: 550
-                onTriggered: inspector.animateToggle = false
-            }
-
             Connections {
                 target: Player
-                function onShowingLyricsChanged() {
-                    if (window.resizingPanels) {
-                        inspectorSpringTimer.stop()
-                        inspector.animateToggle = false
-                        return
+                function onPanelsChanged() {
+                    if (inspector.requested) {
+                        inspector.lyricsWasSelected = Player.showingLyrics
                     }
-                    inspector.animateToggle = true
-                    inspectorSpringTimer.restart()
-                }
-                function onShowingQueueChanged() {
-                    if (window.resizingPanels) {
-                        inspectorSpringTimer.stop()
-                        inspector.animateToggle = false
-                        return
-                    }
-                    inspector.animateToggle = true
-                    inspectorSpringTimer.restart()
                 }
             }
 
-            // opens and shuts on a spring, so the page beside it bounces too,
-            // while window-resize clamps track immediately without bounce
-            Behavior on animatedWidth {
-                enabled: !Appearance.performanceMode && !lyricsDrag.pressed && inspector.animateToggle
-                SpringAnimation { spring: 4; damping: 0.32; epsilon: 0.5 }
+            Behavior on reveal {
+                enabled: !Appearance.performanceMode && inspector.fits
+                SpringAnimation { spring: 4; damping: 0.32; epsilon: 0.001 }
             }
 
             Rectangle {
@@ -597,6 +570,7 @@ ApplicationWindow {
     // letting it go changed what decided to let it go, a binding loop
     Loader {
         id: startup
+        parent: viewport
         property bool fading: false
         anchors.fill: parent
         active: Session.evaluatingStoredLogin || fading
@@ -768,6 +742,7 @@ ApplicationWindow {
     // opens or closes.
     Loader {
         id: immersive
+        parent: viewport
         anchors.fill: parent
         visible: window.onScreen && window.immersiveReveal > 0
         active: window.immersiveReveal > 0
@@ -811,6 +786,7 @@ ApplicationWindow {
 
     WindowControls {
         id: appWindowControls
+        parent: viewport
         objectName: "appWindowControls"
         x: Settings.windowControlsOnRight ? parent.width - width - 12 : 12
         y: 8
@@ -822,11 +798,13 @@ ApplicationWindow {
 
     Toast {
         id: toast
+        parent: viewport
         anchors.centerIn: parent
     }
 
     // over everything, the immersive player included
     CornerCameo {
+        parent: viewport
         anchors.fill: parent
     }
 
@@ -834,6 +812,7 @@ ApplicationWindow {
     // this window (UiState.burst)
     Item {
         id: bursts
+        parent: viewport
         anchors.fill: parent
 
         function sceneOf(item: Item): Item {

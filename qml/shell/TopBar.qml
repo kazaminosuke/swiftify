@@ -184,7 +184,7 @@ Item {
         width: search.width
         height: search.height
         radius: height / 2
-        layer.enabled: true
+        layer.enabled: searchBlur.visible
         visible: false
     }
 
@@ -254,32 +254,13 @@ Item {
     SearchField {
         id: search
         objectName: "toolbarSearch"
-        property bool animateWidth: false
+        property real editProgress: editing ? 1 : 0
+        readonly property real expandedWidth: Math.max(40, Math.min(340, root.searchRightEdge - root.searchLeftEdge))
         x: root.searchRightEdge - width
         anchors.verticalCenter: parent.verticalCenter
         z: editing ? 9 : 0
         Reveal.shown: root.searching || root.onPlaylist
-        width: {
-            if (!visible)
-                return 0;
-            return editing ? Math.max(40, Math.min(340, root.searchRightEdge - root.searchLeftEdge)) : root.reservedSearchWidth;
-        }
-        onEditingChanged: {
-            animateWidth = true
-            searchWidthTimer.restart()
-        }
-        Connections {
-            target: root
-            function onWidthChanged() {
-                searchWidthTimer.stop()
-                search.animateWidth = false
-            }
-        }
-        Timer {
-            id: searchWidthTimer
-            interval: 260
-            onTriggered: search.animateWidth = false
-        }
+        width: visible ? root.reservedSearchWidth + editProgress * (expandedWidth - root.reservedSearchWidth) : 0
         placeholder: root.searching ? (Library.youtubeMusic ? qsTr("Search YouTube Music") : qsTr("Search Spotify"))
                                     : qsTr("Find in Playlist")
         text: root.searching ? Library.searchQuery : Library.playlistFilterQuery
@@ -297,8 +278,8 @@ Item {
             }
         }
 
-        Behavior on width {
-            enabled: !Appearance.performanceMode && search.animateWidth
+        Behavior on editProgress {
+            enabled: !Appearance.performanceMode
             ElementMoveSmall {}
         }
     }

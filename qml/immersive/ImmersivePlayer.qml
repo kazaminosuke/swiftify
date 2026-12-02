@@ -44,9 +44,6 @@ FocusScope {
     property real panelOpacity: 1
     /// how far the panel sits off to the right of its place, 0 to 1
     property real panelShift: 0
-    /// true while a panel arrives or leaves, so the layout eases rather than
-    /// snapping; resizing the window still snaps
-    property bool layoutMoving: false
 
     /// distraction-free fullscreen mode: hides controls after 5 seconds of mouse inactivity
     property bool distractionFree: false
@@ -82,17 +79,9 @@ FocusScope {
         if (distractionFree && controlsHidden) {
             showControlsAnimation.stop()
             hideControlsAnimation.restart()
-            if (!panelRetainedInDistractionFree && usesPanelLayout) {
-                layoutMoving = true
-                settle.restart()
-            }
         } else {
             hideControlsAnimation.stop()
             showControlsAnimation.restart()
-            if (!panelRetainedInDistractionFree && usesPanelLayout) {
-                layoutMoving = true
-                settle.restart()
-            }
         }
     }
 
@@ -164,18 +153,24 @@ FocusScope {
 
     readonly property real metadataWidth: Math.max(300, Math.min(400, width * 0.32))
     readonly property real horizontalPadding: Math.max(28, Math.min(64, width * 0.05))
-    readonly property real rowSpace: Math.min(1250, width - 2 * horizontalPadding)
+    readonly property real rowSpace: Math.max(0, Math.min(1250, width - 2 * horizontalPadding))
     readonly property real gap: Math.max(32, Math.min(72, width * 0.055))
-    readonly property bool sideBySide: effectiveUsesPanelLayout && rowSpace >= 900
+    readonly property bool roomForSplit: rowSpace >= 900
+    readonly property bool sideBySide: effectiveUsesPanelLayout && roomForSplit
     readonly property bool panelOnly: effectiveUsesPanelLayout && !sideBySide
-    readonly property real panelWidth: sideBySide ? Math.min(540, (rowSpace - gap) / 2) : rowSpace
-    readonly property real nowPlayingWidth: sideBySide ? Math.min(500, rowSpace - gap - panelWidth) : Math.min(620, rowSpace)
-    readonly property real rowWidth: sideBySide ? nowPlayingWidth + gap + panelWidth : nowPlayingWidth
+    readonly property real splitPanelWidth: Math.max(0, Math.min(540, (rowSpace - gap) / 2))
+    readonly property real splitPlayingWidth: Math.max(0, Math.min(500, rowSpace - gap - splitPanelWidth))
+    readonly property real panelWidth: roomForSplit ? splitPanelWidth : rowSpace
+    readonly property real soloPlayingWidth: Math.min(620, rowSpace)
+    property real panelProgress: effectiveUsesPanelLayout ? 1 : 0
+    readonly property real appliedProgress: roomForSplit ? panelProgress : 0
+    readonly property real nowPlayingWidth: soloPlayingWidth + appliedProgress * (splitPlayingWidth - soloPlayingWidth)
+    readonly property real rowWidth: nowPlayingWidth + appliedProgress * (gap + splitPanelWidth)
     readonly property real panelHeight: Math.min(520, immersiveLayout.contentHeight)
     // where the panel stands when shown, worked out from the panel layout
     // whether or not it is in use, so a panel sliding away keeps its track
-    readonly property real panelX: sideBySide ? (width - rowWidth) / 2 + nowPlayingWidth + gap
-                                              : (width - panelWidth) / 2
+    readonly property real panelX: roomForSplit ? (width + splitPlayingWidth + gap - splitPanelWidth) / 2
+                                                : (width - panelWidth) / 2
     readonly property real panelSlide: Math.min(140, panelWidth * 0.3)
     /// the mac's traffic lights stay over the top-left corner
     readonly property real titleBarInset: App.macOS ? Math.max(28, SafeArea.margins.top) : windowControlsTopInset
@@ -185,6 +180,9 @@ FocusScope {
         easing.type: Easing.BezierSpline
         easing.bezierCurve: Appearance.curves.expressiveDefaultSpatial
     }
+    // The transition describes a proportion, so crossing the responsive
+    // breakpoint never leaves an animation targeting a previous window size.
+    Behavior on panelProgress { LayoutMotion {} }
 
     function resolvedPanel(preference: string): string {
         if (preference === "artwork" || panels.indexOf(preference) < 0) {
@@ -226,26 +224,9 @@ FocusScope {
         }
     }
 
-    onDistractionFreeChanged: {
-        layoutMoving = true
-        settle.restart()
-    }
-    onWidthChanged: {
-        settle.stop()
-        layoutMoving = false
-    }
-    onHeightChanged: {
-        settle.stop()
-        layoutMoving = false
-    }
-
     function commitPanel() {
         if (pendingRemembers) {
             Settings.immersivePlayerPanel = pendingPanel.length > 0 ? pendingPanel : "artwork"
-        }
-        if (pendingPanel.length > 0 !== usesPanelLayout) {
-            layoutMoving = true
-            settle.restart()
         }
         panel = pendingPanel
     }
@@ -291,12 +272,6 @@ FocusScope {
             easing.type: Easing.BezierSpline
             easing.bezierCurve: Appearance.curves.emphasizedDecel
         }
-    }
-
-    Timer {
-        id: settle
-        interval: 520
-        onTriggered: root.layoutMoving = false
     }
 
     onLyricsAvailableChanged: {
@@ -527,7 +502,6 @@ FocusScope {
             Reveal.shown: Player.hasSong && !root.panelOnly
             layout: immersiveLayout
             metadataWidth: Math.min(root.metadataWidth, root.nowPlayingWidth)
-            animateLayout: root.layoutMoving
             scheme: root.scheme
             controlsOpacity: root.controlsOpacity
             width: root.nowPlayingWidth
@@ -535,14 +509,6 @@ FocusScope {
             anchors.verticalCenter: parent.verticalCenter
             anchors.verticalCenterOffset: root.distractionFree ? (1.0 - root.controlsOpacity) * nowPlaying.controlsShift : 0
 
-            Behavior on x {
-                enabled: root.layoutMoving
-                LayoutMotion {}
-            }
-            Behavior on width {
-                enabled: root.layoutMoving
-                LayoutMotion {}
-            }
         }
 
         Loader {
