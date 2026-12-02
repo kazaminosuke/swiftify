@@ -24,6 +24,7 @@
 #include <QNetworkReply>
 #include <QPointer>
 
+#include <functional>
 #include <memory>
 #include <utility>
 
@@ -41,18 +42,29 @@ public:
         m_replies.append(reply);
     }
 
+    void watch(const std::shared_ptr<std::function<void()>> &callback)
+    {
+        m_callbacks.removeIf([](const auto &pending) { return pending.expired(); });
+        m_callbacks.append(callback);
+    }
+
     void cancel()
     {
         m_cancelled = true;
         const auto replies = std::exchange(m_replies, {});
+        const auto callbacks = std::exchange(m_callbacks, {});
         for (const auto &reply : replies) {
             if (reply && !reply->isFinished()) reply->abort();
+        }
+        for (const auto &callback : callbacks) {
+            if (const auto notify = callback.lock()) (*notify)();
         }
     }
 
 private:
     bool m_cancelled = false;
     QList<QPointer<QNetworkReply>> m_replies;
+    QList<std::weak_ptr<std::function<void()>>> m_callbacks;
 };
 
 using CancelToken = std::shared_ptr<Cancellation>;

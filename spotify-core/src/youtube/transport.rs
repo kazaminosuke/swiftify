@@ -134,8 +134,7 @@ fn sensitive_header(value: &str) -> Result<HeaderValue, YoutubeError> {
 
 pub(super) struct Transport {
     pub(super) client: Client,
-    pub(super) lyrics_cooldowns: Mutex<BTreeMap<&'static str, Instant>>,
-    pub(super) lyricsplus_mirror: Mutex<Option<&'static str>>,
+    pub(super) lyric_requests: super::lrclib::Requests,
     prefer_japanese: AtomicBool,
     locale_generation: AtomicU64,
     bundle: Mutex<Option<(Url, Arc<Bundle>)>>,
@@ -171,8 +170,7 @@ impl Transport {
                 .map_err(|_| YoutubeError::Player)?;
         Ok(Self {
             client,
-            lyrics_cooldowns: Mutex::new(BTreeMap::new()),
-            lyricsplus_mirror: Mutex::new(None),
+            lyric_requests: super::lrclib::Requests::new(),
             prefer_japanese: AtomicBool::new(false),
             locale_generation: AtomicU64::new(0),
             timestamp,
@@ -298,6 +296,8 @@ impl Session {
         if let Some(auth) = &self.auth {
             request = request.header(COOKIE, cookie_header(&auth.cookies)?);
         }
+        #[cfg(test)]
+        self.transport.lyric_requests.catalogue_started.fetch_add(1, Ordering::Relaxed);
         let response = send(request).await?;
         let mut visitor = BTreeMap::new();
         if self.auth.is_none() {
@@ -528,6 +528,8 @@ impl Session {
             "client": client, "user": if auth.is_some() { config.user.clone() } else { json!({}) },
             "request": {"useSsl": true}
         }));
+        #[cfg(test)]
+        self.transport.lyric_requests.catalogue_started.fetch_add(1, Ordering::Relaxed);
         let bytes = read_bounded(send(request.json(&body)).await?, 5 * 1024 * 1024).await?;
         let payload: Value = serde_json::from_slice(&bytes).map_err(|_| YoutubeError::Response)?;
         if let Some(error) = payload.get("error") {

@@ -1,0 +1,255 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::Instant,
+};
+
+use super::{
+    Found, Session, Signature, Transport, Value, inspect_lrc, json, lookup, query_provider,
+    ttml_has_word_times,
+};
+
+const PROVIDERS: [&str; 6] = [
+    "petitlyrics",
+    "lyricsplus",
+    "lrclib",
+    "netease",
+    "qqmusic",
+    "kugou",
+];
+
+/// The original two-at-a-time wait policy, with the same adapters/transport as
+/// the candidate build. This isolates scheduling rather than service drift.
+async fn previous_policy(session: &Session, signature: &Signature<'_>) -> Value {
+    let providers = signature.providers();
+    let mut plain = None;
+    for batch in providers.chunks(2) {
+        let results: Vec<_> = if let [first, second] = batch {
+            let (a, b) = tokio::join!(
+                query_provider(session, *first, signature),
+                query_provider(session, *second, signature),
+            );
+            vec![(*first, a), (*second, b)]
+        } else {
+            vec![(batch[0], query_provider(session, batch[0], signature).await)]
+        };
+        for (provider, result) in results {
+            match result {
+                Ok(Found {
+                    synced: Some(synced),
+                    ..
+                }) => {
+                    return json!({"provider": provider.label(), "syncedLyrics": synced});
+                }
+                Ok(Found {
+                    plain: Some(text), ..
+                }) if plain.is_none() => {
+                    plain = Some(json!({"provider": provider.label(), "plainLyrics": text}));
+                }
+                _ => {}
+            }
+        }
+    }
+    plain.unwrap_or_else(|| json!({}))
+}
+
+fn elapsed_percentile(records: &[Observation], percent: usize) -> u128 {
+    let mut sample: Vec<_> = records.iter().map(|item| item.elapsed_ms).collect();
+    sample.sort_unstable();
+    sample[(sample.len() * percent).div_ceil(100) - 1]
+}
+
+struct Observation {
+    elapsed_ms: u128,
+    lookup_requests: usize,
+    first_party_requests: usize,
+    quality: &'static str,
+    provider: String,
+}
+
+async fn measure(session: &Session, signature: &Signature<'_>, previous: bool) -> Observation {
+    let counters = &session.transport().lyric_requests;
+    let external = counters.started.load(Ordering::Relaxed);
+    let inner_tube = counters.catalogue_started.load(Ordering::Relaxed);
+    let start = Instant::now();
+    let response = if previous {
+        previous_policy(session, signature).await
+    } else {
+        lookup(
+            session,
+            &json!({
+                "title": signature.title, "artist": signature.artist,
+                "durationMs": signature.duration_ms, "videoId": signature.video_id,
+                "providers": signature.providers,
+            }),
+        )
+        .await
+        .unwrap_or_default()
+    };
+    let quality = if response["originalVersion"] == true {
+        "original-plain"
+    } else if let Some(timed) = response["syncedLyrics"].as_str() {
+        if ttml_has_word_times(timed) || inspect_lrc(timed, 0).unwrap_or(false) {
+            "word"
+        } else {
+            "line"
+        }
+    } else if response["plainLyrics"].is_string() {
+        "plain"
+    } else {
+        "miss"
+    };
+    Observation {
+        elapsed_ms: start.elapsed().as_millis(),
+        lookup_requests: counters.started.load(Ordering::Relaxed) - external,
+        first_party_requests: counters.catalogue_started.load(Ordering::Relaxed) - inner_tube,
+        quality,
+        provider: response["provider"].as_str().unwrap_or("-").to_owned(),
+    }
+}
+
+#[tokio::test]
+#[ignore = "opt-in anonymous latency and provider coverage probe"]
+async fn live_lyrics_accuracy_probe() {
+    let session = || {
+        let transport = Arc::new(Transport::new().expect("transport"));
+        transport.set_locale("ja");
+        Session::new(transport, None)
+    };
+    let baseline = session();
+    let parallel = session();
+    let sample = [
+        // Conventional recording inputs from the previous coverage probe.
+        ("regular", "千本桜", "黒うさP", 243, "shs0rAiwsGQ"),
+        ("regular", "ラビットホール", "DECO*27", 158, "eSW2LVbPThw"),
+        ("regular", "モニタリング", "DECO*27", 177, ""),
+        ("regular", "ヴァンパイア", "DECO*27", 180, ""),
+        ("regular", "オーバーライド", "吉田夜世", 142, ""),
+        ("regular", "メズマライザー", "サツキ", 155, ""),
+        ("regular", "シャルル", "バルーン", 230, ""),
+        ("regular", "フォニイ", "ツミキ", 188, ""),
+        ("regular", "神っぽいな", "ピノキオピー", 204, ""),
+        ("regular", "ローリンガール", "wowaka", 196, ""),
+        ("regular", "天ノ弱", "164", 190, ""),
+        ("regular", "炉心融解", "iroha(sasaki)", 328, ""),
+        ("regular", "KING", "Kanaria", 134, ""),
+        ("regular", "アイドル", "YOASOBI", 213, "ZRtdQ81jPUQ"),
+        ("regular", "うっせぇわ", "Ado", 204, ""),
+        ("regular", "Shape of You", "Ed Sheeran", 233, ""),
+        ("released-cover", "千本桜", "和楽器バンド", 245, ""),
+        // Public uploads, titles/publishers and durations from the catalogue/player.
+        (
+            "upload-cover",
+            "『点.mp4』- covered by 初音ミクV6【VOCALOID Cover】",
+            "ぶいみく / 444ppi",
+            132,
+            "UQO0HGabJFk",
+        ),
+        (
+            "upload-cover",
+            "Surges - covered by 初音ミクV6 × 初音ミクV4X【VOCALOID Cover】",
+            "ぶいみく / 444ppi",
+            145,
+            "abFbHCnJjkE",
+        ),
+        (
+            "upload-cover",
+            "【初音ミクV4X】カノン【VOCALOID Cover】",
+            "ぶいみく / 444ppi",
+            163,
+            "zI9tWV0aFHM",
+        ),
+        (
+            "upload-cover",
+            "【初音ミクV4X】捨て子のステラ / Abandoned Stella【VOCALOID Cover】",
+            "ぶいみく / 444ppi",
+            209,
+            "j6pUnWc1DWQ",
+        ),
+        (
+            "upload-cover",
+            "【v flower】ループザルーム / Looping the Rooms 【VOCALOID COVER】",
+            "ぶいみく / 444ppi",
+            135,
+            "T2-KZSVORTc",
+        ),
+        (
+            "lesser-known",
+            "文学的なブーバキキ",
+            "安見すや",
+            156,
+            "A1iACX0a-i0",
+        ),
+        (
+            "lesser-known",
+            "休眠記憶について（feat. v4 flower）",
+            "安見すや",
+            152,
+            "CUs9TcTzddY",
+        ),
+        (
+            "lesser-known",
+            "互い違い少女（feat. v4 flower、知声）",
+            "安見すや",
+            224,
+            "Puic0aWliac",
+        ),
+        (
+            "lesser-known",
+            "ランベントアリア（feat. 初音ミク）",
+            "ルシノ",
+            218,
+            "p_AEAX91v4w",
+        ),
+        ("lesser-known", "失踪チューン", "Neru", 194, "dL39FO6hkYs"),
+    ];
+    let mut results = [Vec::new(), Vec::new()];
+    for (index, (group, title, artist, seconds, video_id)) in sample.into_iter().enumerate() {
+        let signature = Signature {
+            title,
+            artist,
+            album: "",
+            duration_ms: seconds * 1000,
+            video_id,
+            providers: Some(PROVIDERS.to_vec()),
+        };
+        let (old, new) = if index % 2 == 0 {
+            let old = measure(&baseline, &signature, true).await;
+            (old, measure(&parallel, &signature, false).await)
+        } else {
+            let new = measure(&parallel, &signature, false).await;
+            (measure(&baseline, &signature, true).await, new)
+        };
+        for (run, observation) in [("batch", &old), ("sliding", &new)] {
+            println!(
+                "{run}\t{group}\t{title}\t{video_id}\t{}\t{}\t{}\t{}\t{}",
+                observation.quality,
+                observation.provider,
+                observation.elapsed_ms,
+                observation.lookup_requests,
+                observation.first_party_requests
+            );
+        }
+        results[0].push(old);
+        results[1].push(new);
+    }
+    for (name, records) in ["batch", "sliding"].into_iter().zip(results) {
+        let external: usize = records.iter().map(|item| item.lookup_requests).sum();
+        let first_party: usize = records.iter().map(|item| item.first_party_requests).sum();
+        let counts: Vec<_> = ["word", "line", "plain", "original-plain", "miss"]
+            .map(|kind| {
+                (
+                    kind,
+                    records.iter().filter(|item| item.quality == kind).count(),
+                )
+            })
+            .into();
+        println!(
+            "{name} total={} p50={}ms p95={}ms external={external} first-party={first_party} {counts:?}",
+            records.len(),
+            elapsed_percentile(&records, 50),
+            elapsed_percentile(&records, 95)
+        );
+    }
+}

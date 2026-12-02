@@ -180,15 +180,25 @@ void RustCore::drainCompletions()
 }
 
 template <typename Start>
-QCoro::Task<QString> RustCore::request(Start start)
+QCoro::Task<QString> RustCore::request(Start start, CancelToken token)
 {
     if (!m_core) throw Cancelled();
+    throwIfCancelled(token);
     const quint64 id = ++m_nextRequestId;
     const auto pending = std::make_shared<CoreRequest>();
+    std::shared_ptr<std::function<void()>> cancel;
+    if (token) {
+        cancel = std::make_shared<std::function<void()>>([core = QPointer(this), id] {
+            if (core && core->m_core && core->m_pending.contains(id)) {
+                swiftify_core_youtube_cancel_request(core->m_core, id);
+            }
+        });
+        token->watch(cancel);
+    }
     m_pending.insert(id, pending);
     start(id);
     const auto [ok, cancelled, payload] = co_await qCoro(pending.get(), &CoreRequest::finished);
-    if (cancelled) {
+    if (cancelled || isCancelled(token)) {
         throw Cancelled();
     }
     if (!ok) {
@@ -269,8 +279,14 @@ QCoro::Task<> RustCore::restartAudioOutput()
 
 QCoro::Task<QString> RustCore::youtubeRequest(QString json)
 {
+    co_return co_await youtubeRequest(std::move(json), {});
+}
+
+QCoro::Task<QString> RustCore::youtubeRequest(QString json, CancelToken token)
+{
     const QByteArray payload = json.toUtf8();
-    co_return co_await request([&](quint64 id) { swiftify_core_youtube_request(m_core, id, payload.constData()); });
+    co_return co_await request([&](quint64 id) { swiftify_core_youtube_request(m_core, id, payload.constData()); },
+                               std::move(token));
 }
 
 QCoro::Task<> RustCore::setYoutubeSession(QByteArray payload)

@@ -18,6 +18,8 @@
 
 #pragma once
 
+#include "core/Async.h"
+
 #include <QJsonObject>
 #include <QList>
 #include <QObject>
@@ -75,6 +77,13 @@ public:
     virtual QCoro::Task<> playFile(QString path) = 0;
     virtual QCoro::Task<> restartAudioOutput() = 0;
     virtual QCoro::Task<QString> youtubeRequest(QString) { co_return QString{}; }
+    virtual QCoro::Task<QString> youtubeRequest(QString json, CancelToken token)
+    {
+        throwIfCancelled(token);
+        const auto result = co_await youtubeRequest(std::move(json));
+        throwIfCancelled(token);
+        co_return result;
+    }
     virtual QCoro::Task<QString> lyricsJson(QString spotifyUri) = 0;
     /// a playlist's songs read through the session, shaped like the web api's
     /// items page. the web api only gives the songs of the person's own and

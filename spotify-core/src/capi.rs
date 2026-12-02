@@ -35,14 +35,14 @@ use std::{
     os::{fd::AsRawFd, unix::net::UnixStream},
 };
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque, hash_map::Entry},
     ffi::{CStr, CString, c_char, c_int, c_void},
     future::Future,
     ptr,
     sync::{Arc, Mutex, OnceLock},
 };
 
-use tokio::{runtime::{Builder, Runtime}, sync::watch};
+use tokio::{runtime::{Builder, Runtime}, sync::{oneshot, watch}};
 
 use crate::{SpotifyCore, equalizer_frequencies, youtube::{self, YoutubeMusic}};
 
@@ -148,6 +148,22 @@ pub struct SwiftifyCore {
     music: Option<Arc<YoutubeMusic>>,
     completions: Arc<CompletionQueue>,
     closing: watch::Sender<bool>,
+    youtube_requests: Arc<Mutex<YoutubeRequests>>,
+}
+
+type YoutubeRequests = HashMap<u64, Option<oneshot::Sender<()>>>;
+
+struct PendingYoutubeRequest {
+    id: u64,
+    requests: Arc<Mutex<YoutubeRequests>>,
+}
+
+impl Drop for PendingYoutubeRequest {
+    fn drop(&mut self) {
+        if let Ok(mut requests) = self.requests.lock() {
+            requests.remove(&self.id);
+        }
+    }
 }
 
 impl SwiftifyCore {
@@ -232,6 +248,7 @@ pub extern "C" fn swiftify_core_new() -> *mut SwiftifyCore {
         music: YoutubeMusic::new(youtube_cache()).ok().map(Arc::new),
         completions: Arc::new(completions),
         closing: watch::Sender::new(false),
+        youtube_requests: Arc::new(Mutex::new(HashMap::new())),
     }))
 }
 
@@ -526,12 +543,53 @@ pub unsafe extern "C" fn swiftify_core_youtube_request(
         Ok(input) if input.len() <= 32_768 => input,
         _ => return handle.completions.push(request_id, Err(youtube::YoutubeError::InvalidRequest.to_string())),
     };
+    let body: serde_json::Value = match serde_json::from_str(&input) {
+        Ok(body) => body,
+        Err(_) => return handle.completions.push(request_id, Err(youtube::YoutubeError::InvalidRequest.to_string())),
+    };
+    let cancellable = matches!(body["operation"].as_str(), Some("lyrics" | "fallback_lyrics"));
     let music = handle.music.clone();
-    handle.spawn(request_id, move |_| async move {
+    let operation = async move {
         let music = music.ok_or_else(|| youtube::YoutubeError::Network.to_string())?;
-        let body = serde_json::from_str(&input).map_err(|_| youtube::YoutubeError::InvalidRequest.to_string())?;
         music.catalogue(body).await.map(|result| result.to_string()).map_err(|error| error.to_string())
+    };
+    // Cancellation is exposed for read-only lyric requests. Mutations still
+    // deliver their original completion even if a caller asks to cancel them.
+    if !cancellable {
+        handle.spawn(request_id, |_| operation);
+        return;
+    }
+    let (cancel, cancelled) = oneshot::channel();
+    if let Ok(mut requests) = handle.youtube_requests.lock()
+        && let Entry::Vacant(entry) = requests.entry(request_id)
+    {
+        entry.insert(Some(cancel));
+    } else {
+        return;
+    }
+    let pending = PendingYoutubeRequest { id: request_id, requests: Arc::clone(&handle.youtube_requests) };
+    handle.spawn(request_id, |_| async move {
+        let _pending = pending;
+        tokio::select! {
+            biased;
+            _ = cancelled => Err("YouTube Music lyrics request cancelled.".to_owned()),
+            result = operation => result,
+        }
     });
+}
+
+/// Cancels an in-flight read-only YouTube Music lyrics request by completion ID.
+///
+/// # Safety
+/// `core` is null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_youtube_cancel_request(core: *const SwiftifyCore, request_id: u64) {
+    let Some(handle) = (unsafe { handle(core) }) else { return };
+    let pending = handle.youtube_requests.lock().ok()
+        .and_then(|mut requests| requests.get_mut(&request_id).and_then(Option::take));
+    if let Some(cancel) = pending {
+        let _ = cancel.send(());
+    }
 }
 
 /// Validates and sets a consented YouTube Music session in this process. The

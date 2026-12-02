@@ -4872,6 +4872,7 @@ Apache License 2.0, for
     arrayvec 0.7.8
     atomic-waker 1.1.2
     base64 0.22.1
+    base64 0.23.1
     bitflags 1.3.2
     bitflags 2.13.1
     cfg-if 1.0.4
@@ -4883,7 +4884,7 @@ Apache License 2.0, for
     equivalent 1.0.2
     errno 0.3.14
     fastrand 2.5.0
-    flate2 1.1.10
+    flate2 1.1.11
     fnv 1.0.7
     form_urlencoded 1.2.3
     futures-timer 3.0.4
@@ -5163,7 +5164,7 @@ Apache License 2.0, for
     sha1 0.10.7
     sha1 0.11.0
     sha2 0.10.9
-    sha2 0.11.2
+    sha2 0.11.3
     signature 3.0.0
 
                               Apache License
@@ -6686,7 +6687,7 @@ Apache License 2.0, for
     dasp_sample 0.11.0
     itoa 1.0.18
     libc 0.2.189
-    lofty 0.25.4
+    lofty 0.25.5
     lofty_attr 0.13.0
     mach2 0.4.3
     miniz_oxide 0.9.1
@@ -6696,7 +6697,7 @@ Apache License 2.0, for
     objc2-core-audio 0.3.2
     objc2-core-foundation 0.3.2
     objc2-io-kit 0.3.2
-    ogg_pager 0.7.2
+    ogg_pager 0.8.0
     paste 1.0.15
     pin-project-lite 0.2.17
     portable-atomic 1.15.0

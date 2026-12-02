@@ -37,6 +37,7 @@ use swiftify_native_audio::{
     render::{PcmFrame, RenderPosition, RenderQueue, frame_time},
 };
 
+#[cfg(feature = "spotify")]
 pub(crate) fn open_stereo_stream<F>(mut fill: F) -> Option<(rodio::cpal::Stream, u32)>
 where
     F: FnMut(&mut [f32]) + Clone + Send + 'static,

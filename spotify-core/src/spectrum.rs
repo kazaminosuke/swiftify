@@ -384,6 +384,7 @@ impl PlayedChunk {
 /// packet at 48 khz, so music played 0.4% slow, with a small jump in the wave
 /// at every packet's edge, some forty times a second.
 pub(crate) struct RateConverter {
+    #[cfg(feature = "spotify")]
     to: u32,
     /// input frames an output frame steps over
     step: f64,
@@ -398,12 +399,14 @@ pub(crate) struct RateConverter {
 impl RateConverter {
     const CHANNELS: usize = NUM_CHANNELS;
 
+    #[cfg(any(feature = "spotify", test))]
     fn new(to: u32) -> Self {
         Self::from_rates(SAMPLE_RATE, to)
     }
 
     pub(crate) fn from_rates(from: u32, to: u32) -> Self {
         Self {
+            #[cfg(feature = "spotify")]
             to,
             step: f64::from(from) / f64::from(to),
             position: 0.0,
@@ -413,6 +416,7 @@ impl RateConverter {
     }
 
     /// starts afresh, as after a seek or a new track
+    #[cfg(any(feature = "spotify", test))]
     fn reset(&mut self) {
         self.position = 0.0;
         self.primed = false;

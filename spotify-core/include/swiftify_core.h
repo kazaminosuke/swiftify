@@ -82,6 +82,8 @@ void swiftify_core_crossfade_track(const SwiftifyCore *core, uint64_t request_id
 /* YouTube Music credentials are used in memory. An empty session signs out. */
 void swiftify_core_youtube_set_session(const SwiftifyCore *core, uint64_t request_id, const char *json);
 void swiftify_core_youtube_request(const SwiftifyCore *core, uint64_t request_id, const char *json);
+/* Withdraws a read-only lyrics request. Its completion is still delivered. */
+void swiftify_core_youtube_cancel_request(const SwiftifyCore *core, uint64_t request_id);
 /* The play completion payload is the audio format's numeric itag. */
 void swiftify_core_youtube_play_track(const SwiftifyCore *core, uint64_t request_id,
                                      const char *uri, bool prefer_aac);

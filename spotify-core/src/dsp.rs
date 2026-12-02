@@ -186,6 +186,7 @@ impl DspProcessor {
 
     /// drops every buffer. called between tracks, so the tail of one cannot
     /// be overlap-added onto the head of the next.
+    #[cfg(feature = "spotify")]
     pub(crate) fn reset(&mut self) {
         self.resampler = Resampler::default();
         self.stretch = TimeStretch::new();
