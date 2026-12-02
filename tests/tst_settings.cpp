@@ -42,6 +42,19 @@ private slots:
         QVERIFY(reopened.externalLyricsEnabled());
     }
 
+    void lyricsHighlightingPreferencePersists()
+    {
+        QTemporaryDir directory;
+        const QString path = directory.filePath(QStringLiteral("swiftify.conf"));
+        {
+            Settings settings(path);
+            QVERIFY(settings.smoothLyrics());
+            settings.setSmoothLyrics(false);
+        }
+        Settings reopened(path);
+        QVERIFY(!reopened.smoothLyrics());
+    }
+
     void lyricsPanelWidthPersistsWithinBounds()
     {
         QTemporaryDir directory;

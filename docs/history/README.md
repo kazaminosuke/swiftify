@@ -14,6 +14,10 @@ The initial review and verification are retained from commit
 `62683fa4e37c52ad78f0bffd6c22f35f5709423c`. The ledger includes the state
 of the retired YouTube integration and earlier verification limits.
 
+## Audit, 2 December 2026 JST
+
+- [Dependencies, native UI, security and lyrics measurements](audits/2026-12-02.md)
+
 ## Source reviews
 
 - [Refryt, Limusic and Raaga](source-reviews/youtube-music-client-comparison.md)

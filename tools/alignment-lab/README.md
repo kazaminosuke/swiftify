@@ -1,7 +1,25 @@
 # Alignment Lab
 
 Qt Quick の独立アプリと共通 CLI で、ローカル音源と手元の歌詞を比較できます。
-Swiftify のルート CMake、再生プロセス、モデル配布とは独立した実行ターゲットです。
+再生プロセスと推論を分けた独立した実行ターゲットです。
+
+## Swiftify から使う
+
+CachyOS のユーザーインストールには Alignment Lab の実行ファイルが入ります。
+再生中の曲のメニューで「Alignment Lab を開く…」を選ぶと、別ウィンドウに曲名、アーティスト、
+表示中の歌詞が渡ります。ローカル再生なら、同じ音源ファイルを直接使用します。
+YouTube Music では、利用権のある同じ録音のローカルファイルを選んでください。
+既知の曲長との差が2秒または2%の大きい方を超えると適用できません。
+
+同期を生成したら、結果一覧で行、単語、モーラの時刻を確認できます。`ffplay` があれば、
+選んだ区間を試聴できます。「Swiftify に適用…」の確認を通過した結果を、起動元の曲の
+TTML として Swiftify のユーザーデータへ保存します。文字数で配分する Heuristic Sync の設定では
+行時刻を保存します。CTC では本文に対応する単語区間も保存します。曲のメニューから関連付けを解除できます。
+
+引き継ぎ用の曲情報と歌詞は所有者専用の一時ディレクトリにあり、Lab 終了時に削除します。
+音源は指定ファイルから読み取ります。ストリームの保存、サインイン情報の引き継ぎ、配信通信は行いません。
+通常のプレーヤー使用中に Lab のワーカーやモデルを起動しません。一般のルート CMake ビルドでは
+`-DSWIFTIFY_WITH_ALIGNMENT_LAB=ON` を指定すると同じ構成を作れます。
 
 ## CachyOS / Linux で起動
 
@@ -10,7 +28,7 @@ Python 3.10 以降、FFmpeg が必要です。Swiftify リポジトリのルー�
 
 ```sh
 cmake -S tools/alignment-lab -B build/alignment-lab -G Ninja
-cmake --build build/alignment-lab
+cmake --build build/alignment-lab --parallel 4
 ./build/alignment-lab/alignment-lab
 ```
 

@@ -62,6 +62,7 @@ ListView {
 
     ScrollBar.vertical: StyledScrollBar {
         id: verticalBar
+        objectName: "lyricsScrollBar"
         policy: Player.lyricsSynchronized ? ScrollBar.AsNeeded : ScrollBar.AlwaysOn
         onPressedChanged: {
             if (pressed) list.browse()

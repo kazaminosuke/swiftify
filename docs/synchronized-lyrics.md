@@ -1,14 +1,17 @@
 # Synchronized lyrics
 
-For a local recording, Swiftify looks for lyrics in the same directory.
-It prefers the app's edited `.swiftify.ttml` sidecar, then a matching
+For a local recording, Swiftify first checks for an Alignment Lab result saved
+for that file URL. It then looks in the same directory for an edited `.swiftify.ttml` sidecar, then a matching
 `.lrc`, then a matching `.ttml`. For example, use `Track.lrc` alongside
 `Track.flac`. The LRC parser accepts a UTF-8 BOM, multiple timestamps per
 line and signed `[offset:]` metadata. Enhanced LRC and timed TTML can supply
 word cues. Plain lyrics retain their untimed reading view.
 
-The sidebar and immersive player highlight the current line and word against
-the playback position. The local Qt path uses the native clock, including its
+Both lyric views let you scroll through the full text. Timed lyrics follow the
+current line, pause following while you browse and resume after browsing or a seek.
+Settings offers a karaoke sweep or whole-line highlighting. The sweep uses the
+start and end of each timed glyph run and continues on the next wrapped row.
+Cues with line timing remain highlighted by line. The local Qt path uses the native clock, including its
 presentation estimate when the output backend can supply one. A lyric-line
 seek uses the same timing correction as highlighting.
 
@@ -19,7 +22,15 @@ file to a different URI gives it a different correction. Tracks without a
 per-track setting use the saved global delay.
 
 Local timed-lyric edits are written to a separate `.swiftify.ttml` sidecar.
-The original LRC or TTML file remains available alongside that sidecar.
+The original LRC or TTML file remains available alongside that sidecar. Regular
+TTML resolves `begin`, `end` and `dur` relative to their parent, including clock,
+frame and tick units. Apple Music's `itunes` profile and existing Swiftify edits
+also support their authored absolute spans. A document with collapsed timings can
+still be read as plain text. External timed lyrics gain music notes at a long
+intro or a gap with a known end to the previous vocal cue.
+
+The current recording's menu can open the separate [Alignment Lab](../tools/alignment-lab/README.md)
+to preview and apply locally generated lyrics.
 When checking synchronization, cover pause, seek in both directions, tempo
 changes and audio-device recovery. The [CachyOS trial guide](cachyos-trial.md)
 lists the hardware checks.

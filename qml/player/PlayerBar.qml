@@ -380,6 +380,8 @@ Item {
                 symbol: "more_horiz"
                 size: 28
                 iconSize: 18
+                tooltip: qsTr("More")
+                Accessible.name: tooltip
                 onClicked: SongMenus.open(Player.currentSong, false)
             }
         }

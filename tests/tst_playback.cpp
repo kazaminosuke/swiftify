@@ -34,13 +34,18 @@
 #include "system/dbus/Mpris.h"
 #endif
 
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QNetworkAccessManager>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <algorithm>
+#include <array>
 
 using namespace swiftify;
 using swiftify::testing::FakeCore;
@@ -953,7 +958,7 @@ private slots:
 
         LyricsModel model;
         model.setLines(lyrics->lines);
-        QCOMPARE(model.highlightedWords(0, 1), QStringLiteral("Hello <u>&amp;</u> world"));
+        QCOMPARE(model.data(model.index(0), LyricsModel::WordsRole).toString(), QStringLiteral("Hello & world"));
     }
 
     void ttmlUsesRelativeWordTimesAndRoundTripsLocalEdits()
@@ -988,6 +993,84 @@ private slots:
             "</p></div></body></tt>"));
         QVERIFY(lyrics.has_value());
         QCOMPARE(lyrics->lines[0].timings[0].startTimeMs, 5000u);
+    }
+
+    void nestedTtmlUsesMediaTimeFramesAndTicks()
+    {
+        const auto lyrics = Lyrics::fromTtml(QStringLiteral(
+            "<tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:ttp=\"http://www.w3.org/ns/ttml#parameter\""
+            " ttp:frameRate=\"25\" ttp:tickRate=\"1000\">"
+            "<body begin=\"100t\"><div begin=\"1s\"><p begin=\"00:00:00:10\" dur=\"2s\">"
+            "<span begin=\"250ms\" dur=\"50f\">"
+            "<span begin=\"100t\" dur=\"250ms\">母</span><br/>"
+            "<span begin=\"500t\" end=\"1s\">Hello</span></span></p></div></body></tt>"));
+        QVERIFY(lyrics && lyrics->synchronized);
+        const auto &line = lyrics->lines.first();
+        QCOMPARE(line.words, QStringLiteral("母\nHello"));
+        QCOMPARE(line.startTimeMs, 1500u);
+        QCOMPARE(line.endTimeMs, 3500u);
+        QVERIFY(line.hasKnownEnd);
+        QCOMPARE(line.timings.size(), 2);
+        QCOMPARE(line.timings.first().startTimeMs, 1850u);
+        QCOMPARE(line.timings.first().endTimeMs, 2100u);
+        QCOMPARE(line.timings.last().startTimeMs, 2250u);
+        QCOMPARE(line.timings.last().endTimeMs, 2750u);
+        QCOMPARE(line.timings.last().offset, 2);
+    }
+
+    void collapsedTimestampsPreserveLyricsButNeverActivateTheLastLine()
+    {
+        const auto ttml = QStringLiteral(
+            "<tt xmlns=\"http://www.w3.org/ns/ttml\"><body><div>"
+            "<p begin=\"0ms\" dur=\"100ms\">first</p>"
+            "<p begin=\"0ms\" dur=\"100ms\">second</p>"
+            "<p begin=\"0ms\" dur=\"100ms\">last</p></div></body></tt>");
+        const QJsonDocument response(QJsonObject{{QStringLiteral("provider"), QStringLiteral("LyricsPlus")},
+                                                 {QStringLiteral("syncedLyrics"), ttml}});
+        const auto lyrics = Lyrics::fromLrclib(response.toJson(), 200'000);
+        QVERIFY(lyrics);
+        QVERIFY(!lyrics->synchronized);
+        QCOMPARE(lyrics->lines.size(), 3);
+        QCOMPARE(lyrics->lines.last().words, QStringLiteral("last"));
+        QCOMPARE(lyrics->lineIndex(0), -1);
+        QCOMPARE(lyrics->lineIndex(120'000), -1);
+
+        const auto lrc = Lyrics::fromLrc(QStringLiteral("[00:00]first\n[00:00]last"));
+        QVERIFY(lrc && !lrc->synchronized);
+        QCOMPARE(lrc->lineIndex(0), -1);
+        const auto simultaneous = Lyrics::fromLrc(QStringLiteral("[00:01]first\n[00:01]backing\n[00:02]last"));
+        QVERIFY(simultaneous && simultaneous->synchronized);
+        QCOMPARE(simultaneous->lineIndex(1000), 0);
+        QCOMPARE(simultaneous->lineIndex(2000), 2);
+    }
+
+    void instrumentalGapsNeedSilenceWithKnownBoundaries()
+    {
+        auto lyrics = Lyrics::fromTtml(QStringLiteral(
+            "<tt><body><div>"
+            "<p begin=\"5s\" end=\"7s\">one</p>"
+            "<p begin=\"12s\" end=\"14s\">two</p>"
+            "<p begin=\"16s\">three</p>"
+            "<p begin=\"23s\" end=\"26s\">♪</p>"
+            "<p begin=\"31s\" end=\"33s\">four</p>"
+            "</div></body></tt>"));
+        QVERIFY(lyrics);
+        lyrics->addInstrumentalGaps(45'000);
+        QCOMPARE(lyrics->lines.size(), 8);
+        QCOMPARE(lyrics->lines.at(lyrics->lineIndex(3000)).words, QString());
+        QCOMPARE(lyrics->lines.at(lyrics->lineIndex(9000)).words, QString());
+        QCOMPARE(lyrics->lines.at(lyrics->lineIndex(15'000)).words, QStringLiteral("two"));
+        QCOMPARE(lyrics->lines.at(lyrics->lineIndex(22'000)).words, QStringLiteral("three"));
+        QCOMPARE(lyrics->lines.at(lyrics->lineIndex(23'000)).words, QStringLiteral("♪"));
+        QCOMPARE(lyrics->lines.at(lyrics->lineIndex(41'000)).words, QString());
+
+        const auto missingEnd = Lyrics::fromTtml(QStringLiteral(
+            "<tt><body><p begin=\"1000ms\"><span begin=\"100ms\">one</span></p></body></tt>"));
+        QVERIFY(missingEnd);
+        LyricsModel model;
+        model.setLines(missingEnd->lines);
+        QVERIFY(!model.data(model.index(0), LyricsModel::HasWordTimingsRole).toBool());
+        QCOMPARE(missingEnd->wordIndex(0, 2100), -1);
     }
 
     void lrcOffsetsApplyToEveryCue()
@@ -1081,6 +1164,44 @@ private slots:
         rig.settle();
         QVERIFY(!rig.player.hasLyrics());
         QCOMPARE(rig.player.lyricsMessage(), QStringLiteral("i mean i guess bro"));
+    }
+
+    void alignmentResultBelongsToItsOriginalRecording()
+    {
+        Rig rig;
+        QVERIFY(rig.directory.isValid());
+        const QByteArray previousData = qgetenv("XDG_DATA_HOME");
+        const auto restore = qScopeGuard([&] {
+            if (previousData.isNull()) qunsetenv("XDG_DATA_HOME");
+            else qputenv("XDG_DATA_HOME", previousData);
+        });
+        qputenv("XDG_DATA_HOME", QFile::encodeName(rig.directory.path()));
+        Song first = makeSong(QStringLiteral("First"));
+        first.uri = QUrl::fromLocalFile(rig.directory.filePath(QStringLiteral("First.flac"))).toString();
+        const auto second = makeSong(QStringLiteral("Second"));
+        const QString lrcPath = rig.directory.filePath(QStringLiteral("First.lrc"));
+        {
+            QFile sidecar(lrcPath);
+            QVERIFY(sidecar.open(QIODevice::WriteOnly));
+            const QByteArray original("[00:02.00]Original first\n[00:04.00]Original second\n");
+            QCOMPARE(sidecar.write(original), original.size());
+        }
+
+        rig.player.play(second, {first, second});
+        rig.finishLoading();
+        const QByteArray synced("<tt><body><div><p begin=\"1000ms\" end=\"2000ms\">Aligned first</p>"
+                                "<p begin=\"3000ms\" end=\"4000ms\">Aligned second</p></div></body></tt>");
+        QVERIFY(rig.player.applyAlignmentLyrics(first, synced));
+        QVERIFY(!rig.player.hasLyrics());
+
+        rig.player.play(first, {first, second});
+        rig.finishLoading();
+        QVERIFY(rig.player.hasLocalLyrics());
+        QCOMPARE(rig.player.alignmentLyricsText(), QStringLiteral("Aligned first\nAligned second"));
+        rig.player.detachLocalLyrics();
+        QVERIFY(!rig.player.hasLocalLyrics());
+        QVERIFY(QFile::exists(lrcPath));
+        QCOMPARE(rig.player.alignmentLyricsText(), QStringLiteral("Original first\nOriginal second"));
     }
 
     void youtubeLyricsFallback_data()
@@ -1242,6 +1363,119 @@ private slots:
         QCOMPARE(rig.player.lyricsProvider(), QStringLiteral("Primary"));
     }
 
+    void lateLyricsUseTheNewTrackClockAndFollowSeeks()
+    {
+        RadioRig rig;
+        rig.settings.setExternalLyricsEnabled(true);
+        const Song first = youtubeSong(6);
+        const Song second = youtubeSong(7);
+        rig.player.play(first, {first});
+        auto play = rig.core.take(QStringLiteral("playTrack"));
+        auto native = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(play && native);
+        native->succeed(QStringLiteral(R"({"lines":[{"text":"done","startMs":180000}],"timed":true,"source":"Primary"})"));
+        rig.core.position = 190'000;
+        rig.core.duration = 200'000;
+        play->succeed();
+        QTRY_COMPARE(rig.player.activeLyricIndex(), 0);
+
+        connect(&rig.player, &PlaybackController::currentSongChanged, this, [&] {
+            if (rig.player.currentSong().uri == second.uri) {
+                QCOMPARE(rig.player.activeLyricIndex(), -1);
+                QCOMPARE(rig.player.lyrics()->count(), 0);
+            }
+        });
+        rig.player.play(second, {second});
+        native = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(native);
+        native->succeed(QStringLiteral("{}"));
+        Rig::settle();
+        const auto fallback = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(fallback);
+        const QString ttml = QStringLiteral(
+            "<tt><body><p begin=\"1s\" end=\"3s\">first</p>"
+            "<p begin=\"6s\" end=\"8s\">next</p></body></tt>");
+        fallback->succeed(QString::fromUtf8(QJsonDocument(QJsonObject{
+            {QStringLiteral("provider"), QStringLiteral("LyricsPlus")}, {QStringLiteral("syncedLyrics"), ttml}
+        }).toJson()));
+        QTRY_COMPARE(rig.player.lyricsProvider(), QStringLiteral("LyricsPlus"));
+        QCOMPARE(rig.player.activeLyricIndex(), -1);
+        QCOMPARE(rig.player.livePositionMs(), 0u);
+
+        play = rig.core.take(QStringLiteral("playTrack"));
+        QVERIFY(play);
+        rig.core.position = 0;
+        play->succeed();
+        QTRY_VERIFY(rig.player.isPlaying());
+        rig.player.seek(6500);
+        QTRY_COMPARE(rig.player.activeLyricIndex(), 1);
+        QCOMPARE(rig.player.lyrics()->lineAt(1)->words, QStringLiteral("next"));
+        rig.player.pause();
+        rig.player.seek(1500);
+        QTRY_COMPARE(rig.player.activeLyricIndex(), 0);
+        QCOMPARE(rig.player.lyricPlayheadMs(), 1500.);
+    }
+
+    void prefetchReusesTheNextSongsLyricsFromMemory()
+    {
+        RadioRig rig;
+        rig.settings.setExternalLyricsEnabled(true);
+        const Song first = youtubeSong(10);
+        const Song next = youtubeSong(11);
+        rig.player.play(first, {first, next});
+        const auto play = rig.core.take(QStringLiteral("playTrack"));
+        const auto active = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(play && active);
+        play->succeed();
+        Rig::settle();
+        QVERIFY(!rig.core.take(QStringLiteral("youtubeRequest")));
+        active->succeed(QStringLiteral(R"({"lines":[{"text":"first","startMs":1000}],"timed":true})"));
+        Rig::settle();
+
+        const auto prefetchNative = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(prefetchNative);
+        QCOMPARE(QJsonDocument::fromJson(prefetchNative->argument.toUtf8()).object().value(QStringLiteral("id")).toString(),
+                 next.spotifyId());
+        prefetchNative->succeed(QStringLiteral("{}"));
+        Rig::settle();
+        const auto prefetchExternal = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(prefetchExternal);
+        QCOMPARE(QJsonDocument::fromJson(prefetchExternal->argument.toUtf8()).object().value(QStringLiteral("videoId")).toString(),
+                 next.spotifyId());
+        prefetchExternal->succeed(QStringLiteral(R"({"provider":"LRCLIB","syncedLyrics":"[00:01.00]prefetched"})"));
+        Rig::settle();
+        QCOMPARE(rig.player.lyrics()->lineAt(0)->words, QStringLiteral("first"));
+
+        rig.player.skipForward();
+        Rig::settle();
+        QCOMPARE(rig.player.currentSong().uri, next.uri);
+        QVERIFY(rig.player.lyrics()->lineAt(0));
+        QCOMPARE(rig.player.lyrics()->lineAt(0)->words, QStringLiteral("prefetched"));
+        QVERIFY(!rig.core.take(QStringLiteral("youtubeRequest")));
+        const auto nextPlay = rig.core.take(QStringLiteral("playTrack"));
+        QVERIFY(nextPlay);
+        nextPlay->succeed();
+
+        // Both recordings now have cached lyrics. Fresh selections must reach
+        // the visible model synchronously without starting lyrics I/O.
+        std::array<qint64, 40> warmNs{};
+        for (size_t index = 0; index < warmNs.size(); ++index) {
+            const Song &track = index % 2 == 0 ? first : next;
+            QElapsedTimer timer;
+            timer.start();
+            rig.player.play(track, {track});
+            warmNs[index] = timer.nsecsElapsed();
+            QVERIFY(rig.player.hasLyrics());
+            QVERIFY(!rig.core.take(QStringLiteral("youtubeRequest")));
+            const auto cachedPlay = rig.core.take(QStringLiteral("playTrack"));
+            QVERIFY(cachedPlay);
+            cachedPlay->succeed();
+        }
+        std::sort(warmNs.begin(), warmNs.end());
+        qInfo().nospace() << "Lyrics selection to cached model (n=40): p50 " << warmNs[19] / 1000
+                          << " us, p95 " << warmNs[37] / 1000 << " us, 0 lyric requests";
+    }
+
     void aScrubOnlyCommitsForTheSameSong()
     {
         ScrubSession session;
@@ -1342,14 +1576,14 @@ private slots:
     }
 #endif
 
-    void externalLyricsReloadsCachedAndStylesWordsWithoutUnderlines()
+    void externalLyricsReloadsAndReusesCachedWordTimings()
     {
         const QByteArray ttmlJson = QByteArrayLiteral(
             "{\"provider\":\"PetitLyrics\",\"syncedLyrics\":"
             "\"<tt xmlns=\\\"http://www.w3.org/ns/ttml\\\"><body><div>"
             "<p begin=\\\"1000ms\\\" end=\\\"2500ms\\\">"
-            "<span begin=\\\"1000ms\\\" end=\\\"1500ms\\\">夢</span>"
-            "<span begin=\\\"1500ms\\\" end=\\\"2500ms\\\">を見る</span>"
+            "<span begin=\\\"0ms\\\" end=\\\"500ms\\\">夢</span>"
+            "<span begin=\\\"500ms\\\" end=\\\"1500ms\\\">を見る</span>"
             "</p></div></body></tt>\"}");
         const auto parsed = Lyrics::fromLrclib(ttmlJson, 200'000);
         QVERIFY(parsed.has_value());
@@ -1360,10 +1594,9 @@ private slots:
 
         LyricsModel model;
         model.setLines(parsed->lines);
-        const QString styled = model.styledWords(0, 1200, QColor(QStringLiteral("#ffffff")), QColor(QStringLiteral("#80ffffff")));
-        QVERIFY(styled.contains(QStringLiteral("<font color=")));
-        QVERIFY(!styled.contains(QStringLiteral("<u>")));
         QCOMPARE(model.data(model.index(0), LyricsModel::HasWordTimingsRole).toBool(), true);
+        QCOMPARE(parsed->wordIndex(0, 1250), 0);
+        QCOMPARE(parsed->wordIndex(0, 1750), 1);
 
         RadioRig rig;
         rig.settings.setExternalLyricsEnabled(true);

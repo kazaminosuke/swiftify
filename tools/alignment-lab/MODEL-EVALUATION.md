@@ -13,10 +13,11 @@ Lab の配布物に重みと評価音源は含まれません。モデルの入�
 | Japanese HuBERT v4 ONNX INT4 | ReazonSpeech 由来の日本語音素 CTC。行・単語・かなモーラに集約。歌唱専用の学習や精度保証はモデルカードにない。 | 63,010,793 B。CPU ONNX Runtime。MatMul 4 bit、Conv 重み 8 bit。 | rinna、prj-beatrice、air-air の系譜。Apache-2.0。再配布にはライセンスと適用される告知を付ける。元重みと変換のリビジョンを固定。[ONNX版][hubert] ・ [元モデル][beatrice] |
 | Qwen3-ForcedAligner-0.6B | 日本語を含む11言語、単語・文字等、音声は最大5分が公表仕様。ASR の中国語・英語歌唱 WER はこのアライナーの日本語歌唱誤差と別指標。 | safetensors 1,835,544,544 B ＋ tokenizer。Qwen ASR / Transformers / PyTorch。CPU、GPU、量子化とも今回未計測。 | コードと公開重みは Apache-2.0。配布時は Apache の告知条件を確認。調査候補。[配布元][qwen] ・ [技術報告][qwen-paper] |
 | pyshiro / SHIRO | 日本語歌唱の音素向け HSMM。かなから音素を作り、休止・息をモデル化できる。伴奏条件の検証が必要。 | NumPy / SciPy / Numba / SoundFile / msgpack と学習済み HSMM。CPU 候補。容量・速度は未計測。 | pyshiro と元実装は GPL-3.0。サブモジュールの学習済み重みの利用条件は未確定。調査候補。[実装とクレジット][shiro] |
-| SOFA / SingAlign | 歌唱向け音素境界。SOFA デモには中国語用辞書があり、日本語は音素辞書・重み・評価セットを要確認。SingAlign は多言語歌唱候補。 | PyTorch 系。個別チェックポイントのサイズと CPU/GPU 負荷は未計測。 | SOFA コードは MIT。SOFA の各重みと SingAlign の各配布条件は別に確認が必要。調査候補。[SOFA][sofa] ・ [SingAlign][singalign] |
+| SOFA / SingAlign | 歌唱向け音素境界。SOFA デモには中国語用辞書がある。SingAlign の公開重みは中国語・英語それぞれの音素・エンコーダー向け。日本語用の重みと精度は確認できない。 | PyTorch 系。個別チェックポイントの容量や CPU/GPU 負荷は今回未計測。 | SOFA コードは MIT。SingAlign 配布重みは CC BY-NC-SA 4.0。日本語向け標準候補は保留。[SOFA][sofa] ・ [SingAlign][singalign] |
 | WhisperX / whisper.cpp | WhisperX は ASR と言語別 wav2vec2 を組み合わせ、日本語の既定は XLSR-53 の別モデル。whisper.cpp の DTW は ASR の出力トークンを時刻化する。既知歌詞と照合する工程が必要。 | WhisperX は PyTorch / faster-whisper 等。whisper.cpp はネイティブ CPU、各種 GPU、整数重みに対応。精度・容量はモデル別、今回未計測。 | コードは BSD-2-Clause / MIT。Whisper、XLSR、辞書等の条件は重みごとに確認。調査候補。[WhisperX既定モデル][whisperx] ・ [whisper.cpp][whispercpp] |
 | RomajiASR / lyric-align / lyric_align | 日本語歌唱向け音素 ASR、CJK の歌詞照合、形態素読み＋音源分離＋CTC などの実装例。強制整列には発音と境界の検証が必要。 | 推論と分離に追加依存。配布される各重みと保守状態を要確認。 | RomajiASR は Apache-2.0、ijuinryukichi の実装は MIT。コードの条件はデータや歌唱素材の利用許諾を含まない。調査候補。[RomajiASR][romaji] ・ [CJK GUI/CLI候補][cjkalign] ・ [日本語読みの実装][lamptales] |
 | Heuristic Sync | 行・単語・利用可能な日本語モーラに文字数で時間を割り付ける。音響的な境界の推定に使わない。伴奏・休止は時間に含まれる。 | 重み0 B。Python標準ライブラリーと FFmpeg。 | Lab の実装は GPL-3.0-or-later。端末にある FFmpeg をそのビルドの条件で使う。[FFmpeg の条件][ffmpeg] |
+| NextFire MMS Karaoke ja-Latn | 日本語ローマ字のカラオケ時刻で微調整した MMS-300M。日本語歌唱への学習が確認できる。Swiftify の参照セットで独立した境界精度は未計測。 | Wav2Vec2/Transformers の重み。導入には ONNX 変換・モデル語彙確認、または PyTorch アダプターが必要。 | CC BY-NC-SA 4.0。評価候補として記録、標準モデルや同梱対象の決定は保留。 [配布元][karaoke] |
 
 MusicBeatSP、MusicBeat、BitChord の歌詞処理は設計資料として参照しました。
 Alignment Lab の処理は本リポジトリで実装しました。モデルの出典は上表の通りです。
@@ -60,6 +61,23 @@ HuBERT は95%小さいファイルで、単独歌唱の行開始平均は FP32 �
 ラベルとの不一致件数は実行失敗率とは別の値です。正解のない音源でも CTC は強制的に時刻を
 返せるため、処理完了は精度の証明にはなりません。
 
+## 2026-12-02 の CachyOS CPU 計測
+
+Core i7-13700H、Python 3.14.10、ONNX Runtime 1.32.0、NumPy 2.5.5、pykakasi 2.3.0、FFmpeg 9.1、CPU 2スレッド。JSUT-song `070` と同じ歌唱に和音を加えた2条件で、モデルごとに新しい推論セッションの初回と、同じセッションの後続2回を計測した。RSS はワーカーと直接のデコーダーを合算した最大値。TTML 適用用の推論結果は短い試聴で確認できる。
+
+| 音源 | モデル | 初回 / 後続平均 ms | 最大 RSS MiB | 行開始 平均 / P95 ms | 単語・モーラ開始 平均 ms | 行終了 平均 ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 単独歌唱 | Heuristic | 256 / 49 | 176 | 863 / 1265 | 1172 / 1253 | 1024 |
+| 単独歌唱 | MMS INT8 | 2190 / 1338 | 1242 | 32.5 / 35 | 75.0 / 61.3 | 583 |
+| 単独歌唱 | HuBERT INT4 | 1365 / 1083 | 727 | 42.5 / 70 | 77.2 / 63.5 | 633 |
+| 歌唱＋生成伴奏 | Heuristic | 196 / 47 | 176 | 863 / 1265 | 1172 / 1253 | 1024 |
+| 歌唱＋生成伴奏 | MMS INT8 | 1905 / 1356 | 1238 | 52.5 / 55 | 79.4 / 62.0 | 573 |
+| 歌唱＋生成伴奏 | HuBERT INT4 | 1446 / 1134 | 724 | 42.5 / 70 | 79.4 / 64.3 | 633 |
+
+各行は2行・9語・27モーラで、18回の試行が完了した。HuBERT INT4 は63.0 MBで、356.3 MBの MMS INT8 よりこの音源の初回と RSS が小さかった。MMS INT8 は単独歌唱の開始平均が10 ms短く、両モデルの行終端には平均0.57〜0.63秒の差が残った。MMS FP32 の比較値は前節の別端末の測定。RTX 4060 Laptop の VRAM 容量は8188 MiB。使用した環境は ONNX Runtime の CPU パッケージで、CUDA 実行とモデル別 VRAM、参照境界のある実カバー／合成歌唱、日本語歌唱の独立した文字境界は未検証。日本語の表記と発音が一致しない箇所はモーラを測った。固定モデルは選定していない。
+
+pyshiro の v1・v2 は日本語歌唱を対象としており、配布元の報告では v2 が人手確認した音素境界の平均誤差を縮小し、息継ぎの境界は v1 が良好。学習素材とモデルの利用条件を確認してから同一音源で評価する。 [pyshiro 比較と学習素材][shiro] · [日本語モデルの出典](https://github.com/intunist/SHIRO-Models-Japanese)
+
 ## 再現
 
 1. 上表の固定リビジョンから各 ONNX ファイルを手動で入手して、Lab の登録機能で指定します。
@@ -100,6 +118,7 @@ FLEURS は CC BY 4.0、著作者は Google の FLEURS コーパス作成チー�
 [romaji]: https://github.com/Xiantaidu/RomajiASR
 [cjkalign]: https://github.com/ijuinryukichi/lyric-align
 [lamptales]: https://github.com/LampTales/lyric_align
+[karaoke]: https://huggingface.co/NextFire/mms-300m-ForcedAligner-karaoke-ja-Latn
 [ffmpeg]: https://ffmpeg.org/legal.html
 [jsut]: https://sites.google.com/site/shinnosuketakamichi/publication/jsut-song
 [fleurs]: https://huggingface.co/datasets/google/fleurs

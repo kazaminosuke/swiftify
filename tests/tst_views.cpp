@@ -30,6 +30,7 @@
 #include "library/LibraryStore.h"
 #include "library/LocalLibrary.h"
 #include "playback/PlaybackController.h"
+#include "render/LyricTextItem.h"
 #include "render/SpectrumItem.h"
 #include "render/SpectrumSource.h"
 #include "spotify/CredentialStore.h"
@@ -66,6 +67,7 @@
 #include <QTemporaryDir>
 #include <QSignalSpy>
 #include <QTest>
+#include <QWheelEvent>
 #include <QtMath>
 #include <rhi/qrhi.h>
 
@@ -3570,6 +3572,45 @@ private slots:
         QCOMPARE(rig.settings.lyricsPanelWidth(), 540);
     }
 
+    void abruptResizeKeepsTheZoomedViewportInTheWindow()
+    {
+        Rig rig;
+        rig.settings.setZoom(1.3);
+        QQmlComponent component(&rig.engine, QUrl(QStringLiteral("qrc:/qt/qml/Swiftify/qml/Main.qml")));
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(object.get());
+        QVERIFY(window);
+        auto *viewport = window->findChild<QQuickItem *>(QStringLiteral("mainViewport"));
+        auto *sheet = window->findChild<QQuickItem *>(QStringLiteral("mainSheet"));
+        auto *inspector = window->findChild<QQuickItem *>(QStringLiteral("mainInspector"));
+        QVERIFY(viewport && sheet && inspector);
+        auto *overlay = window->property("popupOverlay").value<QQuickItem *>();
+        QVERIFY(overlay);
+
+        const auto check = [&] {
+            QCOMPARE(viewport->parentItem()->size(), QSizeF(window->size()));
+            QVERIFY(qAbs(viewport->width() * viewport->scale() - window->width()) < 0.1);
+            QVERIFY(qAbs(viewport->height() * viewport->scale() - window->height()) < 0.1);
+            QVERIFY(qAbs(overlay->width() * overlay->scale() - window->width()) < 0.1);
+            QVERIFY(qAbs(overlay->height() * overlay->scale() - window->height()) < 0.1);
+            QVERIFY(sheet->width() > 0);
+            QVERIFY(sheet->x() + sheet->width() <= inspector->x() + 0.1);
+            QVERIFY(inspector->x() + inspector->width() <= viewport->width() + 0.1);
+        };
+        window->resize(1580, 960);
+        QTRY_COMPARE(viewport->scale(), 1.3);
+        check();
+        rig.player.setShowingLyrics(true);
+        for (const auto size : {QSize(1320, 820), QSize(780, 555), QSize(1600, 1000)}) {
+            window->resize(size);
+            check();
+        }
+        rig.settings.setZoom(1.0);
+        QCOMPARE(overlay->scale(), 1.0);
+        check();
+    }
+
     void windowControlsOnRightMovesControlsAndInspector()
     {
         Rig rig;
@@ -4000,7 +4041,7 @@ private slots:
                  qPrintable(QStringLiteral("closeLeft=%1 labelRight=%2").arg(closeLeft).arg(labelRight)));
     }
 
-    void lyricsPanelSimplifiedAndUsesCleanWordStyling()
+    void lyricViewsShareTheSavedHighlightingMode()
     {
         Rig rig(false, true);
         rig.settings.setExternalLyricsEnabled(true);
@@ -4027,23 +4068,140 @@ private slots:
         }
         QTRY_VERIFY(rig.player.hasLyrics());
 
-        const auto panel = rig.show(QStringLiteral("LyricsPanel"));
-        QVERIFY(panel);
-        // Delay controls / FileDialog / Edit dialogs were removed from standard LyricsPanel
-        for (QObject *child : panel->findChildren<QObject *>()) {
-            const QString cls = QString::fromLatin1(child->metaObject()->className());
-            QVERIFY(!cls.contains(QLatin1StringView("FileDialog")));
+        for (const QString &view : {QStringLiteral("LyricsPanel"), QStringLiteral("ImmersiveLyrics")}) {
+            rig.settings.setSmoothLyrics(true);
+            const auto panel = rig.show(view);
+            QVERIFY(panel);
+            const QString listName = view == QLatin1StringView("LyricsPanel")
+                ? QStringLiteral("lyricsList") : QStringLiteral("immersiveLyricsList");
+            auto *list = panel->findChild<QQuickItem *>(listName);
+            QVERIFY(list);
+            QQuickItem *firstLine = nullptr;
+            QVERIFY(QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, firstLine), Q_ARG(int, 0)));
+            QVERIFY(firstLine);
+            const auto *label = firstLine->findChild<QQuickItem *>(QStringLiteral("lyricText"));
+            QVERIFY(label);
+            QCOMPARE(label->property("text").toString(), QStringLiteral("大胆不敵"));
+            QCOMPARE(label->property("wordHighlight").toBool(), true);
+            rig.settings.setSmoothLyrics(false);
+            QTRY_COMPARE(label->property("wordHighlight").toBool(), false);
+            QCOMPARE(label->property("text").toString(), QStringLiteral("大胆不敵"));
         }
-        auto *list = panel->findChild<QQuickItem *>(QStringLiteral("lyricsList"));
+    }
+
+    void unsyncedLyricsCanBeBrowsedToTheEnd_data()
+    {
+        QTest::addColumn<QString>("panelName");
+        QTest::addColumn<QString>("listName");
+        QTest::newRow("side-panel") << QStringLiteral("LyricsPanel") << QStringLiteral("lyricsList");
+        QTest::newRow("immersive") << QStringLiteral("ImmersiveLyrics") << QStringLiteral("immersiveLyricsList");
+    }
+
+    void unsyncedLyricsCanBeBrowsedToTheEnd()
+    {
+        QFETCH(QString, panelName);
+        QFETCH(QString, listName);
+        Rig rig(false, true);
+        rig.settings.setPerformanceMode(true);
+        QFile lyrics(rig.directory.filePath(QStringLiteral("plain.lrc")));
+        QVERIFY(lyrics.open(QIODevice::WriteOnly));
+        for (int index = 0; index < 60; ++index) {
+            lyrics.write(QStringLiteral("Line %1\n").arg(index).toUtf8());
+        }
+        lyrics.close();
+        Song song;
+        song.name = QStringLiteral("Plain");
+        song.uri = QUrl::fromLocalFile(rig.directory.filePath(QStringLiteral("plain.flac"))).toString();
+        rig.player.play(song, {song});
+        const auto play = rig.core.take(QStringLiteral("playFile"));
+        QVERIFY(play);
+        play->succeed();
+        QTRY_VERIFY(rig.player.hasLyrics());
+        QVERIFY(!rig.player.lyricsSynchronized());
+
+        const auto panel = rig.show(panelName);
+        QVERIFY(panel);
+        auto *list = panel->findChild<QQuickItem *>(listName);
         QVERIFY(list);
-        QQuickItem *firstLine = nullptr;
-        QVERIFY(QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, firstLine), Q_ARG(int, 0)));
-        QVERIFY(firstLine);
-        const QQuickItem *textItem = firstLine->findChild<QQuickItem *>();
-        QVERIFY(textItem);
-        const QString rendered = textItem->property("text").toString();
-        QVERIFY(rendered.contains(QStringLiteral("<font color=")));
-        QVERIFY(!rendered.contains(QStringLiteral("<u>")));
+        const qreal firstY = list->property("contentY").toReal();
+        const QPoint scenePoint(160, 120);
+        QElapsedTimer wheelClock;
+        wheelClock.start();
+        const auto scrollDown = [&] {
+            QWheelEvent wheel(scenePoint, rig.window->mapToGlobal(scenePoint), QPoint(), QPoint(0, -120),
+                              Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            // Qt discards consecutive wheel events at the same timestamp.
+            wheel.setTimestamp(ulong(wheelClock.elapsed() + 1));
+            QCoreApplication::sendEvent(rig.window.get(), &wheel);
+        };
+        scrollDown();
+        QTRY_VERIFY(list->property("contentY").toReal() > firstY + 1);
+        QTRY_VERIFY(!list->property("moving").toBool());
+
+        const auto seesLastLine = [&] {
+            QQuickItem *last = nullptr;
+            if (!QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, last), Q_ARG(int, 59))
+                || !last || last->property("words").toString() != QLatin1StringView("Line 59")) return false;
+            const qreal y = last->mapToItem(list, QPointF()).y();
+            return y >= 0 && y + last->height() <= list->height();
+        };
+        auto *bar = list->findChild<QQuickItem *>(QStringLiteral("lyricsScrollBar"));
+        QVERIFY(bar && bar->isVisible());
+        const QPoint handle = bar->mapToScene(QPointF(bar->width() / 2,
+            bar->height() * (bar->property("position").toReal() + bar->property("size").toReal() / 2))).toPoint();
+        const QPoint bottom = bar->mapToScene(QPointF(bar->width() / 2, bar->height() - 1)).toPoint();
+        QTest::mousePress(rig.window.get(), Qt::LeftButton, Qt::NoModifier, handle);
+        QTest::mouseMove(rig.window.get(), bottom);
+        QTest::mouseRelease(rig.window.get(), Qt::LeftButton, Qt::NoModifier, bottom);
+        rig.render();
+        QCOMPARE(list->property("atYEnd").toBool(), true);
+        QVERIFY2(seesLastLine(), qPrintable(QStringLiteral("contentY=%1, contentHeight=%2, viewport=%3")
+            .arg(list->property("contentY").toReal()).arg(list->property("contentHeight").toReal()).arg(list->height())));
+        const qreal lastY = list->property("contentY").toReal();
+        rig.player.seek(20'000);
+        QCOMPARE(rig.player.activeLyricIndex(), -1);
+        QCOMPARE(list->property("contentY").toReal(), lastY);
+    }
+
+    void karaokeFillsPartOfAGlyphRunAndContinuesAcrossWrappedRows()
+    {
+        Rig rig(false, true);
+        LyricTextItem label(rig.window->contentItem());
+        rig.window->setColor(Qt::black);
+        QFont font;
+        font.setPixelSize(30);
+        font.setBold(true);
+        label.setFont(font);
+        label.setWidth(175);
+        label.setColor(Qt::white);
+        label.setUpcomingColor(Qt::black);
+        const QString words = QStringLiteral("日本語の歌詞 wrapped English lyrics");
+        LyricsModel model;
+        model.setLines({{0, 2000, words, {{0, 2000, 0, words.size()}}, true}});
+        label.setModel(&model);
+        label.setText(words);
+        label.setTimedRow(0);
+        QVERIFY(label.lineCount() > 1);
+
+        const auto brightPixels = [&](qreal position) {
+            label.setPositionMs(position);
+            rig.render();
+            const auto frame = rig.render();
+            int count = 0;
+            const qreal ratio = rig.window->devicePixelRatio();
+            for (int y = 0; y < std::min(frame.height(), qCeil(label.height() * ratio)); ++y) {
+                for (int x = 0; x < std::min(frame.width(), qCeil(label.width() * ratio)); ++x) {
+                    if (frame.pixelColor(x, y).lightness() > 150) ++count;
+                }
+            }
+            return count;
+        };
+        const auto early = brightPixels(350);
+        const auto middle = brightPixels(950);
+        const auto late = brightPixels(1550);
+        const auto complete = brightPixels(2000);
+        QVERIFY(early > 0 && early < middle && middle < late && late < complete);
+        QCOMPARE(brightPixels(350), early);
     }
 
     void queueDragDropAndLikeButtonAndClickableArtistWork()
@@ -4123,6 +4281,20 @@ private slots:
         while (rig.core.take(QStringLiteral("youtubeRequest"))) {
         }
 
+        const auto sidebar = rig.show(QStringLiteral("Sidebar"));
+        QVERIFY(sidebar);
+        bool sawSongs = false;
+        bool sawLikedSongs = false;
+        for (QQuickItem *item : sidebar->findChildren<QQuickItem *>()) {
+            if (!item->isVisible()) continue;
+            const QString label = item->property("text").toString();
+            sawSongs = sawSongs || label == QLatin1StringView("Songs");
+            sawLikedSongs = sawLikedSongs || label == QLatin1StringView("Liked Songs");
+            QVERIFY(label != QLatin1StringView("Library Songs"));
+        }
+        QVERIFY(sawSongs);
+        QVERIFY(sawLikedSongs);
+
         // 1. SavedSongsView shows "Library Songs" in YouTube Music mode and keeps "Liked Songs".
         rig.library.showSavedSongs();
         const auto savedView = rig.show(QStringLiteral("SavedSongsView"));
@@ -4158,6 +4330,119 @@ private slots:
             QVERIFY2(!cls.startsWith(QLatin1StringView("Shelf_QMLTYPE")),
                      qPrintable(QStringLiteral("Unexpected horizontal Shelf in SearchView: %1").arg(cls)));
         }
+    }
+
+    void youtubeCreatorPageResolvesLegacyVideoAndShowsItsVideos()
+    {
+        Rig rig(false, true);
+        Song video;
+        video.uri = QStringLiteral("youtube:track:abcdefgh123");
+        video.name = QStringLiteral("Vocaloid cover");
+        video.artists = QStringLiteral("Cover creator");
+        const QString creatorId = QStringLiteral("UC0000000000000000000001");
+        const QString resolvedTrack = QStringLiteral(R"({
+            "items": [
+                {"uri":"youtube:track:abcdefgh124", "name":"Unrelated track",
+                 "artistItems":[{"id":"UC0000000000000000000002", "name":"Unrelated artist"}]},
+                {"uri":"youtube:track:abcdefgh123", "name":"Vocaloid cover",
+                 "artistItems":[{"id":"UC0000000000000000000001", "name":"Cover creator"}]}
+            ]
+        })");
+        const auto takeRequest = [&rig] {
+            Rig::settle();
+            return rig.core.take(QStringLiteral("youtubeRequest"));
+        };
+        rig.library.goToArtist(video);
+        auto request = takeRequest();
+        QVERIFY(request);
+        QJsonObject payload = QJsonDocument::fromJson(request->argument.toUtf8()).object();
+        QCOMPARE(payload.value(QStringLiteral("operation")).toString(), QStringLiteral("track"));
+        QCOMPARE(payload.value(QStringLiteral("id")).toString(), QStringLiteral("abcdefgh123"));
+        request->succeed(resolvedTrack);
+
+        request = takeRequest();
+        QVERIFY(request);
+        payload = QJsonDocument::fromJson(request->argument.toUtf8()).object();
+        QCOMPARE(payload.value(QStringLiteral("operation")).toString(), QStringLiteral("artist"));
+        QCOMPARE(payload.value(QStringLiteral("id")).toString(), creatorId);
+        request->succeed(QStringLiteral(R"({
+            "id":"UC0000000000000000000001",
+            "title":"Cover creator",
+            "videos":[{"uri":"youtube:track:abcdefgh123", "name":"Vocaloid cover", "artists":"Cover creator"}],
+            "items":[],
+            "albums":[]
+        })"));
+        QTRY_COMPARE(rig.library.artistVideos()->count(), 1);
+        QCOMPARE(rig.library.currentArtist().id, creatorId);
+        QCOMPARE(rig.library.artistTopSongs()->count(), 0);
+        QCOMPARE(rig.library.artistAlbums()->count(), 0);
+        QCOMPARE(rig.library.artistVideos()->at(0).uri, video.uri);
+
+        const auto view = rig.show(QStringLiteral("ArtistView"));
+        QVERIFY(view);
+        bool sawVideos = false;
+        for (QQuickItem *item : view->findChildren<QQuickItem *>()) {
+            if (!item->isVisible()) continue;
+            const QString label = item->property("text").toString();
+            sawVideos = sawVideos || label == QLatin1StringView("Videos");
+            QVERIFY(label != QLatin1StringView("No Albums Found"));
+        }
+        QVERIFY(sawVideos);
+
+        rig.library.goToArtist(video);
+        request = takeRequest();
+        QVERIFY(request);
+        rig.library.showSearch();
+        request->succeed(resolvedTrack);
+        Rig::settle();
+        QCOMPARE(rig.library.page(), LibraryStore::Page::Search);
+        QVERIFY(!rig.core.take(QStringLiteral("youtubeRequest")));
+    }
+
+    void youtubeAccountReplacementInvalidatesPlaylistCounts()
+    {
+#ifndef Q_OS_LINUX
+        QSKIP("Uses an isolated XDG cache directory.");
+#else
+        QTemporaryDir cache;
+        QVERIFY(cache.isValid());
+        const QByteArray previousCache = qgetenv("XDG_CACHE_HOME");
+        const auto restoreCache = qScopeGuard([&] {
+            if (previousCache.isNull()) qunsetenv("XDG_CACHE_HOME");
+            else qputenv("XDG_CACHE_HOME", previousCache);
+        });
+        qputenv("XDG_CACHE_HOME", cache.path().toUtf8());
+        const QString file = cache.filePath(QStringLiteral("Swiftify/youtube-playlist-counts.json"));
+        Rig rig(false, true);
+        const auto respond = [&rig](bool includeCount) {
+            bool requestedCounts = false;
+            Rig::settle();
+            while (const auto request = rig.core.take(QStringLiteral("youtubeRequest"))) {
+                const QJsonObject payload = QJsonDocument::fromJson(request->argument.toUtf8()).object();
+                const QString operation = payload.value(QStringLiteral("operation")).toString();
+                if (operation == QLatin1StringView("playlists")) {
+                    request->succeed(includeCount
+                        ? QStringLiteral(R"({"items":[{"id":"PLshared","name":"Shared","songCount":99}],"continuation":null})")
+                        : QStringLiteral(R"({"items":[{"id":"PLshared","name":"Shared"}],"continuation":null})"));
+                } else {
+                    requestedCounts |= operation == QLatin1StringView("playlistCounts");
+                    request->succeed(QStringLiteral("{}"));
+                }
+                Rig::settle();
+            }
+            return requestedCounts;
+        };
+        rig.library.setYoutubeSignedIn(true, false);
+        QVERIFY(!respond(true));
+        QCOMPARE(rig.library.playlists()->at(0).songCount, 99);
+        QVERIFY(QFile::exists(file));
+
+        rig.library.setYoutubeSignedIn(true, true);
+        QVERIFY(!QFile::exists(file));
+        QVERIFY(respond(false));
+        QCOMPARE(rig.library.playlists()->at(0).songCount, -1);
+        QVERIFY(!QFile::exists(file));
+#endif
     }
 };
 

@@ -14,6 +14,10 @@ Spotify を無効にした Release ビルドです。CachyOS の Qt 6 をその�
 
 アプリケーションランチャーで「Swiftify」を選ぶか、ターミナルで `swiftify` を実行します。通信なしでローカル音楽だけを開く場合は `swiftify --local-only` です。
 
+再生中のローカル曲・YouTube Music の曲のメニューに「Alignment Lab を開く…」が表示されます。
+Lab の使用には Python 3 と FFmpeg が必要です。試聴には `ffplay` を使います。
+モデルの選択、結果の確認と適用は [Alignment Lab の手順](https://github.com/kazaminosuke/swiftify/blob/integration/tools/alignment-lab/README.md) を参照してください。
+
 ## アンインストール
 
 ```sh
