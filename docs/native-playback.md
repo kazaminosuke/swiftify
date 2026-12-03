@@ -29,9 +29,12 @@ The [audio output guide](audio-output-devices.md) describes recovery.
 
 ## Shared input
 
-Local inputs use the shared decoder with Ogg and WebM Opus, WebM Vorbis and
-the codecs enabled through Rodio and Symphonia. Container and track metadata
-matter for duration and seeking. Use source-frame positions to account for
+Local inputs use one decoder, Symphonia 0.6 with the vendored Matroska
+reader and `symphonia-opus`, for every format. It applies each packet's
+encoder delay and padding itself, removes the Ogg Opus pre-skip and ends the
+stream on a seek past the end. Rodio only provides the output. AAC in MP4
+keeps its 1024 priming frames because Symphonia does not apply the edit list.
+Container and track metadata matter for duration and seeking. Use source-frame positions to account for
 tempo, encoder delay, padding and buffered DSP when comparing timing.
 [Media provider](media-provider.md)
 

@@ -111,6 +111,8 @@ env -u WAYLAND_DISPLAY -u DISPLAY -u AT_SPI_BUS_ADDRESS \
 
 2026-11-29 の再開作業では、CachyOS、Qt 6.12.1、Rust 1.100.0 の Spotify 無効 Release ビルドを最大4ジョブで通した。試験は重ねずに実行した。
 
+2026-12-03 の全体監査では、同じ手順で Release ビルドの CTest 19件と `tst_views`（Cage、88 秒）を順に通した。Rust は native-audio 12件と spotify-core 116件（Spotify 機能付きは137件）。 [全体監査](history/audits/2026-12-03.md)
+
 | 範囲 | 結果 |
 | --- | --- |
 | CTest | 18件通過。内訳はオフスクリーン17件と、隔離したソフトウェア描画の `tst_views`。`tst_views` の内部では176件通過、macOS のメニューバー1件をスキップ。幅調整と旧来の狭幅レイアウトの回帰を含む。 |

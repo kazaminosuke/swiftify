@@ -19,6 +19,10 @@ of the retired YouTube integration and earlier verification limits.
 - [Dependencies, native UI, security and lyrics measurements](audits/2026-12-02.md)
 - [クラウドでの性能・描画・依存関係監査](audits/2026-12-02-cloud.md)
 
+## Audit, 3 December 2026 JST
+
+- [全体監査・音声デコーダーの統合・依存関係の再評価](audits/2026-12-03.md)
+
 ## Source reviews
 
 - [Refryt, Limusic and Raaga](source-reviews/youtube-music-client-comparison.md)

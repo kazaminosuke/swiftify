@@ -49,6 +49,15 @@
 - Hyprland で最小 Qt Quick・上流・基準版・新版の窓を同じサイズで移す。表面の状態と画面の提示を照合し、再現が確認できた経路に修正を絞る。 [描画診断](wayland-workspace-rendering.md)
 - アニメ映像・投稿カバー・ライブ版の取得では、動画・版・尺・歌唱者の確認と同期品質を含めて評価する。提供許諾が明示された候補について現行13ソースとの取得差と通信数を確認する。 [外部ソースと MusicBeatSP の調査](history/source-reviews/lyrics-sources-and-musicbeatsp-2026-12-02.md)
 
+## 2026-12-03 全体監査後の確認
+
+- ローカル再生は全形式で Symphonia 0.6 の単一の経路になった。PipeWire の実デバイスで MP3・FLAC・Ogg Vorbis・Ogg Opus・AAC・WebM のシーク、曲末、DSP を聞いて確認する。比較には `tools/audio-decoder-compare` を使う。
+- rodio 0.23／cpal 0.18 の更新は、出力経路の `Source` 実装とデバイスの切り替えを実デバイスで確認できる時に行う。
+- chrono（ytmapi-rs 経由）と paste（lofty 経由）は保守終了の通知だけで、上流の移行を待つ。
+- Hyprland のワークスペース移動の表示異常は、`releaseResources()` の仮説を静的に除外した。原因は実機で未検証。
+
+[全体監査](history/audits/2026-12-03.md)
+
 ## 独立して進める項目
 
 | 項目 | 後回しにする理由 | 再開条件と確認 |
