@@ -17,11 +17,13 @@ of the retired YouTube integration and earlier verification limits.
 ## Audit, 2 December 2026 JST
 
 - [Dependencies, native UI, security and lyrics measurements](audits/2026-12-02.md)
+- [クラウドでの性能・描画・依存関係監査](audits/2026-12-02-cloud.md)
 
 ## Source reviews
 
 - [Refryt, Limusic and Raaga](source-reviews/youtube-music-client-comparison.md)
 - [MusicBeatSP](source-reviews/musicbeatsp-source-review.md)
+- [MusicBeatSP の再調査と外部歌詞の実通信](source-reviews/lyrics-sources-and-musicbeatsp-2026-12-02.md)
 
 These snapshots preserve source observations, test conditions and credits
 for the previously examined revisions.
