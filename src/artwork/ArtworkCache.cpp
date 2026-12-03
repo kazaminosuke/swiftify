@@ -21,6 +21,7 @@
 #include "app/Paths.h"
 #include "artwork/PlaylistCovers.h"
 #include "artwork/SafeImage.h"
+#include "core/BoundedRead.h"
 #include "network/BoundedReply.h"
 
 #include <QBuffer>
@@ -184,11 +185,7 @@ void ArtworkCache::pumpDownloads()
                 if (!info.isFile() || info.isSymLink() || info.size() > maxImageFileBytes) return QByteArray();
                 QFile file(path);
                 if (!file.open(QIODevice::ReadOnly)) return QByteArray();
-                const qint64 length = file.size();
-                if (length <= 0 || length > maxImageFileBytes) return QByteArray();
-                // QIODevice reserves for the requested read, even on a short file.
-                auto data = file.read(length);
-                return data.size() == length && file.atEnd() ? data : QByteArray();
+                return readBounded(file, maxImageFileBytes).value_or(QByteArray());
             }).then(this, [this, url](const QByteArray &data) { finishDownload(url, data); });
             continue;
         }
@@ -206,7 +203,8 @@ void ArtworkCache::pumpDownloads()
             const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             const bool usable = status >= 200 && status < 300 && reply->error() == QNetworkReply::NoError
                 && replyLimit(*reply, kMaxRemoteBytes) == ReplyLimit::None;
-            finishDownload(url, usable && wantsBytes(url) ? reply->read(reply->bytesAvailable()) : QByteArray());
+            finishDownload(url, usable && wantsBytes(url) ? readBounded(*reply, kMaxRemoteBytes).value_or(QByteArray())
+                                                          : QByteArray());
         });
     }
 }

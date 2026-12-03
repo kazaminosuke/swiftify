@@ -438,7 +438,8 @@ void YouTubeMusicSession::readRequest(QTcpSocket *socket)
         || request == m_requests.end()) {
         return;
     }
-    request.value().append(socket->read(maxRequest + 1 - request.value().size()));
+    // read what arrived, not the room left: read(n) would size a buffer for n
+    request.value().append(socket->read(std::min(socket->bytesAvailable(), maxRequest + 1 - request.value().size())));
     const auto host = "127.0.0.1:" + QByteArray::number(m_server.serverPort());
     QByteArray payload;
     switch (parseRequest(request.value(), host, m_origin, m_pairToken, payload)) {

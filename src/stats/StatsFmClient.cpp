@@ -17,6 +17,7 @@
  */
 
 #include "stats/StatsFmClient.h"
+#include "core/BoundedRead.h"
 #include "network/BoundedReply.h"
 
 #include <QJsonArray>
@@ -146,7 +147,7 @@ QCoro::Task<QJsonValue> StatsFmClient::get(QString path, QUrlQuery query, Cancel
     if (replyLimit(*reply, maxStatsBytes) != ReplyLimit::None) {
         throw StatsFmError(StatsFmError::Kind::Network, QStringLiteral("The stats.fm response exceeded its limit."));
     }
-    const QByteArray data = reply->read(maxStatsBytes + 1);
+    const QByteArray data = readBounded(*reply, maxStatsBytes).value_or(QByteArray());
     if (status == 0) {
         throw StatsFmError(StatsFmError::Kind::Network,
                            QStringLiteral("Could not reach stats.fm."));

@@ -19,6 +19,7 @@
 #include "spotify/OAuthFlow.h"
 
 #include "spotify/SpotifyError.h"
+#include "core/BoundedRead.h"
 #include "network/BoundedReply.h"
 
 #include <QCoreApplication>
@@ -308,7 +309,7 @@ QCoro::Task<OAuthToken> OAuthFlow::requestToken(QUrlQuery form)
         throw SpotifyError(SpotifyError::Kind::OAuth, QStringLiteral("Spotify token exchange exceeded the response limit."));
     }
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    const QJsonObject object = QJsonDocument::fromJson(reply->read(maxTokenReply + 1)).object();
+    const QJsonObject object = QJsonDocument::fromJson(readBounded(*reply, maxTokenReply).value_or(QByteArray())).object();
     if (status < 200 || status >= 300 || reply->error() != QNetworkReply::NoError) {
         const bool revoked = status == 400 && object.value(QStringLiteral("error")).toString() == QLatin1StringView("invalid_grant");
         throw SpotifyError(revoked ? SpotifyError::Kind::LoginRevoked : SpotifyError::Kind::OAuth,

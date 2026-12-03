@@ -20,6 +20,7 @@
 
 #include "app/ErrorCenter.h"
 #include "app/Settings.h"
+#include "core/BoundedRead.h"
 #include "core/PlaybackCore.h"
 #include "spotify/SpotifySession.h"
 #include "playback/PlaybackState.h"
@@ -2011,10 +2012,10 @@ bool PlaybackController::attachLyricsFile(const QUrl &file)
         reportError(QStringLiteral("Attaching lyrics"), tr("The lyrics file could not be read."));
         return false;
     }
-    const QByteArray data = input.read(limit + 1);
+    const auto data = readBounded(input, limit);
     const bool ttml = source.endsWith(QLatin1StringView(".ttml"), Qt::CaseInsensitive)
         || source.endsWith(QLatin1StringView(".xml"), Qt::CaseInsensitive);
-    const QString text = data.size() <= limit ? QString::fromUtf8(data) : QString();
+    const QString text = data ? QString::fromUtf8(*data) : QString();
     const auto parsed = ttml ? Lyrics::fromTtml(text) : Lyrics::fromLrc(text);
     if (!parsed || parsed->lines.isEmpty()) {
         reportError(QStringLiteral("Attaching lyrics"), tr("That file has no lyrics Swiftify can read (LRC or TTML)."));
@@ -2026,7 +2027,7 @@ bool PlaybackController::attachLyricsFile(const QUrl &file)
     QDir().mkpath(info.absolutePath());
     const QString destination = info.dir().filePath(info.completeBaseName() + (ttml ? QStringLiteral(".ttml") : QStringLiteral(".lrc")));
     QSaveFile output(destination);
-    if (!output.open(QIODevice::WriteOnly) || output.write(data) != data.size() || !output.commit()) {
+    if (!output.open(QIODevice::WriteOnly) || output.write(*data) != data->size() || !output.commit()) {
         reportError(QStringLiteral("Attaching lyrics"), tr("The lyrics file could not be saved."));
         return false;
     }

@@ -20,6 +20,7 @@
 
 #include "app/ErrorCenter.h"
 #include "app/Settings.h"
+#include "core/BoundedRead.h"
 #include "core/PlaybackCore.h"
 #include "library/LocalLibrary.h"
 #include "library/YoutubeCards.h"
@@ -2501,9 +2502,9 @@ void LibraryStore::loadYoutubePlaylistCounts()
 {
     QFile file(paths::cacheDirectory() + kYoutubePlaylistCountCache);
     if (!file.open(QIODevice::ReadOnly) || file.size() > kYoutubePlaylistCountCacheBytes) return;
-    const QByteArray bytes = file.read(kYoutubePlaylistCountCacheBytes + 1);
-    if (bytes.size() > kYoutubePlaylistCountCacheBytes) return;
-    const QJsonObject root = QJsonDocument::fromJson(bytes).object();
+    const auto bytes = readBounded(file, kYoutubePlaylistCountCacheBytes);
+    if (!bytes) return;
+    const QJsonObject root = QJsonDocument::fromJson(*bytes).object();
     for (auto it = root.begin(); it != root.end(); ++it) {
         if (m_youtubePlaylistCounts.size() >= kYoutubePlaylistCountEntries) break;
         rememberYoutubePlaylistCount(it.key(), it.value().toInt(-1));

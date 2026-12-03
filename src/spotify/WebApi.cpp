@@ -17,6 +17,7 @@
  */
 
 #include "spotify/WebApi.h"
+#include "core/BoundedRead.h"
 #include "network/BoundedReply.h"
 
 #include "spotify/SpotifyError.h"
@@ -154,7 +155,7 @@ QCoro::Task<QByteArray> WebApi::requestData(QUrl url, QByteArray method, QString
         throw SpotifyError::requestFailed(status == 0 ? QStringLiteral("Could not reach Spotify.")
                                                        : QStringLiteral("HTTP %1").arg(status));
     }
-    co_return reply->read(maxApiBytes + 1);
+    co_return readBounded(*reply, maxApiBytes).value_or(QByteArray());
 #else
     Q_UNUSED(url);
     Q_UNUSED(method);

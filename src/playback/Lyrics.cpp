@@ -18,6 +18,8 @@
 
 #include "playback/Lyrics.h"
 
+#include "core/BoundedRead.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -469,11 +471,11 @@ std::optional<Lyrics> Lyrics::besideFile(const QString &musicPath)
         if (!QFileInfo(path).isFile() || !file.open(QIODevice::ReadOnly)) {
             continue;
         }
-        const QByteArray data = file.read(SidecarLimit + 1);
-        if (data.size() > SidecarLimit) {
+        const auto data = readBounded(file, SidecarLimit);
+        if (!data) {
             continue;
         }
-        const auto text = QString::fromUtf8(data);
+        const auto text = QString::fromUtf8(*data);
         auto parsed = path.endsWith(QLatin1StringView(".ttml"), Qt::CaseInsensitive) ? fromTtml(text) : fromLrc(text);
         if (parsed) {
             return parsed;

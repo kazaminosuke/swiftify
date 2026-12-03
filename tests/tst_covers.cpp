@@ -18,6 +18,8 @@
 
 #include "artwork/PlaylistCovers.h"
 #include "artwork/ArtworkCache.h"
+#include "artwork/SafeImage.h"
+#include "core/BoundedRead.h"
 
 #include <QBuffer>
 #include <QImageReader>
@@ -30,6 +32,7 @@
 #include <QUrlQuery>
 #include <QTest>
 
+#include <cstring>
 #include <random>
 
 using namespace swiftify;
@@ -40,6 +43,65 @@ class CoversTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void boundedReadsKeepOnlyTheData()
+    {
+        // read(limit + 1) sized its buffer for the limit: a 10 kB cover kept a
+        // 64 MiB QByteArray, and the caches charged only its 10 kB.
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QFile file(directory.filePath(QStringLiteral("cover.jpg")));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(QByteArray(10'000, 'x')), qint64(10'000));
+        file.close();
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto data = readBounded(file, maxImageFileBytes);
+        QVERIFY(data);
+        QCOMPARE(data->size(), qsizetype(10'000));
+        QVERIFY2(data->capacity() < 64 * 1024, qPrintable(QString::number(data->capacity())));
+
+        QVERIFY(file.seek(0));
+        QVERIFY(!readBounded(file, 9'999));
+        QVERIFY(file.seek(9'000));
+        QCOMPARE(readBounded(file, 1'000).value_or(QByteArray()).size(), qsizetype(1'000));
+
+        QFile empty(directory.filePath(QStringLiteral("empty")));
+        QVERIFY(empty.open(QIODevice::WriteOnly));
+        empty.close();
+        QVERIFY(empty.open(QIODevice::ReadOnly));
+        const auto nothing = readBounded(empty, 16);
+        QVERIFY(nothing && nothing->isEmpty());
+
+        // a finished network reply is sequential: what it buffered is the body
+        class Stream : public QIODevice {
+        public:
+            explicit Stream(QByteArray data) : m_data(std::move(data)) { open(QIODevice::ReadOnly); }
+            bool isSequential() const override { return true; }
+            qint64 bytesAvailable() const override { return m_data.size() - m_offset + QIODevice::bytesAvailable(); }
+
+        protected:
+            qint64 readData(char *out, qint64 max) override
+            {
+                const qint64 count = std::min(max, m_data.size() - m_offset);
+                std::memcpy(out, m_data.constData() + m_offset, size_t(count));
+                m_offset += count;
+                return count;
+            }
+            qint64 writeData(const char *, qint64) override { return -1; }
+
+        private:
+            QByteArray m_data;
+            qint64 m_offset = 0;
+        };
+        Stream stream(QByteArray(3'000, 'y'));
+        const auto body = readBounded(stream, 8 * 1024 * 1024);
+        QVERIFY(body);
+        QCOMPARE(body->size(), qsizetype(3'000));
+        QVERIFY(body->capacity() < 64 * 1024);
+        QVERIFY(stream.atEnd());
+        Stream large(QByteArray(3'000, 'z'));
+        QVERIFY(!readBounded(large, 2'999));
+    }
+
     void fallbackCacheAndRealArtwork()
     {
         QNetworkAccessManager network;

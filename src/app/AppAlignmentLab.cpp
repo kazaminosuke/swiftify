@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "app/AppController.h"
+#include "core/BoundedRead.h"
 #include "app/ErrorCenter.h"
 #include "app/Settings.h"
 #include "playback/PlaybackController.h"
@@ -112,7 +113,7 @@ void AppController::openAlignmentLab()
         QFile result(info.absoluteFilePath());
         if (!player || (song.isYoutubeMusic() && generation != player->youtubeSessionGeneration())
             || !info.isFile() || info.isSymLink() || info.size() > alignment::MaxResult || !result.open(QIODevice::ReadOnly)
-            || !player->applyAlignmentLyrics(song, result.read(alignment::MaxResult + 1))) {
+            || !player->applyAlignmentLyrics(song, readBounded(result, alignment::MaxResult).value_or(QByteArray()))) {
             showAlignmentError(tr("Could not apply the Alignment Lab result."));
         } else {
             emit raiseRequested();

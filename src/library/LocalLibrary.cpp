@@ -20,6 +20,7 @@
 
 #include "app/Paths.h"
 #include "app/Settings.h"
+#include "core/BoundedRead.h"
 
 #include <swiftify_core.h>
 
@@ -352,9 +353,9 @@ void LocalLibrary::loadCache()
     if (!file.open(QIODevice::ReadOnly)) {
         return;
     }
-    const QByteArray data = file.read(kMaxCacheBytes + 1);
-    if (data.size() > kMaxCacheBytes) return;
-    const QJsonObject root = QJsonDocument::fromJson(data).object();
+    const auto data = readBounded(file, kMaxCacheBytes);
+    if (!data) return;
+    const QJsonObject root = QJsonDocument::fromJson(*data).object();
     if (root.value(QStringLiteral("version")).toInt() != kCacheVersion) {
         return;
     }
@@ -640,12 +641,12 @@ bool LocalLibrary::loadPlaylists()
         return false;
     }
     QJsonParseError error;
-    const QByteArray data = file.read(kMaxPlaylistBytes + 1);
-    if (data.size() > kMaxPlaylistBytes) {
+    const auto data = readBounded(file, kMaxPlaylistBytes);
+    if (!data) {
         qCWarning(lcLocal) << "The local playlist file exceeds its size limit.";
         return false;
     }
-    const QJsonDocument document = QJsonDocument::fromJson(data, &error);
+    const QJsonDocument document = QJsonDocument::fromJson(*data, &error);
     if (error.error != QJsonParseError::NoError || !document.isObject()) {
         qCWarning(lcLocal).noquote() << "could not read the playlists in" << m_playlistsPath << ':' << error.errorString();
         return false;
