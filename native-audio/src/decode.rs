@@ -1,18 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::{
-    error::Error as StdError,
-    fmt, io,
-    path::Path,
-    sync::LazyLock,
-    time::Duration,
-};
+use std::{error::Error as StdError, fmt, io, path::Path, sync::LazyLock, time::Duration};
 
 use rodio::{Source, source::SeekError};
 use symphonia::core::{
     codecs::audio::{
         AudioCodecId, AudioCodecParameters, AudioDecoder, AudioDecoderOptions,
-        well_known::{CODEC_ID_AAC, CODEC_ID_MP1, CODEC_ID_MP2, CODEC_ID_MP3, CODEC_ID_OPUS, CODEC_ID_VORBIS},
+        well_known::{
+            CODEC_ID_AAC, CODEC_ID_MP1, CODEC_ID_MP2, CODEC_ID_MP3, CODEC_ID_OPUS, CODEC_ID_VORBIS,
+        },
     },
     errors::{Error, SeekErrorKind},
     formats::{
@@ -181,12 +177,18 @@ struct DemuxedSource {
 #[derive(Clone, Copy)]
 enum LeadIn {
     /// Decided from the first packet: `frames` of reported delay.
-    Undecided { frames: u32 },
+    Undecided {
+        frames: u32,
+    },
     Nanos(i128),
 }
 
 impl DemuxedSource {
-    fn open(stream: MediaSourceStream<'static>, hint: &Hint, failure: ReadFailure) -> Result<Self, Error> {
+    fn open(
+        stream: MediaSourceStream<'static>,
+        hint: &Hint,
+        failure: ReadFailure,
+    ) -> Result<Self, Error> {
         let format = PROBE.probe(hint, stream, FormatOptions::default(), Default::default())?;
         let track = format
             .default_track(TrackType::Audio)
@@ -212,7 +214,9 @@ impl DemuxedSource {
             .ok_or(Error::Unsupported("no decoded channels"))?
             .count() as u16;
         let duration = container_duration(format.as_ref(), track, rate);
-        let lead_in = LeadIn::Undecided { frames: track.delay.unwrap_or(0) };
+        let lead_in = LeadIn::Undecided {
+            frames: track.delay.unwrap_or(0),
+        };
         let mut source = Self {
             track: track.id,
             format,
@@ -285,7 +289,11 @@ impl DemuxedSource {
         let decoder = make_decoder(params)?;
         let decoded = decoder.codec_params();
         if decoded.sample_rate != Some(self.rate)
-            || decoded.channels.as_ref().map(|channels| channels.count() as u16) != Some(self.channels)
+            || decoded
+                .channels
+                .as_ref()
+                .map(|channels| channels.count() as u16)
+                != Some(self.channels)
         {
             return Err(Error::ResetRequired);
         }

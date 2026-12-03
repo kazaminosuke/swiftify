@@ -2,8 +2,8 @@
 
 #![cfg(feature = "file-codecs")]
 
-use std::{path::Path, time::Duration};
 use rodio::Source;
+use std::{path::Path, time::Duration};
 use swiftify_native_audio::decode::open_file;
 
 #[test]
@@ -103,7 +103,9 @@ fn offset_from_sweep(decoded: &[f32], start: i64) -> i64 {
 }
 
 fn sweep_fixture(file: &str) -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/audio").join(file)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/audio")
+        .join(file)
 }
 
 #[test]
@@ -112,12 +114,25 @@ fn local_formats_trim_encoder_delay_and_padding() {
     // pre-skip. Decoding MP3 and Vorbis gaplessly in both decoder and source
     // would cut 47 frames from the start of an MP3 and 457 from its end.
     for file in ["sweep.flac", "sweep.mp3", "sweep.ogg", "sweep.opus"] {
-        let source = open_file(&sweep_fixture(file)).unwrap_or_else(|error| panic!("{file}: {error}"));
-        assert_eq!((source.channels(), source.sample_rate()), (1, 48_000), "{file}");
-        assert_eq!(source.total_duration(), Some(Duration::from_secs(1)), "{file}");
+        let source =
+            open_file(&sweep_fixture(file)).unwrap_or_else(|error| panic!("{file}: {error}"));
+        assert_eq!(
+            (source.channels(), source.sample_rate()),
+            (1, 48_000),
+            "{file}"
+        );
+        assert_eq!(
+            source.total_duration(),
+            Some(Duration::from_secs(1)),
+            "{file}"
+        );
         let decoded = source.collect::<Vec<_>>();
         assert_eq!(decoded.len(), 48_000, "{file}: decoded frames");
-        assert_eq!(offset_from_sweep(&decoded[8_000..], 8_000), 0, "{file}: frames late");
+        assert_eq!(
+            offset_from_sweep(&decoded[8_000..], 8_000),
+            0,
+            "{file}: frames late"
+        );
     }
 }
 
@@ -127,11 +142,16 @@ fn seeks_land_on_the_requested_frame() {
     // frames late. Matroska's millisecond timestamps are not frame exact, so
     // the WebM fixtures are checked by tone instead.
     for file in ["sweep.flac", "sweep.mp3", "sweep.ogg", "sweep.opus"] {
-        let mut source = open_file(&sweep_fixture(file)).unwrap_or_else(|error| panic!("{file}: {error}"));
+        let mut source =
+            open_file(&sweep_fixture(file)).unwrap_or_else(|error| panic!("{file}: {error}"));
         source.try_seek(Duration::from_millis(500)).unwrap();
         let decoded = source.by_ref().take(6_000).collect::<Vec<_>>();
         assert_eq!(decoded.len(), 6_000, "{file}");
-        assert_eq!(offset_from_sweep(&decoded, 24_000), 0, "{file}: frames late after a seek");
+        assert_eq!(
+            offset_from_sweep(&decoded, 24_000),
+            0,
+            "{file}: frames late after a seek"
+        );
     }
 }
 
@@ -140,7 +160,9 @@ fn aac_in_mp4_keeps_its_priming() {
     // Symphonia 0.6.1 reads an MP4 edit list but does not apply it, so AAC
     // keeps the encoder's 1024 frames of priming, as it did before. This
     // pins the known behavior; when it changes, AAC timing has been fixed.
-    let decoded = open_file(&sweep_fixture("sweep.m4a")).unwrap().collect::<Vec<_>>();
+    let decoded = open_file(&sweep_fixture("sweep.m4a"))
+        .unwrap()
+        .collect::<Vec<_>>();
     assert_eq!(offset_from_sweep(&decoded[8_000..], 8_000), 1024);
     // Seeks are exact on that timeline. (The player seeks a freshly opened
     // decoder: Symphonia 0.6.1's MP4 reader cannot seek once it has ended.)
@@ -153,7 +175,13 @@ fn aac_in_mp4_keeps_its_priming() {
 #[test]
 fn a_seek_to_the_end_ends_the_stream() {
     // A FLAC seek at or past the end failed with an unexpected end of file.
-    for file in ["sweep.flac", "sweep.mp3", "sweep.ogg", "sweep.opus", "sweep.m4a"] {
+    for file in [
+        "sweep.flac",
+        "sweep.mp3",
+        "sweep.ogg",
+        "sweep.opus",
+        "sweep.m4a",
+    ] {
         let mut source = open_file(&sweep_fixture(file)).unwrap();
         source
             .try_seek(Duration::from_secs(5))

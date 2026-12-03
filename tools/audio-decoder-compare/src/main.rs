@@ -8,7 +8,14 @@
 //!   audio-decoder-compare packets FILE [COUNT]   (Symphonia 0.6 packet timing)
 //!   audio-decoder-compare decode old|new FILE [REPEAT]   (for /usr/bin/time -v)
 
-use std::{env, fs::File, io::BufReader, path::Path, process::ExitCode, time::{Duration, Instant}};
+use std::{
+    env,
+    fs::File,
+    io::BufReader,
+    path::Path,
+    process::ExitCode,
+    time::{Duration, Instant},
+};
 
 use rodio::Source;
 
@@ -24,7 +31,9 @@ fn open_old(path: &Path) -> Result<FileSource, String> {
     if let Some(extension) = path.extension().and_then(|value| value.to_str()) {
         builder = builder.with_hint(extension);
     }
-    Ok(Box::new(builder.build().map_err(|error| error.to_string())?))
+    Ok(Box::new(
+        builder.build().map_err(|error| error.to_string())?,
+    ))
 }
 
 fn open_new(path: &Path) -> Result<FileSource, String> {
@@ -52,9 +61,19 @@ struct Decoded {
 fn decode(decoder: &str, path: &Path) -> Result<Decoded, String> {
     let started = Instant::now();
     let source = open(decoder, path)?;
-    let (channels, rate, duration) = (source.channels(), source.sample_rate(), source.total_duration());
+    let (channels, rate, duration) = (
+        source.channels(),
+        source.sample_rate(),
+        source.total_duration(),
+    );
     let samples: Vec<f32> = source.collect();
-    Ok(Decoded { channels, rate, duration, samples, elapsed: started.elapsed() })
+    Ok(Decoded {
+        channels,
+        rate,
+        duration,
+        samples,
+        elapsed: started.elapsed(),
+    })
 }
 
 /// The frame offset of `b` against `a` that matches best around the middle,
@@ -71,12 +90,16 @@ fn difference(a: &[f32], b: &[f32], channels: usize) -> (i64, f32, f64) {
                 return f64::INFINITY;
             }
             for channel in 0..channels {
-                total += f64::from((a[frame * channels + channel] - b[other as usize * channels + channel]).abs());
+                total += f64::from(
+                    (a[frame * channels + channel] - b[other as usize * channels + channel]).abs(),
+                );
             }
         }
         total
     };
-    let offset = (-2048i64..=2048).min_by(|x, y| mean_at(*x).total_cmp(&mean_at(*y))).unwrap_or(0);
+    let offset = (-2048i64..=2048)
+        .min_by(|x, y| mean_at(*x).total_cmp(&mean_at(*y)))
+        .unwrap_or(0);
     let mut largest = 0.0f32;
     let mut squares = 0.0f64;
     let mut count = 0usize;
@@ -99,7 +122,12 @@ fn difference(a: &[f32], b: &[f32], channels: usize) -> (i64, f32, f64) {
 /// time, in frames (the clock error), and the largest difference from a
 /// whole-file decode by the same decoder once 1024 frames of codec warm-up
 /// have passed.
-fn seek_error(decoder: &str, path: &Path, whole: &Decoded, seconds: f64) -> Result<(i64, f32, Duration), String> {
+fn seek_error(
+    decoder: &str,
+    path: &Path,
+    whole: &Decoded,
+    seconds: f64,
+) -> Result<(i64, f32, Duration), String> {
     let mut source = open(decoder, path)?;
     let started = Instant::now();
     source
@@ -123,24 +151,36 @@ fn seek_error(decoder: &str, path: &Path, whole: &Decoded, seconds: f64) -> Resu
                 return f64::INFINITY;
             }
             for channel in 0..channels {
-                sum += f64::from((read[frame * channels + channel] - whole.samples[other as usize * channels + channel]).abs());
+                sum += f64::from(
+                    (read[frame * channels + channel]
+                        - whole.samples[other as usize * channels + channel])
+                        .abs(),
+                );
             }
         }
         sum
     };
-    let offset = (-4096i64..=4096).min_by(|x, y| cost(*x).total_cmp(&cost(*y))).unwrap_or(0);
+    let offset = (-4096i64..=4096)
+        .min_by(|x, y| cost(*x).total_cmp(&cost(*y)))
+        .unwrap_or(0);
     let mut largest = 0.0f32;
     for frame in warm..frames {
         let other = (target + offset + frame as i64) as usize;
         for channel in 0..channels {
-            largest = largest.max((read[frame * channels + channel] - whole.samples[other * channels + channel]).abs());
+            largest = largest.max(
+                (read[frame * channels + channel] - whole.samples[other * channels + channel])
+                    .abs(),
+            );
         }
     }
     Ok((offset, largest, elapsed))
 }
 
 fn compare(path: &Path) {
-    let name = path.file_name().and_then(|value| value.to_str()).unwrap_or("?");
+    let name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("?");
     let new = match decode("new", path) {
         Ok(new) => new,
         Err(error) => {
@@ -153,7 +193,10 @@ fn compare(path: &Path) {
         seeks
             .iter()
             .map(|seconds| match seek_error(decoder, path, whole, *seconds) {
-                Ok((offset, largest, elapsed)) => format!("[{seconds},{offset},{largest:.6},{:.3}]", elapsed.as_secs_f64() * 1000.0),
+                Ok((offset, largest, elapsed)) => format!(
+                    "[{seconds},{offset},{largest:.6},{:.3}]",
+                    elapsed.as_secs_f64() * 1000.0
+                ),
                 Err(error) => format!("[{seconds},\"{error}\"]"),
             })
             .collect::<Vec<_>>()
@@ -171,7 +214,8 @@ fn compare(path: &Path) {
     match decode("old", path) {
         Ok(old) => {
             let old_seeks = seek_report("old", &old);
-            let (offset, largest, rms) = difference(&old.samples, &new.samples, usize::from(old.channels.max(1)));
+            let (offset, largest, rms) =
+                difference(&old.samples, &new.samples, usize::from(old.channels.max(1)));
             line += &format!(
                 ",\"old\":{{\"channels\":{},\"rate\":{},\"frames\":{},\"duration_ms\":{},\"decode_ms\":{:.2},\"seeks\":[{old_seeks}]}},\"new_vs_old\":{{\"offset_frames\":{offset},\"max_abs\":{largest:.8},\"rms\":{rms:.10}}}",
                 old.channels,
@@ -191,19 +235,31 @@ fn compare(path: &Path) {
 /// output; zero when priming and padding are trimmed), the frame count
 /// difference, and how far the aligned samples are from the reference.
 fn against(reference: &Decoded, path: &Path) {
-    let name = path.file_name().and_then(|value| value.to_str()).unwrap_or("?");
+    let name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("?");
     let mut line = format!("{{\"file\":\"{name}\"");
     for decoder in ["new", "old"] {
         match decode(decoder, path) {
-            Ok(decoded) if decoded.rate == reference.rate && decoded.channels == reference.channels => {
+            Ok(decoded)
+                if decoded.rate == reference.rate && decoded.channels == reference.channels =>
+            {
                 let channels = usize::from(decoded.channels.max(1));
-                let (offset, largest, rms) = difference(&reference.samples, &decoded.samples, channels);
-                let extra = (decoded.samples.len() / channels) as i64 - (reference.samples.len() / channels) as i64;
+                let (offset, largest, rms) =
+                    difference(&reference.samples, &decoded.samples, channels);
+                let extra = (decoded.samples.len() / channels) as i64
+                    - (reference.samples.len() / channels) as i64;
                 line += &format!(
                     ",\"{decoder}\":{{\"offset_frames\":{offset},\"extra_frames\":{extra},\"max_abs\":{largest:.6},\"rms\":{rms:.8}}}"
                 );
             }
-            Ok(decoded) => line += &format!(",\"{decoder}\":\"{} Hz, {} channels\"", decoded.rate, decoded.channels),
+            Ok(decoded) => {
+                line += &format!(
+                    ",\"{decoder}\":\"{} Hz, {} channels\"",
+                    decoded.rate, decoded.channels
+                )
+            }
             Err(error) => line += &format!(",\"{decoder}_error\":\"{error}\""),
         }
     }
@@ -213,16 +269,26 @@ fn against(reference: &Decoded, path: &Path) {
 /// The first and last packets the Symphonia 0.6 demuxer returns, with the
 /// timing fields a decoder must apply: pts, duration and trims, in track ticks.
 fn packets(path: &Path, count: usize) -> Result<(), String> {
-    use symphonia::core::formats::{FormatOptions, TrackType, probe::{Hint, Probe}};
+    use symphonia::core::formats::{
+        FormatOptions, TrackType,
+        probe::{Hint, Probe},
+    };
     let mut probe = Probe::default();
     symphonia::default::register_enabled_formats(&mut probe);
     probe.register_format::<symphonia_format_mkv::MkvReader<'_>>();
     let file = File::open(path).map_err(|error| error.to_string())?;
     let stream = symphonia::core::io::MediaSourceStream::new(Box::new(file), Default::default());
     let mut format = probe
-        .probe(&Hint::new(), stream, FormatOptions::default(), Default::default())
+        .probe(
+            &Hint::new(),
+            stream,
+            FormatOptions::default(),
+            Default::default(),
+        )
         .map_err(|error| error.to_string())?;
-    let track = format.default_track(TrackType::Audio).ok_or("no audio track")?;
+    let track = format
+        .default_track(TrackType::Audio)
+        .ok_or("no audio track")?;
     println!(
         "track {} time_base {:?} delay {:?} padding {:?} frames {:?} duration {:?}",
         track.id, track.time_base, track.delay, track.padding, track.num_frames, track.duration
@@ -234,21 +300,31 @@ fn packets(path: &Path, count: usize) -> Result<(), String> {
         .codec_params
         .as_ref()
         .and_then(|params| params.audio())
-        .and_then(|params| symphonia::default::get_codecs().make_audio_decoder(params, &Default::default()).ok());
+        .and_then(|params| {
+            symphonia::default::get_codecs()
+                .make_audio_decoder(params, &Default::default())
+                .ok()
+        });
     let mut tail = std::collections::VecDeque::new();
     let mut index = 0usize;
     while let Some(packet) = format.next_packet().map_err(|error| error.to_string())? {
         if packet.track_id != id {
             continue;
         }
-        let decoded = match decoder.as_mut().map(|decoder| decoder.decode(&packet).map(|audio| audio.frames())) {
+        let decoded = match decoder
+            .as_mut()
+            .map(|decoder| decoder.decode(&packet).map(|audio| audio.frames()))
+        {
             Some(Ok(frames)) => frames.to_string(),
             Some(Err(error)) => format!("error ({error})"),
             None => "no decoder".to_owned(),
         };
         let line = format!(
             "#{index} pts {} dur {} trim_start {} trim_end {} decoded {decoded}",
-            packet.pts.get(), packet.dur.get(), packet.trim_start.get(), packet.trim_end.get()
+            packet.pts.get(),
+            packet.dur.get(),
+            packet.trim_start.get(),
+            packet.trim_end.get()
         );
         if index < count {
             println!("{line}");
@@ -290,7 +366,10 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("packets") if arguments.len() >= 2 => {
-            let count = arguments.get(2).and_then(|value| value.parse().ok()).unwrap_or(4);
+            let count = arguments
+                .get(2)
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(4);
             match packets(Path::new(&arguments[1]), count) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
@@ -300,7 +379,10 @@ fn main() -> ExitCode {
             }
         }
         Some("decode") if arguments.len() >= 3 => {
-            let repeat: usize = arguments.get(3).and_then(|value| value.parse().ok()).unwrap_or(1);
+            let repeat: usize = arguments
+                .get(3)
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(1);
             let mut best = Duration::MAX;
             let mut frames = 0;
             for _ in 0..repeat {
@@ -315,11 +397,18 @@ fn main() -> ExitCode {
                     }
                 }
             }
-            println!("{} {} frames={frames} best_ms={:.2}", arguments[1], arguments[2], best.as_secs_f64() * 1000.0);
+            println!(
+                "{} {} frames={frames} best_ms={:.2}",
+                arguments[1],
+                arguments[2],
+                best.as_secs_f64() * 1000.0
+            );
             ExitCode::SUCCESS
         }
         _ => {
-            eprintln!("usage: audio-decoder-compare compare FILE... | against REFERENCE FILE... | decode old|new FILE [REPEAT]");
+            eprintln!(
+                "usage: audio-decoder-compare compare FILE... | against REFERENCE FILE... | decode old|new FILE [REPEAT]"
+            );
             ExitCode::FAILURE
         }
     }
