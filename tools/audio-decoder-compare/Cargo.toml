@@ -1,0 +1,20 @@
+[package]
+name = "audio-decoder-compare"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Compares rodio 0.21's Symphonia 0.5 decoder with Swiftify's native-audio file decoder"
+
+# Kept out of the product build: its own lockfile, and rodio's decoders only here.
+[workspace]
+
+[dependencies]
+rodio = { version = "=0.21.1", default-features = false, features = ["flac", "wav", "mp3", "vorbis", "mp4", "symphonia-alac", "symphonia-aiff"] }
+swiftify-native-audio = { path = "../../native-audio", default-features = false, features = ["file-codecs"] }
+# The same Symphonia 0.6 demuxers, to print packet timing (`packets`).
+symphonia = { version = "=0.6.1", default-features = false, features = ["ogg", "vorbis"] }
+symphonia-format-mkv = { path = "../../native-audio/vendor/symphonia-format-mkv" }
+
+[profile.release]
+debug = false
