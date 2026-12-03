@@ -186,6 +186,38 @@ private slots:
         QCOMPARE(anotherSize.size(), QSize(96, 54));
     }
 
+    void scrolledPastRequestsDoNotBlockVisibleCovers()
+    {
+        // A fast scroll leaves hundreds of cancelled requests waiting for
+        // their bytes. The covers on screen must still be accepted and loaded.
+        QNetworkAccessManager network;
+        ArtworkCache cache(&network);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QImage photo(48, 48, QImage::Format_RGB32);
+        photo.fill(Qt::darkGreen);
+        int abandonedFinished = 0;
+        for (int index = 0; index < 300; ++index) {
+            const QString path = directory.filePath(QStringLiteral("passed-%1.png").arg(index));
+            QVERIFY(photo.save(path));
+            const auto cancelled = std::make_shared<std::atomic_bool>(false);
+            cache.image(QUrl::fromLocalFile(path), 48, [&](const QImage &) { ++abandonedFinished; }, cancelled);
+            cancelled->store(true);
+        }
+        const QString visible = directory.filePath(QStringLiteral("visible.png"));
+        QVERIFY(photo.save(visible));
+        QImage shown;
+        bool answered = false;
+        cache.image(QUrl::fromLocalFile(visible), 48, [&](const QImage &image) {
+            answered = true;
+            shown = image;
+        });
+        QTRY_VERIFY(answered);
+        QVERIFY(!shown.isNull());
+        // every abandoned request is still answered, so its QML response is freed
+        QTRY_COMPARE(abandonedFinished, 300);
+    }
+
     void fallbackIsStableAndVaried()
     {
         QSet<QByteArray> sleeves;

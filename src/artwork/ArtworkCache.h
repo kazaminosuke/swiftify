@@ -80,6 +80,7 @@ private:
     bool wantsBytes(const QUrl &url) const;
     bool wantsImage(const QString &key) const;
     void finishImage(const QString &key, const QImage &image);
+    void dropAbandonedDecodes();
     void pumpDownloads();
     void finishDownload(const QUrl &url, const QByteArray &data);
     void deliver(const QUrl &url, const QByteArray &data);

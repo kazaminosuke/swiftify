@@ -157,7 +157,15 @@ void ArtworkCache::requestBytes(const QUrl &url, DownloadRequest request)
         return;
     }
     if (m_downloads.size() >= kMaxPending) {
-        if (!m_waiting.isEmpty()) {
+        // A download no one waits for any more goes first, then the oldest.
+        const auto abandoned = std::ranges::find_if(m_waiting, [this](const QUrl &waiting) {
+            return !wantsBytes(waiting);
+        });
+        if (abandoned != m_waiting.end()) {
+            const QUrl evicted = *abandoned;
+            m_waiting.erase(abandoned);
+            deliver(evicted, {});
+        } else if (!m_waiting.isEmpty()) {
             const QUrl evicted = m_waiting.dequeue();
             deliver(evicted, {});
         } else {
@@ -203,8 +211,7 @@ void ArtworkCache::pumpDownloads()
             const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             const bool usable = status >= 200 && status < 300 && reply->error() == QNetworkReply::NoError
                 && replyLimit(*reply, kMaxRemoteBytes) == ReplyLimit::None;
-            finishDownload(url, usable && wantsBytes(url) ? readBounded(*reply, kMaxRemoteBytes).value_or(QByteArray())
-                                                          : QByteArray());
+            finishDownload(url, usable ? readBounded(*reply, kMaxRemoteBytes).value_or(QByteArray()) : QByteArray());
         });
     }
 }
@@ -226,8 +233,10 @@ void ArtworkCache::cancelRemote()
 void ArtworkCache::finishDownload(const QUrl &url, const QByteArray &data)
 {
     --m_active;
+    // Kept even when every requester has gone: the read is done, and a row
+    // scrolled away and back would otherwise read the same bytes again.
     const qsizetype cost = std::max(data.size(), data.capacity()) + kEntryOverhead + url.toEncoded().size();
-    if (!data.isEmpty() && cost <= kEncodedCacheBytes && wantsBytes(url)) {
+    if (!data.isEmpty() && cost <= kEncodedCacheBytes) {
         m_encoded.insert(url, new QByteArray(data), cost);
     }
     deliver(url, data);
@@ -258,13 +267,28 @@ bool ArtworkCache::wantsImage(const QString &key) const
 
 void ArtworkCache::finishImage(const QString &key, const QImage &image)
 {
+    // As with the bytes: work already done is kept within the budget, so a
+    // cancelled row that comes back on screen does not decode again.
     const qsizetype cost = image.sizeInBytes() + kEntryOverhead + key.size() * sizeof(QChar);
-    if (!image.isNull() && cost <= kDecodedCacheBytes && wantsImage(key)) {
+    if (!image.isNull() && cost <= kDecodedCacheBytes) {
         m_decoded.insert(key, new QImage(image), cost);
     }
     const auto requests = m_decodes.take(key);
     for (const ImageRequest &request : requests) {
         request.deliver(request.wanted() ? image : QImage());
+    }
+}
+
+void ArtworkCache::dropAbandonedDecodes()
+{
+    QList<QString> abandoned;
+    for (auto it = m_decodes.cbegin(); it != m_decodes.cend(); ++it) {
+        if (std::ranges::none_of(*it, &ImageRequest::wanted)) abandoned.append(it.key());
+    }
+    // Their bytes may still arrive; finishImage then finds no one to tell.
+    for (const QString &key : std::as_const(abandoned)) {
+        const auto requests = m_decodes.take(key);
+        for (const ImageRequest &request : requests) request.deliver({});
     }
 }
 
@@ -290,6 +314,11 @@ void ArtworkCache::image(const QUrl &url, int pixels, ImageCallback callback,
         return;
     }
     if (m_decodes.size() >= kMaxPending) {
+        // Rows scrolled past leave cancelled requests behind until their bytes
+        // come. Without making room, the rows now on screen would be refused.
+        dropAbandonedDecodes();
+    }
+    if (m_decodes.size() >= kMaxPending) {
         request.deliver({});
         return;
     }
@@ -305,7 +334,7 @@ void ArtworkCache::image(const QUrl &url, int pixels, ImageCallback callback,
 
     requestBytes(url, {[this, key, size](const QByteArray &data) {
         const auto bytes = std::max(data.size(), data.capacity());
-        if (data.isEmpty() || m_decodingBytes + bytes > kMaxDecodingBytes) {
+        if (data.isEmpty() || !wantsImage(key) || m_decodingBytes + bytes > kMaxDecodingBytes) {
             finishImage(key, {});
             return;
         }
