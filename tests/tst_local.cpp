@@ -663,6 +663,33 @@ private slots:
         core.reset();
     }
 
+    void loggingOutStopsWaitingForPlaylistPages()
+    {
+        // signing out cancels a paged playlist load. Nothing may stay marked
+        // as loading, or the next account's playlist could not be reordered
+        QTemporaryDir storage;
+        Settings settings(storage.filePath(QStringLiteral("swiftify.conf")));
+        ErrorCenter errors {nullptr};
+        QNetworkAccessManager network;
+        testing::FakeCore core;
+        SpotifySession session(&core, nullptr, &network, &errors, nullptr, false);
+        LibraryStore store(&session, &settings, &errors, nullptr, true);
+        Playlist playlist;
+        playlist.id = QStringLiteral("PLfirst");
+        playlist.uri = QStringLiteral("youtube:playlist:PLfirst");
+        store.selectPlaylist(playlist);
+        const auto request = core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(request);
+        request->succeed(QStringLiteral(R"({"continuation":"second-page","items":[
+            {"name":"One","uri":"youtube:track:NPdgPZ0u3zQ","playlistItemId":"first","durationMs":1000}]})"));
+        QTRY_VERIFY(store.playlistPagesLoading());
+
+        QSignalSpy loading(&store, &LibraryStore::loadingChanged);
+        emit session.loggedOut();
+        QVERIFY(!store.playlistPagesLoading());
+        QVERIFY(loading.count() > 0);
+    }
+
     void youtubePlaylistRefreshKeepsConfirmedRowsAndCancelsOldPages()
     {
         QTemporaryDir storage;
