@@ -11,6 +11,10 @@ pub mod decode;
 #[cfg(feature = "file-codecs")]
 pub mod media;
 
+/// The Symphonia that decodes, for readers of the same files' tags.
+#[cfg(feature = "file-codecs")]
+pub use symphonia;
+
 #[cfg(feature = "player")]
 mod player;
 

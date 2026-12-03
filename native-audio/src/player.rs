@@ -65,7 +65,7 @@ pub enum AudioError {
     Input(io::ErrorKind),
     InputRead(io::ErrorKind),
     InputSeek(io::ErrorKind),
-    Decode(rodio::decoder::DecoderError),
+    Decode(crate::decode::DecoderError),
     Seek(rodio::source::SeekError),
     DecoderThread(io::Error),
     OpenOutput,

@@ -17,12 +17,11 @@ httpdate = { version = "1", optional = true }
 libc = { version = "0.2", optional = true }
 librespot = { version = "=0.8.0", optional = true }
 rustfft = "=6.4.1"
-# local music: mp3, flac, ogg vorbis, wav and aiff, and aac or apple lossless
-# in an mp4 (m4a) container, all through symphonia, librespot's own decoder
-# already. its flac seeks, which claxon's did not: a seek in a long flac had
-# to decode its way there from the start
-rodio = { version = "=0.21.1", default-features = false, features = ["playback", "flac", "wav", "mp3", "vorbis", "mp4", "symphonia-alac", "symphonia-aiff"] }
-# writes a local file's tags and cover art, which symphonia only reads
+# plays and resamples; files decode in swiftify-native-audio (Symphonia 0.6),
+# so none of rodio's decoders are built
+rodio = { version = "=0.21.1", default-features = false, features = ["playback"] }
+# writes a local file's tags and cover art, and reads the tags Symphonia
+# 0.6.1 drops (a wav's LIST INFO)
 lofty = "=0.25.5"
 protobuf = { version = "=3.7.2", optional = true }
 quick-xml = { version = "0.42", optional = true }
@@ -30,8 +29,6 @@ regex = { version = "1", optional = true }
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls", "json", "query", "stream", "http2"], optional = true }
 rquickjs = { version = "=0.15.0", optional = true }
 serde = { version = "1", features = ["derive"] }
-# reads a local file's tags and cover art (local.rs)
-symphonia = { version = "=0.5.5", default-features = false, features = ["mp3", "flac", "ogg", "vorbis", "wav", "pcm", "aiff", "isomp4", "aac", "alac"] }
 serde_json = "1"
 sha1 = { version = "0.11", optional = true }
 sha2 = { version = "0.11", optional = true }

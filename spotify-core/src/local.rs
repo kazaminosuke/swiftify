@@ -37,11 +37,11 @@ use lofty::{
     tag::{Accessor, ItemKey, Tag, TagType},
 };
 use serde::{Deserialize, Serialize};
-use symphonia::core::{
-    formats::{FormatOptions, FormatReader},
+use swiftify_native_audio::symphonia::core::{
+    common::Limit,
+    formats::{FormatOptions, FormatReader, TrackType, probe::Hint},
     io::MediaSourceStream,
-    meta::{Limit, MetadataOptions, MetadataRevision, StandardTagKey, StandardVisualKey, Value, Visual},
-    probe::Hint,
+    meta::{MetadataContainer, MetadataOptions, RawValue, StandardTag, StandardVisualKey, Visual},
     units::TimeBase,
 };
 
@@ -209,7 +209,7 @@ fn apply_edits(tag: &mut Tag, edits: &TagEdits, artwork: Option<&[u8]>) {
         (ItemKey::RecordingDate, &edits.date),
     ] {
         if let Some(value) = text(value) {
-            tag.remove_key(key.clone());
+            tag.remove_key(key);
             if let Some(value) = value {
                 tag.insert_text(key, value);
             }
@@ -248,10 +248,36 @@ fn apply_edits(tag: &mut Tag, edits: &TagEdits, artwork: Option<&[u8]>) {
     }
 }
 
-/// the front cover lofty finds when symphonia found none: some files keep
-/// theirs where symphonia does not look (a wav's id3 chunk)
-fn lofty_cover(path: &Path) -> Option<Visual> {
+/// what lofty reads where symphonia does not, filling only what is still
+/// missing: the tags of a wav's LIST INFO chunk (Symphonia 0.6.1's wav
+/// reader reads them and then drops them) and, when asked for, the front
+/// cover, which some files keep where symphonia does not look (a wav's id3
+/// chunk)
+fn lofty_fill(path: &Path, tags: &mut LocalTags, want_cover: bool) -> Option<Visual> {
     let file = Probe::open(path).ok()?.read().ok()?;
+    for tag in file.tags() {
+        let text = |key| tag.get_string(key).map(clean).filter(|text| !text.is_empty());
+        let fill = |field: &mut Option<String>, value: Option<String>| {
+            if field.is_none() {
+                *field = value;
+            }
+        };
+        fill(&mut tags.title, text(ItemKey::TrackTitle));
+        fill(&mut tags.artist, text(ItemKey::TrackArtist));
+        fill(&mut tags.album, text(ItemKey::AlbumTitle));
+        fill(&mut tags.album_artist, text(ItemKey::AlbumArtist));
+        fill(&mut tags.genre, text(ItemKey::Genre));
+        fill(&mut tags.date, text(ItemKey::RecordingDate).or_else(|| text(ItemKey::Year)));
+        tags.track_number = tags
+            .track_number
+            .or_else(|| text(ItemKey::TrackNumber).as_deref().and_then(leading_number));
+        tags.disc_number = tags
+            .disc_number
+            .or_else(|| text(ItemKey::DiscNumber).as_deref().and_then(leading_number));
+    }
+    if !want_cover {
+        return None;
+    }
     let picture = file.tags().iter().find_map(|tag| {
         tag.get_picture_type(PictureType::CoverFront)
             .or_else(|| tag.pictures().first())
@@ -260,12 +286,13 @@ fn lofty_cover(path: &Path) -> Option<Visual> {
         return None;
     }
     Some(Visual {
-        media_type: picture
-            .mime_type()
-            .map(|mime| mime.as_str().to_owned())
-            .unwrap_or_else(|| "image/jpeg".to_owned()),
+        media_type: Some(
+            picture
+                .mime_type()
+                .map(|mime| mime.as_str().to_owned())
+                .unwrap_or_else(|| "image/jpeg".to_owned()),
+        ),
         dimensions: None,
-        bits_per_pixel: None,
         color_mode: None,
         usage: Some(StandardVisualKey::FrontCover),
         tags: Vec::new(),
@@ -273,7 +300,7 @@ fn lofty_cover(path: &Path) -> Option<Visual> {
     })
 }
 
-fn open(path: &Path) -> Result<symphonia::core::probe::ProbeResult, String> {
+fn open(path: &Path) -> Result<Box<dyn FormatReader>, String> {
     let info = fs::metadata(path).map_err(|error| error.to_string())?;
     if !info.is_file() {
         return Err("the track is not a regular file".to_owned());
@@ -285,15 +312,15 @@ fn open(path: &Path) -> Result<symphonia::core::probe::ProbeResult, String> {
     if let Some(extension) = path.extension().and_then(|extension| extension.to_str()) {
         hint.with_extension(extension);
     }
-    symphonia::default::get_probe()
-        .format(
+    // the decoder's own probe: what plays is what has its tags read
+    swiftify_native_audio::decode::probe()
+        .probe(
             &hint,
             stream,
-            &FormatOptions::default(),
-            &MetadataOptions {
-                limit_metadata_bytes: Limit::Maximum(2 * 1024 * 1024),
-                limit_visual_bytes: Limit::Maximum(MAX_COVER_BYTES),
-            },
+            FormatOptions::default(),
+            MetadataOptions::default()
+                .limit_tag_bytes(Limit::Maximum(2 * 1024 * 1024))
+                .limit_visual_bytes(Limit::Maximum(MAX_COVER_BYTES)),
         )
         .map_err(|error| format!("could not read {}: {error}", path.display()))
 }
@@ -304,34 +331,31 @@ pub fn read_tags(path: &Path, artwork_dir: Option<&Path>) -> Result<LocalTags, S
     if !path.is_file() {
         return Err("the track is not a regular file".to_owned());
     }
-    let mut probed = match open(path) {
-        Ok(probed) => probed,
-        Err(error) => {
-            let decoder = swiftify_native_audio::decode::open_file(path).map_err(|_| error)?;
-            return Ok(LocalTags {
-                duration_ms: decoder.total_duration().map_or(0, |duration| duration.as_millis() as u64),
-                artwork_path: folder_cover(path).map(|cover| cover.to_string_lossy().into_owned()),
-                ..Default::default()
-            });
-        }
-    };
+    let mut format = open(path)?;
     let mut tags = LocalTags::default();
 
-    // the container's own tags first (vorbis comments, mp4 atoms), then
-    // any found ahead of it (an mp3's id3v2): whichever says a thing first
+    // whichever says a thing first: the newest revision (the container's
+    // own tags: vorbis comments, mp4 atoms) before older ones (an mp3's
+    // id3v2, read ahead of the container), and the whole file's tags before
+    // the track's
+    let track = format.default_track(TrackType::Audio).map(|track| u64::from(track.id));
     let mut cover: Option<Visual> = None;
-    if let Some(revision) = probed.format.metadata().skip_to_latest() {
-        apply(&mut tags, revision, &mut cover);
-    }
-    if let Some(mut metadata) = probed.metadata.get()
-        && let Some(revision) = metadata.skip_to_latest()
-    {
-        apply(&mut tags, revision, &mut cover);
+    let mut metadata = format.metadata();
+    let older: Vec<_> = std::iter::from_fn(|| metadata.pop()).collect();
+    for revision in metadata.current().into_iter().chain(older.iter().rev()) {
+        apply(&mut tags, &revision.media, &mut cover);
+        for per_track in &revision.per_track {
+            if Some(per_track.track_id) == track {
+                apply(&mut tags, &per_track.metadata, &mut cover);
+            }
+        }
     }
 
-    tags.duration_ms = duration_ms(probed.format.as_mut());
-    if cover.is_none() && artwork_dir.is_some() {
-        cover = lofty_cover(path);
+    tags.duration_ms = duration_ms(format.as_mut());
+    let want_cover = cover.is_none() && artwork_dir.is_some();
+    if want_cover || (tags.title.is_none() && tags.artist.is_none() && tags.album.is_none()) {
+        let found = lofty_fill(path, &mut tags, want_cover);
+        cover = cover.or(found);
     }
     tags.artwork_path = match (cover, artwork_dir) {
         (Some(visual), Some(directory)) => write_cover(&visual, directory).ok(),
@@ -344,8 +368,8 @@ pub fn read_tags(path: &Path, artwork_dir: Option<&Path>) -> Result<LocalTags, S
 
 /// how long the file at `path` runs, for a decoder that cannot say
 pub fn measure_duration_ms(path: &Path) -> Option<u64> {
-    let mut probed = open(path).ok()?;
-    Some(duration_ms(probed.format.as_mut())).filter(|duration| *duration > 0)
+    let mut format = open(path).ok()?;
+    Some(duration_ms(format.as_mut())).filter(|duration| *duration > 0)
 }
 
 /// the linear gain a file's replaygain tags ask for, capped at its peak so
@@ -357,7 +381,7 @@ pub fn replay_gain(path: &Path) -> f32 {
     let find = |key: ItemKey| {
         file.tags()
             .iter()
-            .find_map(|tag| tag.get_string(key.clone()))
+            .find_map(|tag| tag.get_string(key))
             .and_then(parse_replay_gain_value)
     };
     let Some(gain_db) = find(ItemKey::ReplayGainTrackGain)
@@ -379,49 +403,53 @@ fn parse_replay_gain_value(text: &str) -> Option<f32> {
     trimmed.parse::<f32>().ok().filter(|value| value.is_finite())
 }
 
-fn apply(tags: &mut LocalTags, revision: &MetadataRevision, cover: &mut Option<Visual>) {
-    for tag in revision.tags() {
-        let text = text_of(&tag.value);
-        if text.is_empty() {
-            continue;
-        }
-        let Some(key) = tag.std_key else {
-            // a few writers name the track number in ways symphonia does not
-            // know: wav's "ITRK", and plain "TRACK" comments
-            if matches!(
-                tag.key.to_ascii_lowercase().as_str(),
-                "itrk" | "track" | "tracknumber"
-            ) {
-                tags.track_number = tags.track_number.or_else(|| leading_number(&text));
-            }
-            continue;
-        };
-        let field = match key {
-            StandardTagKey::TrackTitle => &mut tags.title,
-            StandardTagKey::Artist => &mut tags.artist,
-            StandardTagKey::Album => &mut tags.album,
-            StandardTagKey::AlbumArtist => &mut tags.album_artist,
-            StandardTagKey::Genre => &mut tags.genre,
-            StandardTagKey::Date | StandardTagKey::ReleaseDate | StandardTagKey::OriginalDate => {
-                &mut tags.date
-            }
-            StandardTagKey::TrackNumber => {
-                tags.track_number = tags.track_number.or_else(|| leading_number(&text));
-                continue;
-            }
-            StandardTagKey::DiscNumber => {
-                tags.disc_number = tags.disc_number.or_else(|| leading_number(&text));
-                continue;
-            }
-            _ => continue,
-        };
-        if field.is_none() {
+fn apply(tags: &mut LocalTags, container: &MetadataContainer, cover: &mut Option<Visual>) {
+    let set = |field: &mut Option<String>, text: &str| {
+        let text = clean(text);
+        if field.is_none() && !text.is_empty() {
             *field = Some(text);
+        }
+    };
+    for tag in &container.tags {
+        match &tag.std {
+            Some(StandardTag::TrackTitle(text)) => set(&mut tags.title, text),
+            Some(StandardTag::Artist(text)) => set(&mut tags.artist, text),
+            Some(StandardTag::Album(text)) => set(&mut tags.album, text),
+            Some(StandardTag::AlbumArtist(text)) => set(&mut tags.album_artist, text),
+            Some(StandardTag::Genre(text)) => set(&mut tags.genre, text),
+            Some(
+                StandardTag::ReleaseDate(text)
+                | StandardTag::RecordingDate(text)
+                | StandardTag::OriginalReleaseDate(text),
+            ) => set(&mut tags.date, text),
+            Some(
+                StandardTag::ReleaseYear(year)
+                | StandardTag::RecordingYear(year)
+                | StandardTag::OriginalReleaseYear(year),
+            ) => set(&mut tags.date, &year.to_string()),
+            Some(StandardTag::TrackNumber(number)) => {
+                tags.track_number = tags.track_number.or_else(|| positive(*number));
+            }
+            Some(StandardTag::DiscNumber(number)) => {
+                tags.disc_number = tags.disc_number.or_else(|| positive(*number));
+            }
+            Some(_) => {}
+            None => {
+                // a few writers name the track number in ways symphonia does
+                // not know: wav's "ITRK", and plain "TRACK" comments
+                if matches!(
+                    tag.raw.key.to_ascii_lowercase().as_str(),
+                    "itrk" | "track" | "tracknumber"
+                ) && let RawValue::String(text) = &tag.raw.value
+                {
+                    tags.track_number = tags.track_number.or_else(|| leading_number(text));
+                }
+            }
         }
     }
     if cover.is_none() {
         // the front cover, or failing that whatever picture there is
-        let visuals = revision.visuals();
+        let visuals = &container.visuals;
         *cover = visuals
             .iter()
             .find(|visual| visual.usage == Some(StandardVisualKey::FrontCover))
@@ -431,15 +459,14 @@ fn apply(tags: &mut LocalTags, revision: &MetadataRevision, cover: &mut Option<V
     }
 }
 
-fn text_of(value: &Value) -> String {
-    let text = match value {
-        Value::String(text) => text.clone(),
-        Value::Binary(_) => String::new(),
-        other => other.to_string(),
-    };
-    // id3 strings may carry their terminator
+/// id3 strings may carry their terminator
+fn clean(text: &str) -> String {
     text.trim_matches(|character: char| character == '\0' || character.is_whitespace())
         .to_owned()
+}
+
+fn positive(number: u64) -> Option<u32> {
+    u32::try_from(number).ok().filter(|number| *number > 0)
 }
 
 /// "3", "03" and "3/12" are all track three
@@ -453,36 +480,44 @@ fn leading_number(text: &str) -> Option<u32> {
 }
 
 fn duration_ms(format: &mut dyn FormatReader) -> u64 {
-    let Some(track) = format.default_track() else {
+    let Some(track) = format.default_track(TrackType::Audio) else {
         return 0;
     };
     let id = track.id;
-    let params = track.codec_params.clone();
-    if let (Some(frames), Some(rate)) = (params.n_frames, params.sample_rate)
-        && rate > 0
+    let rate = track
+        .codec_params
+        .as_ref()
+        .and_then(|params| params.audio())
+        .and_then(|params| params.sample_rate)
+        .filter(|rate| *rate > 0);
+    if let Some(rate) = rate
+        && let Some(duration) = swiftify_native_audio::decode::container_duration(format, track, rate)
     {
-        return frames.saturating_mul(1000) / u64::from(rate);
+        return duration.as_millis().try_into().unwrap_or(0);
     }
-    // nothing in the header says (a variable rate mp3 without one): count
-    // the packets, which reads the file without decoding it
-    let Some(time_base) = params
-        .time_base
-        .or_else(|| params.sample_rate.map(|rate| TimeBase::new(1, rate)))
-    else {
+    // nothing in the container says (a variable rate mp3 without a header):
+    // read the packets, which reads the file without decoding it, to where
+    // the last one ends
+    let Some(time_base) = track.time_base.or_else(|| rate.and_then(|rate| TimeBase::try_new(1, rate))) else {
         return 0;
     };
-    let mut total = 0u64;
+    let mut end = 0i64;
     let deadline = Instant::now() + Duration::from_secs(2);
     for _ in 0..1_000_000 {
         if Instant::now() >= deadline {
             break;
         }
         match format.next_packet() {
-            Ok(packet) if packet.track_id() == id => total = total.saturating_add(packet.dur),
-            Ok(_) => {}
-            Err(_) => {
-                let time = time_base.calc_time(total);
-                return time.seconds.saturating_mul(1000).saturating_add((time.frac * 1000.0) as u64);
+            Ok(Some(packet)) if packet.track_id == id => {
+                let duration = i64::try_from(packet.dur.get()).unwrap_or(i64::MAX);
+                end = end.max(packet.pts.get().saturating_add(duration));
+            }
+            Ok(Some(_)) => {}
+            Ok(None) | Err(_) => {
+                let end = u64::try_from(end).unwrap_or(0);
+                return time_base
+                    .calc_duration(end.into())
+                    .map_or(0, |time| u64::try_from(time.as_nanos() / 1_000_000).unwrap_or(0));
             }
         }
     }
@@ -491,7 +526,7 @@ fn duration_ms(format: &mut dyn FormatReader) -> u64 {
 }
 
 fn write_cover(visual: &Visual, directory: &Path) -> io::Result<PathBuf> {
-    let extension = match visual.media_type.as_str() {
+    let extension = match visual.media_type.as_deref().unwrap_or_default() {
         "image/png" => "png",
         "image/webp" => "webp",
         "image/gif" => "gif",
@@ -708,6 +743,17 @@ mod tests {
         assert_eq!(leading_number(" 7 "), Some(7));
         assert_eq!(leading_number("side b"), None);
         assert_eq!(leading_number("0"), None);
+    }
+
+    #[test]
+    fn durations_leave_out_encoder_delay_and_padding() {
+        // Symphonia 0.5 counted an mp3's LAME delay and padding and Ogg
+        // Vorbis's priming as music: 5041 and 5005 ms for five seconds.
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../native-audio/tests/audio");
+        for file in ["sweep.mp3", "sweep.ogg", "sweep.flac"] {
+            let tags = read_tags(&fixtures.join(file), None).unwrap();
+            assert_eq!(tags.duration_ms, 1000, "{file}");
+        }
     }
 
     #[test]

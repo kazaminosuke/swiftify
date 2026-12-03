@@ -31,3 +31,23 @@ ffmpeg -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=1' \
   -map '[out]' -c:a libopus -b:a 16k -vbr off -cluster_time_limit 500 \
   -fflags +bitexact -flags:a +bitexact -map_metadata -1 seek-across-clusters.webm
 ```
+
+`sweep.flac`, `sweep.mp3`, `sweep.ogg`, `sweep.opus` and `sweep.m4a` hold one
+second of 48 kHz mono: silence, a rising sweep from 0.2 to 0.8 s, and silence.
+It contains no third-party recording. The sweep never repeats, so
+`tests/codecs.rs` can line a decode up against the formula frame by frame:
+it checks that encoder delay and padding are trimmed (LAME's in the MP3,
+Vorbis priming, the Opus pre-skip) and that seeks land on the requested
+frame. AAC keeps its 1024 frames of priming, because Symphonia 0.6.1 does not
+apply the MP4 edit list.
+
+```sh
+sweep="aevalsrc=exprs='if(between(t,0.2,0.8),0.4*sin(2*PI*(200*t+400*t*t)),0)':s=48000:d=1"
+for args in "sweep.flac -c:a flac" "sweep.mp3 -c:a libmp3lame -b:a 64k" \
+    "sweep.ogg -c:a libvorbis -q:a 2" "sweep.opus -c:a libopus -b:a 32k" \
+    "sweep.m4a -c:a aac -b:a 64k"; do
+  set -- $args; out=$1; shift
+  ffmpeg -f lavfi -i "$sweep" "$@" -fflags +bitexact -flags:a +bitexact \
+    -map_metadata -1 "$out"
+done
+```
