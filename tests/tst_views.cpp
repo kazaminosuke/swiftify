@@ -1690,7 +1690,7 @@ private slots:
                                      {QStringLiteral("playlistItemId"), QString::number(index)}});
         }
         request->succeed(QString::fromUtf8(QJsonDocument(QJsonObject {{QStringLiteral("items"), rows}}).toJson()));
-        QCOMPARE(rig.library.playlistSongs()->count(), 100);
+        QTRY_COMPARE(rig.library.playlistSongs()->count(), 100);
         const auto host = rig.show(QStringLiteral("PageHost"));
         QVERIFY(host);
         const auto page = [&] { return host->property("currentPage").value<QQuickItem *>(); };
@@ -2950,8 +2950,9 @@ private slots:
             int count = 0;
             const std::function<void(QQuickItem *)> walk = [&](QQuickItem *item) {
                 for (QQuickItem *child : item->childItems()) {
-                    // a loader with properties of its own is a type of its own
-                    if (QString::fromLatin1(child->metaObject()->className()).startsWith(QLatin1StringView("QQuickLoader"))) {
+                    // The mark and meter use a delayed showing property
+                    // to stay loaded until their exit transitions finish.
+                    if (child->inherits("QQuickLoader") && child->property("showing").isValid()) {
                         count += child->property("active").toBool();
                     }
                     walk(child);
@@ -3697,7 +3698,9 @@ private slots:
         QVERIFY(overlay);
 
         const auto check = [&] {
-            QCOMPARE(viewport->parentItem()->size(), QSizeF(window->size()));
+            // The platform can deliver the content resize after QWindow has
+            // accepted the requested size.
+            QTRY_COMPARE(viewport->parentItem()->size(), QSizeF(window->size()));
             QVERIFY(qAbs(viewport->width() * viewport->scale() - window->width()) < 0.1);
             QVERIFY(qAbs(viewport->height() * viewport->scale() - window->height()) < 0.1);
             QVERIFY(qAbs(overlay->width() * overlay->scale() - window->width()) < 0.1);
