@@ -1008,6 +1008,116 @@ pub unsafe extern "C" fn swiftify_equalizer_frequencies(out: *mut f32, capacity:
     count
 }
 
+/// audio another program plays, handed over as it plays (live_input.rs)
+pub struct SwiftifyLiveBuffer {
+    buffer: Arc<crate::live_input::LiveBuffer>,
+    rate: u32,
+    channels: u32,
+}
+
+/// a buffer for interleaved f32 audio at `rate` and `channels`. it outlives
+/// any core it plays through; free it with `swiftify_live_buffer_free`.
+#[unsafe(no_mangle)]
+pub extern "C" fn swiftify_live_buffer_new(rate: u32, channels: u32) -> *mut SwiftifyLiveBuffer {
+    Box::into_raw(Box::new(SwiftifyLiveBuffer {
+        buffer: Arc::new(crate::live_input::LiveBuffer::new(rate, channels)),
+        rate,
+        channels,
+    }))
+}
+
+/// # Safety
+/// `buffer` is null or a pointer from `swiftify_live_buffer_new` that is not
+/// used again.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_live_buffer_free(buffer: *mut SwiftifyLiveBuffer) {
+    if !buffer.is_null() {
+        // SAFETY: the caller hands back ownership.
+        drop(unsafe { Box::from_raw(buffer) });
+    }
+}
+
+/// adds `count` interleaved samples. safe to call from any thread, such as
+/// the one recording them.
+///
+/// # Safety
+/// `buffer` is null or live; `samples` points to `count` floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_live_buffer_push(
+    buffer: *const SwiftifyLiveBuffer,
+    samples: *const f32,
+    count: usize,
+) {
+    // SAFETY: forwarded from the caller.
+    let Some(buffer) = (unsafe { buffer.as_ref() }) else {
+        return;
+    };
+    if samples.is_null() || count == 0 {
+        return;
+    }
+    // SAFETY: the caller guarantees `count` readable floats.
+    buffer
+        .buffer
+        .push(unsafe { std::slice::from_raw_parts(samples, count) });
+}
+
+/// plays what is pushed into `buffer` through the equalizer and the spectrum,
+/// in place of whatever played; one already playing carries on. returns null
+/// on success, or an error message to free.
+///
+/// # Safety
+/// `core` and `buffer` are null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_play_live(
+    core: *const SwiftifyCore,
+    buffer: *const SwiftifyLiveBuffer,
+) -> *mut c_char {
+    // SAFETY: forwarded from the caller.
+    let Some(core) = (unsafe { handle(core) }) else {
+        return into_raw(MISSING_CORE.to_owned());
+    };
+    // SAFETY: forwarded from the caller.
+    let Some(buffer) = (unsafe { buffer.as_ref() }) else {
+        return into_raw("the live buffer was missing".to_owned());
+    };
+    error_string(core.core.play_live(Arc::clone(&buffer.buffer), buffer.rate, buffer.channels))
+}
+
+/// hands `count` interleaved stereo samples, heard at `output_gain` of their
+/// full level, to the spectrum alone, for audio another program plays to the
+/// speakers itself. safe to call from any thread, such as the one recording.
+///
+/// # Safety
+/// `core` is null or live; `samples` points to `count` floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_analyse_live(
+    core: *const SwiftifyCore,
+    samples: *const f32,
+    count: usize,
+    output_gain: f32,
+) {
+    // SAFETY: forwarded from the caller.
+    let Some(core) = (unsafe { handle(core) }) else {
+        return;
+    };
+    if samples.is_null() || count == 0 {
+        return;
+    }
+    // SAFETY: the caller guarantees `count` readable floats.
+    core.core
+        .analyse_live(unsafe { std::slice::from_raw_parts(samples, count) }, f64::from(output_gain));
+}
+
+/// # Safety
+/// `core` is null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_stop_live(core: *const SwiftifyCore) {
+    // SAFETY: forwarded from the caller.
+    if let Some(core) = unsafe { handle(core) } {
+        core.core.stop_live();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[cfg(unix)]
@@ -1186,115 +1296,5 @@ mod tests {
         assert!(!error.is_null());
         unsafe { swiftify_string_free(error) };
         unsafe { swiftify_core_free(ptr::null_mut()) };
-    }
-}
-
-/// audio another program plays, handed over as it plays (live_input.rs)
-pub struct SwiftifyLiveBuffer {
-    buffer: Arc<crate::live_input::LiveBuffer>,
-    rate: u32,
-    channels: u32,
-}
-
-/// a buffer for interleaved f32 audio at `rate` and `channels`. it outlives
-/// any core it plays through; free it with `swiftify_live_buffer_free`.
-#[unsafe(no_mangle)]
-pub extern "C" fn swiftify_live_buffer_new(rate: u32, channels: u32) -> *mut SwiftifyLiveBuffer {
-    Box::into_raw(Box::new(SwiftifyLiveBuffer {
-        buffer: Arc::new(crate::live_input::LiveBuffer::new(rate, channels)),
-        rate,
-        channels,
-    }))
-}
-
-/// # Safety
-/// `buffer` is null or a pointer from `swiftify_live_buffer_new` that is not
-/// used again.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn swiftify_live_buffer_free(buffer: *mut SwiftifyLiveBuffer) {
-    if !buffer.is_null() {
-        // SAFETY: the caller hands back ownership.
-        drop(unsafe { Box::from_raw(buffer) });
-    }
-}
-
-/// adds `count` interleaved samples. safe to call from any thread, such as
-/// the one recording them.
-///
-/// # Safety
-/// `buffer` is null or live; `samples` points to `count` floats.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn swiftify_live_buffer_push(
-    buffer: *const SwiftifyLiveBuffer,
-    samples: *const f32,
-    count: usize,
-) {
-    // SAFETY: forwarded from the caller.
-    let Some(buffer) = (unsafe { buffer.as_ref() }) else {
-        return;
-    };
-    if samples.is_null() || count == 0 {
-        return;
-    }
-    // SAFETY: the caller guarantees `count` readable floats.
-    buffer
-        .buffer
-        .push(unsafe { std::slice::from_raw_parts(samples, count) });
-}
-
-/// plays what is pushed into `buffer` through the equalizer and the spectrum,
-/// in place of whatever played; one already playing carries on. returns null
-/// on success, or an error message to free.
-///
-/// # Safety
-/// `core` and `buffer` are null or live.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn swiftify_core_play_live(
-    core: *const SwiftifyCore,
-    buffer: *const SwiftifyLiveBuffer,
-) -> *mut c_char {
-    // SAFETY: forwarded from the caller.
-    let Some(core) = (unsafe { handle(core) }) else {
-        return into_raw(MISSING_CORE.to_owned());
-    };
-    // SAFETY: forwarded from the caller.
-    let Some(buffer) = (unsafe { buffer.as_ref() }) else {
-        return into_raw("the live buffer was missing".to_owned());
-    };
-    error_string(core.core.play_live(Arc::clone(&buffer.buffer), buffer.rate, buffer.channels))
-}
-
-/// hands `count` interleaved stereo samples, heard at `output_gain` of their
-/// full level, to the spectrum alone, for audio another program plays to the
-/// speakers itself. safe to call from any thread, such as the one recording.
-///
-/// # Safety
-/// `core` is null or live; `samples` points to `count` floats.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn swiftify_core_analyse_live(
-    core: *const SwiftifyCore,
-    samples: *const f32,
-    count: usize,
-    output_gain: f32,
-) {
-    // SAFETY: forwarded from the caller.
-    let Some(core) = (unsafe { handle(core) }) else {
-        return;
-    };
-    if samples.is_null() || count == 0 {
-        return;
-    }
-    // SAFETY: the caller guarantees `count` readable floats.
-    core.core
-        .analyse_live(unsafe { std::slice::from_raw_parts(samples, count) }, f64::from(output_gain));
-}
-
-/// # Safety
-/// `core` is null or live.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn swiftify_core_stop_live(core: *const SwiftifyCore) {
-    // SAFETY: forwarded from the caller.
-    if let Some(core) = unsafe { handle(core) } {
-        core.core.stop_live();
     }
 }

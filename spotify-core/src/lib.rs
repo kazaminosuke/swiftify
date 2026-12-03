@@ -1825,7 +1825,9 @@ struct LyricsColorsPayload {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{PlaybackTimeline, SUPERSEDED, SpotifyCore};
+    #[cfg(feature = "spotify")]
+    use super::SUPERSEDED;
+    use super::{PlaybackTimeline, SpotifyCore};
 
     #[test]
     fn a_quiet_player_stops_inventing_progress_and_reports_the_stall() {

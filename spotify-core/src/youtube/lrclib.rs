@@ -266,7 +266,7 @@ fn inspect_lrc(value: &str, duration_ms: u32) -> Option<bool> {
                 .then(|| number.trim().parse::<i32>().ok())
                 .flatten()
         })
-        .last()
+        .next_back()
         .map_or(0, i64::from);
     let mut starts = BTreeSet::new();
     let mut word_synced = false;
@@ -1147,19 +1147,19 @@ fn parse_petit_song_payload(song_xml: &str, strict: bool, duration_ms: u32) -> O
     let bytes = decode_base64(encoded.trim())?;
     let payload = String::from_utf8(bytes).ok()?;
     let payload = payload.trim_start_matches('\u{FEFF}');
-    if ltype == "3" || payload.contains("<wsy") {
-        if let Some(ttml) = wsy_to_ttml(payload, u64::from(duration_ms)) {
-            return Some(Found {
-                evidence: if strict {
-                    Evidence::Recording
-                } else {
-                    Evidence::QueryOnly
-                },
-                word_synced: ttml_has_word_times(&ttml),
-                synced: Some(ttml),
-                plain: None,
-            });
-        }
+    if (ltype == "3" || payload.contains("<wsy"))
+        && let Some(ttml) = wsy_to_ttml(payload, u64::from(duration_ms))
+    {
+        return Some(Found {
+            evidence: if strict {
+                Evidence::Recording
+            } else {
+                Evidence::QueryOnly
+            },
+            word_synced: ttml_has_word_times(&ttml),
+            synced: Some(ttml),
+            plain: None,
+        });
     }
     if ltype == "2"
         && strict
@@ -1248,20 +1248,18 @@ async fn petitlyrics(
                 let detail_body = format!(
                     "clientAppId={PETIT_APP_ID}&key_lyricsId={lyrics_id}&lyricsType=3&terminalType=10&maxCount=1"
                 );
-                if let Some(detail_xml) = petitlyrics_post(transport, detail_body).await? {
-                    if let Some(detail_song) = xml_tags(&detail_xml, "song").into_iter().next() {
-                        if let Some(found) =
-                            parse_petit_song_payload(detail_song, strict, signature.duration_ms)
-                        {
-                            if found.word_synced {
-                                return Ok(found);
-                            }
-                            if found.synced.is_some() && best_line.is_none() {
-                                best_line = Some(found);
-                            } else if best_plain.is_none() {
-                                best_plain = found.plain;
-                            }
-                        }
+                if let Some(detail_xml) = petitlyrics_post(transport, detail_body).await?
+                    && let Some(detail_song) = xml_tags(&detail_xml, "song").into_iter().next()
+                    && let Some(found) =
+                        parse_petit_song_payload(detail_song, strict, signature.duration_ms)
+                {
+                    if found.word_synced {
+                        return Ok(found);
+                    }
+                    if found.synced.is_some() && best_line.is_none() {
+                        best_line = Some(found);
+                    } else if best_plain.is_none() {
+                        best_plain = found.plain;
                     }
                 }
             }
@@ -1504,12 +1502,11 @@ fn parse_yrc_to_ttml(yrc: &str, max_duration_ms: u64) -> Option<String> {
             if let (Some(ws), Some(wd)) = (
                 parts.next().and_then(|s| s.parse::<u64>().ok()),
                 parts.next().and_then(|s| s.parse::<u64>().ok()),
-            ) {
-                if !word_text.is_empty() {
-                    plain_text.push_str(word_text);
-                    let trail = word_text.ends_with(char::is_whitespace);
-                    words.push((ws, ws.saturating_add(wd), word_text.to_owned(), trail));
-                }
+            ) && !word_text.is_empty()
+            {
+                plain_text.push_str(word_text);
+                let trail = word_text.ends_with(char::is_whitespace);
+                words.push((ws, ws.saturating_add(wd), word_text.to_owned(), trail));
             }
             rest = &after_close[next_open..];
         }
@@ -1610,15 +1607,15 @@ async fn netease(transport: &Transport, signature: &Signature<'_>) -> Result<Fou
         let Ok(ljson) = serde_json::from_slice::<Value>(&lbytes) else {
             continue;
         };
-        if let Some(yrc) = ljson.pointer("/yrc/lyric").and_then(Value::as_str) {
-            if let Some(ttml) = parse_yrc_to_ttml(yrc, u64::from(signature.duration_ms)) {
-                return Ok(Found {
-                    word_synced: ttml_has_word_times(&ttml),
-                    synced: Some(ttml),
-                    plain: None,
-                    ..Found::default()
-                });
-            }
+        if let Some(yrc) = ljson.pointer("/yrc/lyric").and_then(Value::as_str)
+            && let Some(ttml) = parse_yrc_to_ttml(yrc, u64::from(signature.duration_ms))
+        {
+            return Ok(Found {
+                word_synced: ttml_has_word_times(&ttml),
+                synced: Some(ttml),
+                plain: None,
+                ..Found::default()
+            });
         }
         if let Some(lrc) = ljson.pointer("/lrc/lyric").and_then(Value::as_str) {
             let cleaned = strip_paired_chinese_translations(&clean_lrc_credits(
@@ -1836,13 +1833,12 @@ fn parse_krc_to_ttml(krc: &str, max_duration_ms: u64) -> Option<String> {
             if let (Some(offset), Some(wd)) = (
                 parts.next().and_then(|s| s.parse::<u64>().ok()),
                 parts.next().and_then(|s| s.parse::<u64>().ok()),
-            ) {
-                if !word_text.is_empty() {
-                    let ws = line_start.saturating_add(offset);
-                    plain_text.push_str(word_text);
-                    let trail = word_text.ends_with(char::is_whitespace);
-                    words.push((ws, ws.saturating_add(wd), word_text.to_owned(), trail));
-                }
+            ) && !word_text.is_empty()
+            {
+                let ws = line_start.saturating_add(offset);
+                plain_text.push_str(word_text);
+                let trail = word_text.ends_with(char::is_whitespace);
+                words.push((ws, ws.saturating_add(wd), word_text.to_owned(), trail));
             }
             rest = &after_close[next_open..];
         }
@@ -2542,15 +2538,15 @@ fn extract_followlyrics_lrc(page_html: &str, title: &str, artist: &str) -> Optio
     let mut i = 0;
     let mut stamps: Vec<(usize, usize, u64, String)> = Vec::new();
     while i < bytes.len() {
-        if bytes[i] == b'[' {
-            if let Some(rel_end) = bytes[i..].iter().take(24).position(|byte| *byte == b']') {
-                let end = i + rel_end;
-                let tag = &text[i + 1..end];
-                if let Some(ms) = parse_lrc_tag_ms(tag) {
-                    stamps.push((i, end + 1, ms, text[i..=end].to_owned()));
-                    i = end + 1;
-                    continue;
-                }
+        if bytes[i] == b'['
+            && let Some(rel_end) = bytes[i..].iter().take(24).position(|byte| *byte == b']')
+        {
+            let end = i + rel_end;
+            let tag = &text[i + 1..end];
+            if let Some(ms) = parse_lrc_tag_ms(tag) {
+                stamps.push((i, end + 1, ms, text[i..=end].to_owned()));
+                i = end + 1;
+                continue;
             }
         }
         i += 1;

@@ -567,13 +567,12 @@ fn parse_mrlir_song(mrlir: &Value) -> Option<Song> {
             }
         }
     }
-    if song.duration_ms == 0 {
-        if let Some(fixed) = mrlir
+    if song.duration_ms == 0
+        && let Some(fixed) = mrlir
             .pointer("/fixedColumns/0/musicResponsiveListItemFixedColumnRenderer/text")
             .map(runs_text)
-        {
-            song.duration_ms = duration_millis(&fixed);
-        }
+    {
+        song.duration_ms = duration_millis(&fixed);
     }
     if let Some((album_id, album_name)) = extract_mrlir_album(mrlir, 1) {
         song.set_album_by_id(&album_id, &album_name);
@@ -637,7 +636,7 @@ fn shelf_continuation(shelf: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn find_search_shelf<'a>(response: &'a Value, continuing: bool) -> Option<&'a Value> {
+fn find_search_shelf(response: &Value, continuing: bool) -> Option<&Value> {
     if continuing {
         return response.pointer("/continuationContents/musicShelfContinuation");
     }
@@ -1432,18 +1431,17 @@ impl Session {
                 && let Some(artist) = artists
                     .iter()
                     .find(|artist| artist["name"].as_str() == Some(song.artists.as_str()))
-            {
-                if let (Some(id), Some(name), Some(uri)) = (
+                && let (Some(id), Some(name), Some(uri)) = (
                     artist["id"].as_str(),
                     artist["name"].as_str(),
                     artist["uri"].as_str(),
-                ) {
-                    song.artist_items.push(ArtistLink {
-                        id: id.into(),
-                        name: name.into(),
-                        uri: uri.into(),
-                    });
-                }
+                )
+            {
+                song.artist_items.push(ArtistLink {
+                    id: id.into(),
+                    name: name.into(),
+                    uri: uri.into(),
+                });
             }
         }
         Ok(

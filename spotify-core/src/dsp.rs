@@ -621,9 +621,10 @@ mod tests {
     #[test]
     fn preamp_gain_scales_the_whole_spectrum_before_the_equalizer() {
         let shared = SharedDsp::new();
-        let mut settings = DspSettings::default();
-        settings.preamp_db = 6.0;
-        shared.set(settings);
+        shared.set(DspSettings {
+            preamp_db: 6.0,
+            ..DspSettings::default()
+        });
         let mut processor = DspProcessor::new(shared, SAMPLE_RATE, NUM_CHANNELS as u16);
 
         let input = tone(440.0, 0.1);

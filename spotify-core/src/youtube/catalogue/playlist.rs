@@ -167,10 +167,9 @@ pub(super) fn parse_song_count_text(text: &str) -> Option<u32> {
                 | "本の曲"
                 | "本"
                 | "件"
-        ) {
-            if let Ok(count) = digits.parse::<u32>() {
-                return Some(count);
-            }
+        ) && let Ok(count) = digits.parse::<u32>()
+        {
+            return Some(count);
         }
     }
     None

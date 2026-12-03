@@ -562,14 +562,15 @@ impl SpectrumSink {
 /// interface itself, once, from the thread it runs on.
 #[cfg(feature = "spotify")]
 fn raise_decoder_priority() {
-    thread_local! {
-        static RAISED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    }
-    if RAISED.with(|raised| raised.replace(true)) {
-        return;
-    }
+    // only macOS has a class to ask for; elsewhere this does nothing
     #[cfg(target_os = "macos")]
     {
+        thread_local! {
+            static RAISED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        }
+        if RAISED.with(|raised| raised.replace(true)) {
+            return;
+        }
         const QOS_CLASS_USER_INTERACTIVE: u32 = 0x21;
         unsafe extern "C" {
             fn pthread_set_qos_class_self_np(qos_class: u32, relative_priority: i32) -> i32;
@@ -1171,11 +1172,14 @@ fn logarithmic_band_ranges() -> [BandRange; BAND_COUNT] {
 mod tests {
     use super::{
         ANALYSIS_SAMPLE_COUNT, BAND_COUNT, BASS_FFT_SIZE, FftResolution, HOP_SIZE, MAIN_FFT_SIZE,
-        NUM_CHANNELS, Ordering, RateConverter, SAMPLE_RATE, SharedSpectrum, SpectrumAnalyzer,
+        RateConverter, SAMPLE_RATE, SpectrumAnalyzer,
     };
 
     #[cfg(feature = "spotify")]
-    use super::{AnalyzedSource, PlayQueue, PlayedChunk, SpectrumSink};
+    use super::{
+        AnalyzedSource, NUM_CHANNELS, Ordering, PlayQueue, PlayedChunk, SharedSpectrum,
+        SpectrumSink,
+    };
 
     fn band_for_frequency(analyzer: &SpectrumAnalyzer, frequency: f32) -> usize {
         analyzer
