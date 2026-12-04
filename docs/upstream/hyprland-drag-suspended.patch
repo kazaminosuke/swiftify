@@ -1,0 +1,130 @@
+Hyprland: recompute xdg suspended state when a window changes workspace
+
+Reference material only. Not tested: Window.cpp was compiled on main and the
+two hyprtester files were syntax-checked, but hyprtester was never run and no
+Hyprland with this change was ever run. Left to the Hyprland maintainers to
+judge; see docs/upstream/hyprland-drag-suspended-report.md.
+
+Base: hyprwm/Hyprland main c67d43fcccce7b6dfdbbcf8b2c9e5826ef3c6a43
+Also applies to v0.57.2 (11cbc6c), the first hunk two lines off.
+
+  src/desktop/view/window/Window.cpp   the fix (one call)
+  hyprtester/plugin/src/main.cpp       expect_window_suspended() for tests
+  hyprtester/src/tests/main/drag.cpp   dragAcrossWorkspaceSwitchResumesWindow
+
+diff --git a/hyprtester/plugin/src/main.cpp b/hyprtester/plugin/src/main.cpp
+index d39818e..8c864bc 100644
+--- a/hyprtester/plugin/src/main.cpp
++++ b/hyprtester/plugin/src/main.cpp
+@@ -121,6 +121,16 @@ static SDispatchResult expectWindowAtWorkspace(const std::string& workspaceSelec
+     return {};
+ }
+ 
++static SDispatchResult expectWindowSuspended(const std::string& cls, bool expected) {
++    const auto WINDOW = windowByClass(cls);
++    if (!WINDOW)
++        return {.success = false, .error = std::format("No window with class '{}'", cls)};
++    if (WINDOW->m_suspended != expected)
++        return {.success = false, .error = std::format("Expected window '{}' suspended {}, got {}", cls, expected, WINDOW->m_suspended)};
++
++    return {};
++}
++
+ static SDispatchResult expectWorkspaceRenameEvent(const std::string& workspaceSelector, const std::string& name) {
+     const auto WORKSPACE = State::Workspace::state()->find(State::Workspace::resolver()->getWorkspaceTargetFromString(workspaceSelector));
+     if (!WORKSPACE)
+@@ -1602,6 +1612,11 @@ static int luaExpectWindowAtWorkspace(lua_State* L) {
+     return luaResult(L, ::expectWindowAtWorkspace(WORKSPACE, POS, EXPECTED, IGNORE));
+ }
+ 
++static int luaExpectWindowSuspended(lua_State* L) {
++    luaL_checktype(L, 2, LUA_TBOOLEAN);
++    return luaResult(L, ::expectWindowSuspended(luaL_checkstring(L, 1), lua_toboolean(L, 2)));
++}
++
+ static int luaExpectWorkspaceRenameEvent(lua_State* L) {
+     return luaResult(L, ::expectWorkspaceRenameEvent(luaL_checkstring(L, 1), luaL_checkstring(L, 2)));
+ }
+@@ -1859,6 +1874,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
+     addLuaFn("snapmove", ::luaSnapMove);
+     addLuaFn("drag_window", ::luaDragWindow);
+     addLuaFn("expect_window_at_workspace", ::luaExpectWindowAtWorkspace);
++    addLuaFn("expect_window_suspended", ::luaExpectWindowSuspended);
+     addLuaFn("expect_workspace_rename_event", ::luaExpectWorkspaceRenameEvent);
+     addLuaFn("arm_monitor_render_recording", ::luaArmMonitorRenderRecording);
+     addLuaFn("check_monitor_render_recording", ::luaCheckMonitorRenderRecording);
+diff --git a/hyprtester/src/tests/main/drag.cpp b/hyprtester/src/tests/main/drag.cpp
+index 51efc7e..c246f49 100644
+--- a/hyprtester/src/tests/main/drag.cpp
++++ b/hyprtester/src/tests/main/drag.cpp
+@@ -205,6 +205,54 @@ TEST_CASE(dragLifecycleSignals) {
+     OK(getFromSocket("/reload"));
+ }
+ 
++/// Tests that a window carried onto another workspace by an interactive drag is not left suspended.
++/// Switching workspaces mid-drag (a workspace bind on the scroll wheel) suspends the held window with
++/// the workspace it still belongs to; the next motion moves it onto the shown workspace.
++TEST_CASE(dragAcrossWorkspaceSwitchResumesWindow) {
++    OK(getFromSocket("/eval hl.config({ general = { snap = { enabled = false } } })"));
++    OK(getFromSocket("/eval hl.config({ binds = { drag_threshold = 0 } })"));
++    OK(getFromSocket("/eval hl.unbind('SUPER + mouse:272'); hl.bind('mouse:272', hl.dsp.window.drag(), { mouse = true })"));
++    OK(getFromSocket("/dispatch hl.dsp.focus({ workspace = '1' })"));
++    SPAWN_KITTY("drag_suspend");
++    ASSERT(Tests::windowCount(), 1);
++    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:drag_suspend' })"));
++    OK(getFromSocket("/dispatch hl.dsp.window.float({ action = 'set' })"));
++    OK(getFromSocket("/dispatch hl.dsp.window.resize({ x = 300, y = 200, window = 'class:drag_suspend' })"));
++    OK(getFromSocket("/dispatch hl.dsp.window.move({ x = 200, y = 200, window = 'class:drag_suspend' })"));
++    // Let the client configure and animated geometry settle before the hit-tested grab.
++    std::this_thread::sleep_for(std::chrono::milliseconds(100));
++    EXPECT_OK(getFromSocket("/eval hl.plugin.test.expect_window_suspended('drag_suspend', false)"));
++
++    OK(getFromSocket("/dispatch hl.dsp.cursor.move({ x = 350, y = 300 })"));
++    bool                          buttonHeld = true;
++    Hyprutils::Utils::CScopeGuard releaseButton([&] {
++        if (buttonHeld)
++            getFromSocket("/eval hl.plugin.test.click(272, 0)");
++    });
++    OK(getFromSocket("/eval hl.plugin.test.click(272, 1)"));
++    OK(getFromSocket("/dispatch hl.dsp.cursor.move({ x = 360, y = 300 })"));
++    EXPECT_OK(getFromSocket("/eval hl.plugin.test.expect_drag_state(true, true)"));
++
++    // The view switches; the held window still belongs to the workspace now hidden.
++    OK(getFromSocket("/dispatch hl.dsp.focus({ workspace = '2' })"));
++    EXPECT_OK(getFromSocket("/eval hl.plugin.test.expect_drag_state(true, true)"));
++    EXPECT_OK(getFromSocket("/eval hl.plugin.test.expect_window_suspended('drag_suspend', true)"));
++
++    // The next motion carries it onto the shown workspace, where it must not stay suspended.
++    OK(getFromSocket("/dispatch hl.dsp.cursor.move({ x = 380, y = 300 })"));
++    EXPECT_CONTAINS(getFromSocket("/clients"), "workspace: 2 (2)");
++    EXPECT_OK(getFromSocket("/eval hl.plugin.test.expect_window_suspended('drag_suspend', false)"));
++
++    OK(getFromSocket("/eval hl.plugin.test.click(272, 0)"));
++    buttonHeld = false;
++    EXPECT_OK(getFromSocket("/eval hl.plugin.test.expect_drag_state(false, false)"));
++    EXPECT_OK(getFromSocket("/eval hl.plugin.test.expect_window_suspended('drag_suspend', false)"));
++
++    Tests::killAllWindows();
++    OK(getFromSocket("/dispatch hl.dsp.focus({ workspace = '1' })"));
++    OK(getFromSocket("/reload"));
++}
++
+ TEST_CASE(dragThresholdSurvivesScrollEvents) {
+     OK(getFromSocket("/eval hl.config({ general = { snap = { enabled = false } } })"));
+     OK(getFromSocket("/eval hl.config({ binds = { scroll_event_delay = 0 } })"));
+diff --git a/src/desktop/view/window/Window.cpp b/src/desktop/view/window/Window.cpp
+index 13af16b..327bf4a 100644
+--- a/src/desktop/view/window/Window.cpp
++++ b/src/desktop/view/window/Window.cpp
+@@ -482,6 +482,11 @@ void CWindow::moveToWorkspace(PHLWORKSPACE pWorkspace) {
+ 
+     m_swallowing->moveToWorkspace(pWorkspace);
+ 
++    // moving between a hidden and a visible workspace changes whether the window is suspended. Not every
++    // caller recomputes it afterwards: an interactive drag reassigns the window on the next motion after
++    // the view has already switched workspaces, which would otherwise leave it suspended while shown.
++    Desktop::globalWindowController()->updateSuspendedStates();
++
+     if (OLDWORKSPACE && OLDWORKSPACE->type() == Workspace::eWorkspaceType::SPECIAL && OLDWORKSPACE->getWindowCount() == 0 && *PCLOSEONLASTSPECIAL) {
+         if (const auto PMONITOR = OLDWORKSPACE->m_monitor.lock(); PMONITOR)
+             PMONITOR->setSpecialWorkspace(nullptr);

@@ -185,14 +185,14 @@ Hyprland 0.57.2 は、`xdg_wm_base` v6 以上で結合したネイティブ Wayl
 | Hyprland（根本修正） | 表示中・フォーカス中・描画中のウィンドウに `suspended` を残さない。ワークスペースの可視性やモニターの現在のワークスペースを変える全経路と、フォーカスの変更の後に `updateSuspendedStates()` を一度だけ遅延実行する。送信は PR #14227 で一つの `configure` にまとまるため、負荷は小さい | 推奨。ドラッグ経路については、`CWindow::moveToWorkspace()` で再計算する 1 行の差分と回帰テストを用意した（[詳細](#hyprland-のドラッグ経路での再計算漏れ)）。上流への投稿は未実施 |
 | Qt Wayland（堅牢化の提案） | `suspended` の間もフレームコールバックを一つだけ張り、`done` が返ったら次の `configure` まで露出として扱う。本当に隠れているなら `done` は返らず、追加の描画はない | 提案段階。今回は停止直前に `done` が返ったが、停止中も返り続けるかと、非表示のサーフェスに返さないかは未確認 |
 | Qt Wayland（軽量案） | `activated` を `suspended` より優先する | 今回の停止のうち、フォーカスがない区間（38.793〜42.872 など）は救えない |
-| Swiftify の製品コード | タイマーや定期的な更新は方針で除外し、Qt Quick は未露出の間の更新要求を描画しないため効果もない。アプリ側の回避策は[Swiftify 側の回避策の候補](#swiftify-側の回避策の候補)で再検討した | 既定で無効の試作を作り、上流の修正を優先して中断した（未コミット）。採否は上流の状況を見て判断する |
+| Swiftify の製品コード | タイマーや定期的な更新は方針で除外し、Qt Quick は未露出の間の更新要求を描画しないため効果もない。アプリ側の回避策は[Swiftify 側の回避策の候補](#swiftify-側の回避策の候補)で再検討した | 既定で無効の試作を作り、専用ブランチに保存して中断した（`integration` には含めない）。採否は上流の状況を見て判断する |
 | Qt の公開 API | 該当なし。`suspended` を無視する設定や、xdg-shell の版を制限する設定もない（[追加調査](#qt-の環境変数公開-api設定6121)） | — |
 | 既存の環境変数・設定 | `QT_QPA_PLATFORM=xcb`（XWayland）は `suspended` を受けないため避けられるが、恒久策から除外する。`QT_WAYLAND_FRAME_CALLBACK_TIMEOUT`、`QSG_RENDER_LOOP=basic`、`QT_QUICK_BACKEND=software` は、どれも同じ expose の判定を通るため効果は見込めない（未実測）。Hyprland に `suspended` を止める設定はなく、`renderunfocused` は描画頻度にだけ関わる | 暫定の回避は、別のワークスペースへ切り替えて戻す操作 |
 
 ## 未確認事項
 
 - 状態配列の中身を直接は読んでいない。`qt.qpa.wayland` を有効にすれば、Qt の出力で確認できる。
-- 実機の停止が、ソースで特定したドラッグ経路によるものか。修正版の Hyprland での確認と hyprtester の実行は未実施（[詳細](#hyprland-のドラッグ経路での再計算漏れ)）。
+- 実機の停止が、ソースで特定したドラッグ経路によるものか。ログのポインター座標はドラッグを示すが、状態配列は読んでいない。修正は上流に任せ、修正版の Hyprland と hyprtester は動かさない（[詳細](#hyprland-のドラッグ経路での再計算漏れ)）。
 - 移動のたびに起きるか、条件付きか。22:13 の試行では、直前の移動は 0.39 秒で復帰した。
 - Hyprland の 0.57.2 より新しい版で直っているか。2026-12-04 の main のソースでは再計算の箇所に変化がない（[追加調査](#hyprland-main-の状況)）。実機では試していない。
 - Firefox が実際に v6 で結合しているか、止まらない理由がどの経路か。
@@ -305,7 +305,7 @@ Firefox が今回止まらない理由は、この判定によるという説明
 4. **`activateWorkspace()`。** `changeWorkspace()` の後で `setVisible(true)` を設定する。`changeWorkspace()` が早期に戻った場合は、3 と同じ形になる（静的な推定）。
 5. **描画の条件とのずれ。** ワークスペースのアニメーション中、スワイプのプレビュー、ピン留め、移動のアニメーションでは描画するが、`suspended` の判定はこれらを見ない。いずれも一時的。 [描画の判定](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/render/Renderer.cpp#L234-L262)
 
-今回は単一モニターのため 2〜4 は当てはまりにくい。ログでは、ポインターが約 30 ms 後にウィンドウ中央（476, 574）へ入り直している。これは追従する移動の最後の `warpCursor()` と合う。ただし、その 30 ms 前に別の処理で `suspended` が付いていた。その後、停止はドラッグ中のスクロールでの切り替えで起きると分かり、2 のドラッグの経路と特定した。この記録の試行で使った操作は控えていないため、ログとの対応は推定（[詳細](#hyprland-のドラッグ経路での再計算漏れ)）。 [移動の最後のカーソル移動](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/config/shared/actions/ConfigActions.cpp#L432-L436)
+今回は単一モニターのため 2〜4 は当てはまりにくい。ログでは、ポインターが約 30 ms 後にウィンドウ中央（476, 574）へ入り直している。当初は追従する移動の最後の `warpCursor()` と考えた。その後、停止はドラッグ中のスクロールでの切り替えで起きると分かり、2 のドラッグの経路と特定した。座標を見直すと、入り直す前から `motion` が届き続け、ウィンドウ内の座標は中央から動いていなかった。ウィンドウがポインターと一緒に動くドラッグの記録と合う（推定。[詳細](#hyprland-のドラッグ経路での再計算漏れ)）。
 
 ### Hyprland main の状況
 
@@ -336,7 +336,7 @@ Q1 が最も精確で、提案の第一候補。
 
 ### Swiftify 側の回避策の候補
 
-最有力は A。既定で無効の試作を作り、上流での修正を優先して中断した（[試作の状況](#swiftify-側の試作中断中)）。
+最有力は A。既定で無効の試作を作り、上流での修正を優先して中断した。試作は専用ブランチにある（[試作の状況](#swiftify-側の試作中断中)）。
 
 **A. `xdg_toplevel.configure` の状態配列から `suspended` を除く（プロセス内のシンボル差し替え）**
 
@@ -367,7 +367,7 @@ Q1 が最も精確で、提案の第一候補。
 
 ## Hyprland のドラッグ経路での再計算漏れ
 
-2026-12-04 の実機の報告で、操作による違いが分かった。ショートカットキーで別のワークスペースへ移すと正常に表示される。Super キーとマウスでウィンドウを掴んだまま、スクロールに割り当てたワークスペースの切り替えで移すと、描画が止まる。この違いを手がかりに、Hyprland のソースで原因箇所を特定し、修正差分と回帰テストを用意した。上流には投稿していない。修正版はシステムに導入していない。
+2026-12-04 の実機の報告で、操作による違いが分かった。ショートカットキーで別のワークスペースへ移すと正常に表示される。Super キーとマウスでウィンドウを掴んだまま、スクロールに割り当てたワークスペースの切り替えで移すと、描画が止まる。この違いを手がかりに、Hyprland のソースで原因箇所を特定し、修正差分と回帰テストを用意した。Hyprland の修正は上流のメンテナーに任せる方針で、報告はユーザーが行う。報告に要る事実は[報告資料](upstream/hyprland-drag-suspended-report.md)にまとめ、差分は[参考資料](upstream/hyprland-drag-suspended.patch)として保存した。修正版はシステムに導入しておらず、hyprtester も Hyprland のビルドも行わない。
 
 ### ドラッグ中の処理の順序
 
@@ -382,7 +382,7 @@ v0.57.2 と main（c67d43f）のソースで確認した。どちらも順序は
 
 ショートカットでの移動は、`Actions::moveToWorkspace()` から `CGlobalWindowController::moveWindowToWorkspace()` を呼ぶ。この関数は `moveToWorkspace()` で移した後に `updateSuspendedStates()` を呼ぶため、正常に表示される。ドラッグの経路では、別のワークスペースへ切り替えて戻すなどで次に再計算が走るまで、`suspended` が残る。
 
-実機のログでは、`configure` が約 30 ms の間隔で 2 回届いた（`array[24]` の後に `array[28]`）。この間隔は、2 のスクロールと 3 のポインター移動が別々の入力イベントとして処理されたことと合う。状態配列の中身は読んでいないため、これは推定にとどまる。
+実機のログでは、`configure` が約 30 ms の間隔で 2 回届いた（`array[24]` の後に `array[28]`）。この間隔は、2 のスクロールと 3 のポインター移動が別々の入力イベントとして処理されたことと合う。この試行では操作の種類を控えていなかったが、13:13:29.815 から 30.423 まで、`motion` が約 7.5 ms ごとに届く間、ウィンドウ内の座標は 952×1149 のウィンドウのほぼ中央（476, 574）から動かなかった。ウィンドウがポインターと一緒に動いていたことになり、ドラッグの記録と合う。30.513 にタイルの寸法（1900×1145）の `configure` が届いた後は、座標が動き出す（ボタンを離した）。状態配列の中身は読んでいないため、どれも推定にとどまる。
 
 [changeWorkspace（v0.57.2）](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/output/Monitor.cpp#L1330-L1422) · [main](https://github.com/hyprwm/Hyprland/blob/c67d43fcccce7b6dfdbbcf8b2c9e5826ef3c6a43/src/output/Monitor.cpp#L1344-L1436) · [Actions::changeWorkspace](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/config/shared/actions/ConfigActions.cpp#L1027-L1056) · [キーとボタンでのドラッグ終了](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/keybinds/Manager.cpp#L223) · [onAxisEvent](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/keybinds/Manager.cpp#L312-L346) · [mouseMove の assignToSpace](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/layout/supplementary/DragController.cpp#L490) · [main](https://github.com/hyprwm/Hyprland/blob/c67d43fcccce7b6dfdbbcf8b2c9e5826ef3c6a43/src/layout/supplementary/DragController.cpp#L508) · [CWindowTarget::assignToSpace](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/layout/target/WindowTarget.cpp#L260-L273) · [CWindow::moveToWorkspace](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/desktop/view/window/Window.cpp#L450-L491) · [moveWindowToWorkspace](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/desktop/state/GlobalWindowController.cpp#L38-L88) · [Actions::moveToWorkspace](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/config/shared/actions/ConfigActions.cpp#L383-L420)
 
@@ -450,14 +450,14 @@ Hyprland のテスト（hyprtester）に `dragAcrossWorkspaceSwitchResumesWindow
 | 確定（ソース） | 上のドラッグ中の順序。3 で再計算しないこと。ショートカットの経路では再計算すること。スクロールのバインドはドラッグを終えず、キーとボタンは終えること。v0.57.2 と main で同じこと |
 | 確定（実機、ユーザーの確認） | ドラッグ中のスクロールでの切り替えで起き、ショートカットでの移動では起きない |
 | 確定（ビルド） | main で `Window.cpp` をコンパイルし、警告なし。テストの 2 ファイルは構文の確認のみ。clang-format（Hyprland の設定）で差分なし。v0.57.2 には `git apply --check` で適用でき（2 行のずれのみ）、使う関数とヘッダーが同じことを確認。v0.57.2 でのビルドはしていない |
-| 推定 | 実機の停止がこの経路によること、停止中の状態配列に `suspended` が含まれていたこと。#15995 の報告者も同じ観察を書いている（第三者の記述で、検証していない） |
-| 未実施 | hyprtester の実行（ヘッドレスの Hyprland を起動し GPU を使うため、承認待ち）。修正版での実機確認（システムには導入しない方針） |
+| 推定 | 実機の停止がこの経路によること（ログのポインター座標がドラッグを示す）、停止中の状態配列に `suspended` が含まれていたこと。#15995 の報告者も同じ観察を書いている（第三者の記述で、検証していない） |
+| 行わない | hyprtester の実行、Hyprland 全体のビルド、修正版での実機確認。修正は上流に任せる方針のため。テストは修正前に 4 で失敗するはずだが、確かめていない |
 
-上流へ出す前に、hyprtester で修正の前後を実行し、修正前に 4 で失敗し、修正後に全て通ることを確かめる。報告は、再現手順（Super とマウスでのドラッグ中に、スクロールのバインドで切り替える）、上の順序、差分、テストをそろえ、テンプレートに沿って本人の言葉で書く。投稿の直前に、#15995 が触れた別件の報告が公開されていないかを再び調べる。
+報告はユーザーが、Hyprland の Discussions のテンプレートに沿って本人の言葉で書く（利用者は Issue を作れない）。再現手順、実機ログ、ソースの位置、関連する既存の報告は[報告資料](upstream/hyprland-drag-suspended-report.md)にまとめた。差分は未検証であることを明記し、採否を上流に委ねる。
 
 ### Swiftify 側の試作（中断中）
 
-上流での修正を優先するため、候補 A の試作を中断した。作業ツリーに未コミットのまま残し、既定では無効にしてある。
+上流での修正を優先するため、候補 A の試作を中断した。ローカルの専用ブランチ `experiment/wayland-suspended-workaround` に保存し（push していない）、`integration` には含めない。既定では無効にしてある。
 
 - `SWIFTIFY_WAYLAND_SUSPENDED` で選ぶ。`log` は状態を記録するだけ、`strip` は `suspended` を除いて元と変更後の状態を記録する、`xdg-v5` は `xdg_wm_base` を版 5 で Qt に見せる。未設定なら呼び出しをそのまま libwayland に渡す。
 - 単体テスト 27 件が通った（リスナーの共有、上限、並行登録、版の制限、記録）。
