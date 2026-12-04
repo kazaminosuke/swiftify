@@ -82,7 +82,7 @@ rg 'swiftify\.render\.trace|xdg_(surface|toplevel)#[0-9]+\..*configure|wl_surfac
 
 ## 実機ログの再確認（2026-12-04）
 
-対象は 2026-12-03 の 22:11 と 22:13（JST）に `launch.sh` で取得したローカルのログ。リポジトリには含めない。環境は CachyOS、Hyprland 0.57.2（Lua 設定）、システムの Qt 6.12.1。22:13 の試行では、`WAYLAND_DEBUG=client`、`qt.qpa.wayland.backingstore`、Swiftify の描画トレースを同時に記録した。Hyprland は `xdg_wm_base` v7 を広告し、Qt は v6 で結合した。どちらもネイティブ Wayland の接続。 [Hyprland の広告版](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/managers/ProtocolManager.cpp#L202) · [Qt の結合版](https://github.com/qt/qtbase/blob/v6.12.1/src/plugins/platforms/wayland/plugins/shellintegration/xdg-shell/qwaylandxdgshellintegration.cpp#L18)
+対象は 2026-12-03 の 22:11 と 22:13（JST）に `launch.sh` で取得したローカルのログ。リポジトリには含めない。環境は CachyOS、Hyprland 0.57.2（Lua 設定）、システムの Qt 6.12.1。22:13 の試行では、`WAYLAND_DEBUG=client`、`qt.qpa.wayland.backingstore`、Swiftify の描画トレースを同時に記録した。Hyprland は `xdg_wm_base` v7 を広告し、Qt は v6 で結合した。どちらもネイティブ Wayland の接続。状態配列の中身は直接読んでいない。以下で `suspended` や `activated` と書く箇所は、配列の長さ、Qt の反応、タイムアウトの記録がないことからの推定で、確度は[確度の区別](#確度の区別)に分けて記す。 [Hyprland の広告版](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/managers/ProtocolManager.cpp#L202) · [Qt の結合版](https://github.com/qt/qtbase/blob/v6.12.1/src/plugins/platforms/wayland/plugins/shellintegration/xdg-shell/qwaylandxdgshellintegration.cpp#L18)
 
 ### 状態配列の読み方
 
@@ -109,9 +109,9 @@ rg 'swiftify\.render\.trace|xdg_(surface|toplevel)#[0-9]+\..*configure|wl_surfac
 | 13:13:46.008 | `configure(945, 1145, array[24])` | 1 ms 後に `exposed=true`、3 ms 後に同期・描画・swap が再開。46.018 に `activate` | ワークスペースの切り替えで `suspended` が外れ、すぐ復帰した |
 
 - `exposed=false` は 13:13:29.958 から 13:13:46.009 までの 16.05 秒続いた。この間 `visible=true` のままだった。
-- 停止直前の最後のフレーム（952×1149 のバッファ）は、`suspended` を含む `configure` を受けた後に描かれた。そのフレームコールバックは 6 ms 後（13:13:29.964）に返った。Hyprland は `suspended` を送った直後もこのサーフェスを描画していた。
+- 停止直前の最後のフレーム（952×1149 のバッファ）は、`suspended` を含む `configure` を受けた後に描かれた。そのフレームコールバックは 6 ms 後（13:13:29.964）に返った。Hyprland のソースでは、コールバックは描画したときか、モニターの現在のワークスペースにあるときに返る。`suspended` を送った直後も、このウィンドウは表示中のワークスペースにあったと考えられる（推定）。
 - 停止中の 20 回の `ack_configure` ごとに、Qt は `wp_viewport.set_destination` と `commit` だけを送った。`attach` と `frame` は 0 回。指定先は 945×1145〜1904×1149 の間で変わり、最後のバッファが拡大・縮小されて表示される。持続的な「崩れた表示」はこれで説明できる。未露出のウィンドウでも ack をコミットする処理は Qt の `602fa3f` に由来し、6.12.1 の `applyConfigure()` にある。 [Qt 602fa3f](https://github.com/qt/qtbase/commit/602fa3f3370690f6d197dfe37e57aa3648ea751b) · [applyConfigure](https://github.com/qt/qtbase/blob/v6.12.1/src/plugins/platforms/wayland/qwaylandwindow.cpp#L724-L746)
-- `qt.qpa.wayland.backingstore` は有効だったが、タイムアウトを示す `Didn't receive frame callback in time` は 0 件だった。停止はフレームコールバックのタイムアウト（QTBUG-149232 の経路）ではなく、`suspended` による expose の判定で起きている。
+- `qt.qpa.wayland.backingstore` は有効だったが、タイムアウトを示す `Didn't receive frame callback in time` は 0 件だった。停止はフレームコールバックのタイムアウト（QTBUG-149232 の経路）ではない。残る経路は `suspended` による expose の判定だけで、これは消去法による推定。
 - 停止中と復帰時に Swiftify のコードは介在しない。`WindowTuner` は macOS だけで動き、`releaseResources()` の経路は前回除外した。
 
 ### ほかの停止と前回の遅延との違い
@@ -171,9 +171,9 @@ Hyprland 0.57.2 は、`xdg_wm_base` v6 以上で結合したネイティブ Wayl
 
 ## 原因候補と根拠
 
-1. **Hyprland が表示中のウィンドウに `suspended` を残す（有力。経路は未特定）。** 根拠は、`activated` と `suspended` の同時送信、`suspended` の送信後もフレームコールバックが返ったこと、ワークスペースの切り替えでだけ解除されたこと、再計算が決まった時点でしか行われないこと、同型の不具合が過去に繰り返し修正されてきたこと。候補の経路は二つ。(a) モニターの現在のワークスペースが先に更新され、`changeWorkspace()` が早期に戻り、`setVisible(true)` だけが走る。(b) 移動後のフォーカスの復帰やポインターの移動で表示が変わるが、再計算が走らない。どちらも Hyprland のログで確かめる必要がある。
-2. **Qt が矛盾した状態でも `suspended` に従い、自力で戻らない（確認済み）。** プロトコルの意味（通常は再描画されない）どおりの実装だが、`activated` や実際の描画と食い違う状態への備えがない。Kitty も同じ。
-3. **停止が「崩れた表示」に見える仕組み（確認済み）。** 未露出の間も ack とビューポートの更新が続き、古いバッファが新しい寸法に伸縮される。
+1. **Hyprland が表示中のウィンドウに `suspended` を残す（有力。経路は未特定）。** 根拠は、`activated` と `suspended` の同時送信（配列の長さからの推定）、`suspended` の送信後もフレームコールバックが返ったこと、ワークスペースの切り替えでだけ解除されたこと、再計算が決まった時点でしか行われないこと、同型の不具合が過去に繰り返し修正されてきたこと。候補の経路は二つ。(a) モニターの現在のワークスペースが先に更新され、`changeWorkspace()` が早期に戻り、`setVisible(true)` だけが走る。(b) 移動後のフォーカスの復帰やポインターの移動で表示が変わるが、再計算が走らない。どちらも Hyprland のログで確かめる必要がある。
+2. **Qt が矛盾した状態でも `suspended` に従い、自力で戻らない（Qt の挙動はソースで確認。今回 Qt が `suspended` を受けたことは推定）。** プロトコルの意味（通常は再描画されない）どおりの実装だが、`activated` や実際の描画と食い違う状態への備えがない。Kitty も同じ。
+3. **停止が「崩れた表示」に見える仕組み（ログで確認）。** 未露出の間も ack とビューポートの更新が続き、古いバッファが新しい寸法に伸縮される。
 4. **除外したもの。** フレームコールバックのタイムアウト（QTBUG-149232 の型）はログで 0 件。Swiftify の `releaseResources()` と `d056168` のレイアウト修正は前回と今回で除外。GPU ドライバーや Mesa の描画失敗は、停止中に描画要求そのものが出ていないため当てはまらない。
 
 ## 修正方法・回避策の切り分け
@@ -183,8 +183,8 @@ Hyprland 0.57.2 は、`xdg_wm_base` v6 以上で結合したネイティブ Wayl
 | Hyprland（根本修正） | 表示中・フォーカス中・描画中のウィンドウに `suspended` を残さない。ワークスペースの可視性やモニターの現在のワークスペースを変える全経路と、フォーカスの変更の後に `updateSuspendedStates()` を一度だけ遅延実行する。送信は PR #14227 で一つの `configure` にまとまるため、負荷は小さい | 推奨。上流への報告には、Qt の状態出力と Hyprland のログをそろえた記録が必要 |
 | Qt Wayland（堅牢化の提案） | `suspended` の間もフレームコールバックを一つだけ張り、`done` が返ったら次の `configure` まで露出として扱う。本当に隠れているなら `done` は返らず、追加の描画はない | 提案段階。今回は停止直前に `done` が返ったが、停止中も返り続けるかと、非表示のサーフェスに返さないかは未確認 |
 | Qt Wayland（軽量案） | `activated` を `suspended` より優先する | 今回の停止のうち、フォーカスがない区間（38.793〜42.872 など）は救えない |
-| Swiftify の製品コード | 根本修正はない。タイマーや定期的な更新は方針で除外し、Qt Quick は未露出の間の更新要求を描画しないため効果もない。hide と再表示による再マップ、`QQuickRenderControl` への置き換え、修正した QtWaylandClient の同梱（CachyOS はシステムの Qt を使う）、ネイティブインターフェースでのフレームコールバックの操作、`LD_PRELOAD` やプロキシで `xdg_wm_base` を v5 に制限する方法も採らない | 変更しない。必要になれば、`visible` かつ `active` で `exposed=false` が続く矛盾を診断ログに書く処理だけを検討する（未実装） |
-| Qt の公開 API | 該当なし。`suspended` を無視する設定や、xdg-shell の版を制限する設定もない | — |
+| Swiftify の製品コード | タイマーや定期的な更新は方針で除外し、Qt Quick は未露出の間の更新要求を描画しないため効果もない。アプリ側の回避策は[Swiftify 側の回避策の候補](#swiftify-側の回避策の候補)で再検討した | 未実装。`configure` の状態配列から `suspended` を除く案が最有力で、承認と実機確認が要る |
+| Qt の公開 API | 該当なし。`suspended` を無視する設定や、xdg-shell の版を制限する設定もない（[追加調査](#qt-の環境変数公開-api設定6121)） | — |
 | 既存の環境変数・設定 | `QT_QPA_PLATFORM=xcb`（XWayland）は `suspended` を受けないため避けられるが、恒久策から除外する。`QT_WAYLAND_FRAME_CALLBACK_TIMEOUT`、`QSG_RENDER_LOOP=basic`、`QT_QUICK_BACKEND=software` は、どれも同じ expose の判定を通るため効果は見込めない（未実測）。Hyprland に `suspended` を止める設定はなく、`renderunfocused` は描画頻度にだけ関わる | 暫定の回避は、別のワークスペースへ切り替えて戻す操作 |
 
 ## 未確認事項
@@ -192,10 +192,10 @@ Hyprland 0.57.2 は、`xdg_wm_base` v6 以上で結合したネイティブ Wayl
 - 状態配列の中身を直接は読んでいない。`qt.qpa.wayland` を有効にすれば、Qt の出力で確認できる。
 - Hyprland のどの経路で `suspended` が残るか。実際の移動操作（キーバインド、ディスパッチャー、追従の有無）。
 - 移動のたびに起きるか、条件付きか。22:13 の試行では、直前の移動は 0.39 秒で復帰した。
-- Hyprland の 0.57.2 より新しい版で直っているか。
+- Hyprland の 0.57.2 より新しい版で直っているか。2026-12-04 の main のソースでは再計算の箇所に変化がない（[追加調査](#hyprland-main-の状況)）。実機では試していない。
 - Firefox が実際に v6 で結合しているか、止まらない理由がどの経路か。
 - ChatGPT デスクトップの導入形態（Electron の版、Wayland か XWayland か）。
-- Hyprland が、表示中で `suspended` のサーフェスにフレームコールバックを返し続けるか。非表示のサーフェスには返さないか。Qt の堅牢化案の前提になる。
+- Hyprland が、表示中で `suspended` のサーフェスにフレームコールバックを返し続けるか。非表示のサーフェスには返さないか。ソースからの条件は[追加調査](#suspended-中にフレームコールバックが返る条件)に記した。停止中の実測はない。
 - Kitty の停止を、この端末のログで確認していない。
 - 22:11 の試行の停止が `suspended` によるものか。
 
@@ -232,3 +232,133 @@ rg 'suspended|xdg_toplevel#[0-9]+\.configure|frame callback|swiftify\.render\.tr
 - `suspended false` なのに `exposed=false` が続けば、Qt 側の別の経路を疑う。タイムアウトの記録の有無を確認する。
 - 余裕があれば、追従する移動と `movetoworkspacesilent` の後に切り替える移動を比べる。Kitty を `WAYLAND_DEBUG=1` で起動して同じ移動を行い、状態配列の並びを比べる。
 - ログを共有する場合は、ローカル環境と入出力に由来する識別情報を確認する。
+
+## 追加調査（2026-12-04）
+
+Swiftify 側の回避策、Qt と他の実装の復旧方法、Hyprland の未対応の経路を、根本修正と並行して調べた。製品コードは変更していない。
+
+### 確度の区別
+
+状態配列の中身を直接読むまでは、次のとおり区別する。
+
+| 区分 | 内容 | 根拠 |
+| --- | --- | --- |
+| 確定 | 停止中の 16.05 秒、Qt は `visible=true` のまま `exposed=false` で、`frame` と `attach` を送らなかった | Wayland と描画トレースのログ |
+| 確定 | 停止中にフレームコールバックのタイムアウトは起きていない | `qt.qpa.wayland.backingstore` を有効にした記録で該当 0 件 |
+| 確定 | Qt 6.12.1 で、表示済み・設定済みのトップレベルが `exposed=false` になる経路は、`suspended` とタイムアウトの二つだけ | [calculateExposure](https://github.com/qt/qtbase/blob/v6.12.1/src/plugins/platforms/wayland/qwaylandwindow.cpp#L1605-L1620) · [isExposed](https://github.com/qt/qtbase/blob/v6.12.1/src/plugins/platforms/wayland/plugins/shellintegration/xdg-shell/qwaylandxdgshell.cpp#L424-L437) |
+| 確定 | 停止直前、`suspended` を含むとみられる `configure` の後に描いたフレームのコールバックは 6 ms 後に返った | Wayland のログ |
+| 推定（消去法） | 停止中の `configure` に `suspended` が含まれていた | 上の三つと配列の長さ |
+| 推定 | `activated` と `suspended` が同時に届いていた | `array[28]` の長さと `active=true` |
+| 未確認 | Hyprland のどの処理で `suspended` が残ったか | Hyprland のログが必要 |
+
+### Qt の環境変数・公開 API・設定（6.12.1）
+
+いずれも `suspended` による停止を避けられない。
+
+| 手段 | 結果 | 根拠 |
+| --- | --- | --- |
+| `QT_WAYLAND_FRAME_CALLBACK_TIMEOUT` | タイムアウトの時間だけを変える。`suspended` の判定は別の条件 | [calculateExposure](https://github.com/qt/qtbase/blob/v6.12.1/src/plugins/platforms/wayland/qwaylandwindow.cpp#L1605-L1620) |
+| `QT_WAYLAND_DISABLED_INTERFACES` | インターフェース名でしか無効にできず、版は制限できない。`xdg_wm_base` を無効にすると xdg-shell 自体が使えず、Hyprland では窓を出せない | [qwaylanddisplay.cpp](https://github.com/qt/qtbase/blob/v6.12.1/src/plugins/platforms/wayland/qwaylanddisplay.cpp#L674-L677) |
+| `QT_WAYLAND_SHELL_INTEGRATION` | シェル統合のプラグインを選ぶ。同梱は xdg-shell、wl-shell、ivi-shell、qt-shell、fullscreen-shell-v1 で、Hyprland で使えるのは xdg-shell だけ。`QT_PLUGIN_PATH` の独自プラグインも選べる（下の候補 C） | [qwaylandintegration.cpp](https://github.com/qt/qtbase/blob/v6.12.1/src/plugins/platforms/wayland/qwaylandintegration.cpp#L433-L451) |
+| `QSG_RENDER_LOOP=basic` | `isRenderable()` が露出を要求する | [isRenderable](https://github.com/qt/qtdeclarative/blob/v6.12.1/src/quick/items/qquickwindow.cpp#L2088-L2092) · [basic の露出処理](https://github.com/qt/qtdeclarative/blob/v6.12.1/src/quick/scenegraph/qsgrenderloop.cpp#L784-L799) |
+| `QT_QUICK_BACKEND=software` | 描画前に `isExposed()` を確かめる | [software の描画](https://github.com/qt/qtdeclarative/blob/v6.12.1/src/quick/scenegraph/adaptations/software/qsgsoftwarerenderloop.cpp#L198) |
+| `QWindow::requestUpdate()`、`QQuickWindow::update()` | どの描画ループも未露出のウィンドウを描かない | 上の各ループ |
+| expose イベントの注入（非公開の QPA） | イベントの露出値はプラットフォームウィンドウの `isExposed()` から取られるため、注入しても未露出のまま | [ExposeEvent](https://github.com/qt/qtbase/blob/v6.12.1/src/gui/kernel/qwindowsysteminterface.cpp#L315-L320) |
+| ネイティブリソース（`surface`、`xdg_toplevel`） | 要求は送れるが、Qt が登録したイベント処理は差し替えられない。libwayland は登録済みのリスナーの再設定を拒否する | [xdg_toplevel の取得](https://github.com/qt/qtbase/blob/v6.12.1/src/plugins/platforms/wayland/plugins/shellintegration/xdg-shell/qwaylandxdgshell.cpp#L510-L512) · [wl_proxy_add_listener](https://gitlab.freedesktop.org/wayland/wayland/-/blob/1.26.0/src/wayland-client.c#L655-L667) |
+
+### Qt Quick 以外の Qt アプリ
+
+- Qt Widgets の shm バックストアは、未露出の間も再描画するが `safeCommit()` がコミットしない。画面は同じように止まり、露出が戻ると反映される。 [safeCommit](https://github.com/qt/qtbase/blob/v6.12.1/src/plugins/platforms/wayland/qwaylandwindow.cpp#L793-L800)
+- Qt アプリに固有の Hyprland での報告と、Qt 側の解決事例は見つからなかった。[QTBUG-109775](https://qt-project.atlassian.net/browse/QTBUG-109775)（Qt 6.4 の WebEngine が sway で止まる）は Mesa 22.3.5 で直った別の原因。
+
+### 他の実装から応用できる復旧方法
+
+| 実装 | 方法 | 応用 |
+| --- | --- | --- |
+| GTK4 | 描画の間引きはフレームコールバックだけで行い、待っている間は更新を凍結する。`suspended` はプロパティとして公開するだけ | Qt が `suspended` を使わなければ、同じくフレームコールバックで止まり、再開する |
+| Firefox | フレームコールバックが一定時間（`layout.throttled_frame_rate` から決まる間隔）来なければ隠れたと判断し、届けば `VISIBLE` に戻す | フレームコールバックの到着を、表示されている根拠として扱う |
+| Chromium | 既定の経路では `suspended` で止めない。外部 BeginFrame（既定で無効）は `suspended` で止まり、復旧タイマーも止める | `suspended` 単独では描画を止めない |
+| Resources | 起動オプションで、`suspended` による更新停止を無効にする | 省電力を失うため採らない |
+
+[GTK4 のフレーム処理](https://gitlab.gnome.org/GNOME/gtk/-/blob/4.24.2/gdk/wayland/gdksurface-wayland.c#L270-L290) · [GTK4 の凍結](https://gitlab.gnome.org/GNOME/gtk/-/blob/4.24.2/gdk/wayland/gdksurface-wayland.c#L445-L465) · [Firefox の判定](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_161_0_1_RELEASE/widget/gtk/WaylandVsyncSource.cpp#L211-L289) · [Chromium の復旧タイマー](https://github.com/chromium/chromium/blob/158.0.8127.89/ui/ozone/platform/wayland/host/begin_frame_source_wayland.cc#L265-L284)
+
+Firefox が今回止まらない理由は、この判定によるという説明が最も有力（推定）。
+
+### Hyprland の過去の修正が対応していない経路
+
+過去の修正が扱った経路は次のとおり。
+
+| 修正 | 版 | 対応した経路 |
+| --- | --- | --- |
+| [f9c13b6](https://github.com/hyprwm/Hyprland/commit/f9c13b614c780c45933440ddecaaa57cc5f1cc12) | v0.34.0 | 判定を描画の条件からワークスペースの可視性に変えた（discussion #14224 の説明による） |
+| [f687105](https://github.com/hyprwm/Hyprland/commit/f687105eff61aebff34669852e7153584286a357) | v0.41.1 | ワークスペースを別のモニターへ移したとき |
+| [5afc4dc](https://github.com/hyprwm/Hyprland/commit/5afc4dc42e2409da62b7bcdf0ead90329e8d7a92) | v0.43.0 | `moveWindowToWorkspace()` でウィンドウを移したとき |
+| [450d8a0](https://github.com/hyprwm/Hyprland/commit/450d8a0bf703f3ec460d367f38d61b5966daf8fe) | v0.55.0 | 状態の送信をまとめ、途中の状態を送らない。再計算の箇所は増やしていない |
+
+0.57.2 と main のソースで、次の経路は再計算しない。
+
+1. **フォーカスの変更。** `rawWindowFocus()` は `suspended` を見直さない。今回の停止中にフォーカスの出入りが 3 回あったが、解除されなかった（ログ）。 [FocusState](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/desktop/state/FocusState.cpp#L98)
+2. **レイアウト経由の移動。** 方向キーでのモニター間の移動、ドラッグ、グループ操作、ピン留めの解除は、`assignToSpace()` から `CWindow::moveToWorkspace()` を直接呼ぶ。discussion #15953 の報告者は、`Super+Shift+矢印` での移動では解除されず、`Super+Shift+数字` では解除されたと書いている。 [assignToSpace](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/layout/target/WindowTarget.cpp#L260-L280) · [dwindle の移動](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/layout/algorithm/tiled/dwindle/DwindleAlgorithm.cpp#L592-L597)
+3. **モニターの再接続。** 0.56.2 の `setupDefaultWS()` は、ワークスペースを表示にした後で再計算しない。続く `changeWorkspace()` は早期に戻る。報告者のパッチ（再計算を 1 行足す）で 2 回とも直ったと報告されている。main ではこの処理が書き換えられた。 [discussion #15953](https://github.com/hyprwm/Hyprland/discussions/15953)
+4. **`activateWorkspace()`。** `changeWorkspace()` の後で `setVisible(true)` を設定する。`changeWorkspace()` が早期に戻った場合は、3 と同じ形になる（静的な推定）。
+5. **描画の条件とのずれ。** ワークスペースのアニメーション中、スワイプのプレビュー、ピン留め、移動のアニメーションでは描画するが、`suspended` の判定はこれらを見ない。いずれも一時的。 [描画の判定](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/render/Renderer.cpp#L234-L262)
+
+今回は単一モニターのため 2〜4 は当てはまりにくい。ログでは、ポインターが約 30 ms 後にウィンドウ中央（476, 574）へ入り直している。これは追従する移動の最後の `warpCursor()` と合う。ただし、その 30 ms 前に別の処理で `suspended` が付いており、どの操作の組み合わせかは未特定。 [移動の最後のカーソル移動](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/config/shared/actions/ConfigActions.cpp#L432-L436)
+
+### Hyprland main の状況
+
+2026-12-04 時点の main（[c67d43f](https://github.com/hyprwm/Hyprland/tree/c67d43fcccce7b6dfdbbcf8b2c9e5826ef3c6a43)）では、`updateSuspendedStates()` の呼び出し箇所と `suspended` の送信処理は 0.57.2 と同じで、行番号だけが違う。v0.57.2 に含まれない main の 392 コミットには、ジオメトリのトランザクションなどの変更があるが、`suspended` の再計算は増えていない。discussion #15953 は未解決で、対応する PR は見つからなかった。main で直っている根拠はない（ソースのみ。実機では試していない）。
+
+### suspended 中にフレームコールバックが返る条件
+
+Hyprland 0.57.2 は、`suspended` の有無ではなく、描画とワークスペースの可視性でフレームコールバックを返す。
+
+- ウィンドウを描画したとき（提示時に返す）。描画するのは、ワークスペースが表示中、ピン留め、ワークスペースのアニメーション中、スワイプのプレビュー中、移動のアニメーション中のいずれか。 [提示時の処理](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/render/pass/SurfacePassElement.cpp#L184) · [frame の送信](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/protocols/core/Compositor.cpp#L413-L422)
+- 損傷のない描画や、描画を予定していない提示の後には、モニターの現在のワークスペースと特殊ワークスペースのビュー全てに返す。 [損傷がない場合](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/render/Renderer.cpp#L2451-L2456) · [提示後](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/output/Monitor.cpp#L199-L210)
+- コールバックを待つコミットは、ウィンドウのワークスペースが表示中のときだけ次の描画を予定させる。 [コミット時](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/desktop/view/window/Window.cpp#L1788-L1805) · [描画の予定](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/render/Renderer.cpp#L2998-L3007)
+- `render_unfocused` のウィンドウは、描画されていなければ `misc:render_unfocused_fps`（既定 15）の間隔で受け取る。 [render_unfocused](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/render/Renderer.cpp#L188-L205)
+
+このため、表示中のワークスペースにあるのに `suspended` が付いた状態では、フレームの要求に次の描画で `done` が返る（ソースからの推定）。今回のログの 6 ms と、discussion #15953 の報告（ghostty は `suspended` のまま要求した全てのコールバックを受け取った）がこれと合う。本当に隠れている場合は、上の例外を除いて返らない。Smithay を使う COSMIC と niri は、隠れたウィンドウにも約 1 秒ごとに返していたと報告されている（[Smithay #2138](https://github.com/Smithay/smithay/issues/2138)、2026-08 にクローズ）。
+
+### Qt 側の低負荷な復旧案と副作用
+
+上流の Qt への提案候補。
+
+| 案 | 内容 | 負荷 | 副作用 |
+| --- | --- | --- | --- |
+| Q1 フレームコールバックで確かめる | `suspended` の間も ack のコミットに `frame` を一つ付け、`done` が返れば次の `configure` まで露出として扱う | 本当に隠れていれば `done` は来ず、追加の描画はない | 隠れた窓にも返すコンポジターでは、その間隔で描く |
+| Q2 `activated` を優先 | `activated` があれば `suspended` を無視する | なし | フォーカスのない表示中の区間（今回の 38.793〜42.872 など）は救えない。ほかのコンポジターでの正当な組み合わせの有無は未確認で、その場合もタイムアウトの 100 ms で止まる |
+| Q3 `suspended` を使わない | Qt 6.6 以前の動きに戻し、タイムアウトだけで止める | 隠れた直後に最大で 1 フレームと 100 ms | 隠れた窓にも返すコンポジターでは描き続ける |
+
+Q1 が最も精確で、提案の第一候補。
+
+### Swiftify 側の回避策の候補
+
+最有力は A。
+
+**A. `xdg_toplevel.configure` の状態配列から `suspended` を除く（プロセス内のシンボル差し替え）**
+
+- 仕組み: Swiftify の実行ファイルが `wl_proxy_add_listener` を定義して公開すると、Qt の xdg-shell プラグインからの呼び出しはそちらに解決される。この端末の `libxdg-shell.so`（qt6-base 6.12.1）は、この関数を未定義シンボルとして参照している（確認済み）。`xdg_toplevel` のリスナーだけを包み、`configure` の配列から `suspended` を除いて Qt に渡す。ほかのイベントとオブジェクトは、そのまま本来の関数に渡す。
+- 効果（推定）: Qt は `suspended` を受け取らず、Qt 6.6 以前や Sway と同じく、フレームコールバックで止まって再開する。矛盾した状態では Hyprland がフレームコールバックを返すため、描画が続く。本当に隠れた場合はコールバックが来ず、100 ms のタイムアウトで未露出になる。表示に戻ると、残っていたコールバックの `done` で再開する。クラウドの Sway 試験で観測した経路と同じ。
+- 負荷: 隠れた直後に最大で 1 フレームと 100 ms のタイマー。常時の再描画やアプリ側のタイマーはない。非表示時の描画停止は、フレームコールバックの経路で保たれる。
+- 範囲: Hyprland（`HYPRLAND_INSTANCE_SIGNATURE` がある場合）に限り、環境変数で無効にできるようにする。隠れた窓にもフレームコールバックを返すコンポジターでは使わない。
+- 依存: libwayland の安定した ABI と xdg-shell のイベントの形だけ。Qt の非公開 API や版には依存しない。Qt がリスナーの登録方法を変えた場合は、差し替えが効かなくなり、今と同じ動作に戻る。
+- 危険: シンボルの差し替えは一般的な手法ではなく、レビューと保守の負担がある。リンク時にシンボルの公開（`--export-dynamic-symbol`）が要る。同じプロセスで xdg_toplevel を作るほかのライブラリにも効く。Qt 6.12.1 より前はタイムアウト経路に QTBUG-149232 の不具合がある。
+- 判定: 製品コードと前提を変える変更のため、承認を得てから試作し、Hyprland の実機で確かめる。
+
+**ほかの候補**
+
+| 候補 | 内容 | 評価 |
+| --- | --- | --- |
+| B 矛盾を検出して作り直す | `WindowActivate` やポインター入力を受けたのに `isExposed()` が false のとき、`hide()` と `show()` で新しいトップレベルを作る。Qt 6.12.1 は hide でシェルの役割を破棄する | 公開 API だけで、イベント駆動。Hyprland では新しいウィンドウとして配置し直され、タイルの位置、開くアニメーション、フォーカスが変わる。手動の復旧操作としてなら検討できる |
+| C 独自のシェル統合プラグイン | xdg-shell プラグインを複製して `isExposed()` を直し、`QT_WAYLAND_SHELL_INTEGRATION` で選ぶ | Qt の判定を直接直せるが、Qt の非公開 API に依存し、Qt の更新ごとに再ビルドと追従が要る。CachyOS のシステム Qt の更新で壊れる |
+| D `QQuickRenderControl` | 露出に関係なく自前で描画して提示する | 公開 API だが、UI 全体の描画経路を作り直す規模。隠れた時の停止も自前で作る必要がある |
+| E Hyprland の IPC | 特殊ワークスペースの切り替えなどで再計算を起こす | 画面がちらつく。同じモニターへのワークスペース移動などの無害な操作は早期に戻るため、目に見えない再計算の起こし方はない |
+| F XWayland で起動 | `suspended` を受けない | 恒久策から除外 |
+
+### 追加の実機確認
+
+上の「最小限の実機検証」に次を加える。どれも GUI の操作はユーザーが行う。
+
+- GTK4 のアプリ（Mission Center など）を `GDK_DEBUG=events` で起動し、同じ移動を行う。GTK4 は `configure` の状態を名前で出し（`suspended` を含む）、フレームコールバックごとに `frame` を出す。状態配列の中身と、`suspended` の間もフレームコールバックが返るかを、Swiftify を使わずに直接確かめられる。discussion #14224 では Arch の配布版でこの出力を得ている。 [GTK4 の出力](https://gitlab.gnome.org/GNOME/gtk/-/blob/4.24.2/gdk/wayland/gdktoplevel-wayland.c#L695-L702)
+- 候補 A を試作する場合は、同じ移動の前後で、Qt のログに `Didn't receive frame callback in time` と、その後の再開が出ることを確かめる。隠れている間の CPU と GPU の使用率を、候補 A の有無で比べる。
