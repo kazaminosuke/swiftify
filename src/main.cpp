@@ -51,6 +51,9 @@
 #if defined(SWIFTIFY_DESKTOP_INTEGRATION) && defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
 #include "system/linux/AudioDeviceMonitor.h"
 #endif
+#if defined(SWIFTIFY_DESKTOP_INTEGRATION) && defined(Q_OS_LINUX)
+#include "system/linux/WaylandSuspendedState.h"
+#endif
 #ifdef Q_OS_LINUX
 #include "render/WindowRenderTrace.h"
 #endif
@@ -260,6 +263,9 @@ int main(int argc, char *argv[])
 #ifdef Q_OS_LINUX
     setupAudioEnvironment();
 #endif
+#if defined(SWIFTIFY_DESKTOP_INTEGRATION) && defined(Q_OS_LINUX)
+    wayland::reportSuspendedSetting();
+#endif
     tuneSceneGraph();
     QGuiApplication::setApplicationName(QStringLiteral("Swiftify"));
     QGuiApplication::setApplicationVersion(QStringLiteral(SWIFTIFY_VERSION));
@@ -428,6 +434,11 @@ int main(int argc, char *argv[])
             }
         });
     }
+#endif
+#if defined(SWIFTIFY_DESKTOP_INTEGRATION) && defined(Q_OS_LINUX)
+    QObject::connect(&engine, &QQmlApplicationEngine::objectCreated, &engine, [](QObject *object) {
+        wayland::watchSuspendedHook(qobject_cast<QQuickWindow *>(object));
+    });
 #endif
 #ifdef Q_OS_WIN
     WindowsIntegration windowsIntegration(&player, &theme);

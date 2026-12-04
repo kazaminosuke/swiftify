@@ -48,6 +48,10 @@ if(SWIFTIFY_SOLOIST)
     swiftify_test(tst_soloist FakeCore.h)
 endif()
 swiftify_test(tst_stats FakeCore.h StatsFixtures.h)
+if(SWIFTIFY_DESKTOP_INTEGRATION)
+    swiftify_test(tst_waylandsuspended)
+    target_include_directories(tst_waylandsuspended PRIVATE ${WAYLAND_CLIENT_INCLUDE_DIRS})
+endif()
 # frames are read back through qrhi, which is only offered as a private api
 # only this test binary, which is rebuilt with qt anyway
 set(QT_NO_PRIVATE_MODULE_WARNING ON)
