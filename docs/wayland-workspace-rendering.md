@@ -6,6 +6,8 @@ CachyOS の Hyprland で Swiftify 自体を別ワークスペースへ移すと�
 
 2026-12-04 の報告では、同じ移動で Kitty にも同様の停止が起きる。ChatGPT のデスクトップアプリ、Mission Center、Firefox では起きない。[アプリ別の実装比較](#アプリ別の実装比較)のとおり、ネイティブ Wayland のクライアントが Hyprland から受け取る状態は同じで、受け取った後の反応が異なる。
 
+同日の追加報告で、ショートカットキーでの移動では起きず、Super キーとマウスでウィンドウを掴んだままスクロールでワークスペースを切り替えたときに起きると分かった。Hyprland のドラッグ経路で `suspended` が再計算されない箇所をソースで特定し、修正差分と回帰テストを用意した（[ドラッグ経路での再計算漏れ](#hyprland-のドラッグ経路での再計算漏れ)）。
+
 前回の約455〜460 msはフォーカスを持たないウィンドウに対するタイル拡大時の記録で、旧版と当時の修正版の両方で観測された。今回報告された持続的な表示異常の箇所は、下の手順で入力イベントからコンポジターの提示までを突き合わせて確認する。 [前回の監査](history/audits/2026-12-02.md)
 
 ## ソースから確認した描画経路
@@ -171,7 +173,7 @@ Hyprland 0.57.2 は、`xdg_wm_base` v6 以上で結合したネイティブ Wayl
 
 ## 原因候補と根拠
 
-1. **Hyprland が表示中のウィンドウに `suspended` を残す（有力。経路は未特定）。** 根拠は、`activated` と `suspended` の同時送信（配列の長さからの推定）、`suspended` の送信後もフレームコールバックが返ったこと、ワークスペースの切り替えでだけ解除されたこと、再計算が決まった時点でしか行われないこと、同型の不具合が過去に繰り返し修正されてきたこと。候補の経路は二つ。(a) モニターの現在のワークスペースが先に更新され、`changeWorkspace()` が早期に戻り、`setVisible(true)` だけが走る。(b) 移動後のフォーカスの復帰やポインターの移動で表示が変わるが、再計算が走らない。どちらも Hyprland のログで確かめる必要がある。
+1. **Hyprland が表示中のウィンドウに `suspended` を残す（有力。ドラッグ経路の再計算漏れをソースで特定。[詳細](#hyprland-のドラッグ経路での再計算漏れ)）。** 根拠は、`activated` と `suspended` の同時送信（配列の長さからの推定）、`suspended` の送信後もフレームコールバックが返ったこと、ワークスペースの切り替えでだけ解除されたこと、再計算が決まった時点でしか行われないこと、同型の不具合が過去に繰り返し修正されてきたこと。候補の経路は二つ。(a) モニターの現在のワークスペースが先に更新され、`changeWorkspace()` が早期に戻り、`setVisible(true)` だけが走る。(b) 移動後のフォーカスの復帰やポインターの移動で表示が変わるが、再計算が走らない。どちらも Hyprland のログで確かめる必要がある。その後、操作による違いの報告から、ドラッグ中にワークスペースを切り替え、次のポインター移動で所属が変わる経路と特定した。(b) のうち、ポインターの移動で所属が変わる形にあたる。
 2. **Qt が矛盾した状態でも `suspended` に従い、自力で戻らない（Qt の挙動はソースで確認。今回 Qt が `suspended` を受けたことは推定）。** プロトコルの意味（通常は再描画されない）どおりの実装だが、`activated` や実際の描画と食い違う状態への備えがない。Kitty も同じ。
 3. **停止が「崩れた表示」に見える仕組み（ログで確認）。** 未露出の間も ack とビューポートの更新が続き、古いバッファが新しい寸法に伸縮される。
 4. **除外したもの。** フレームコールバックのタイムアウト（QTBUG-149232 の型）はログで 0 件。Swiftify の `releaseResources()` と `d056168` のレイアウト修正は前回と今回で除外。GPU ドライバーや Mesa の描画失敗は、停止中に描画要求そのものが出ていないため当てはまらない。
@@ -180,17 +182,17 @@ Hyprland 0.57.2 は、`xdg_wm_base` v6 以上で結合したネイティブ Wayl
 
 | 区分 | 方法 | 評価 |
 | --- | --- | --- |
-| Hyprland（根本修正） | 表示中・フォーカス中・描画中のウィンドウに `suspended` を残さない。ワークスペースの可視性やモニターの現在のワークスペースを変える全経路と、フォーカスの変更の後に `updateSuspendedStates()` を一度だけ遅延実行する。送信は PR #14227 で一つの `configure` にまとまるため、負荷は小さい | 推奨。上流への報告には、Qt の状態出力と Hyprland のログをそろえた記録が必要 |
+| Hyprland（根本修正） | 表示中・フォーカス中・描画中のウィンドウに `suspended` を残さない。ワークスペースの可視性やモニターの現在のワークスペースを変える全経路と、フォーカスの変更の後に `updateSuspendedStates()` を一度だけ遅延実行する。送信は PR #14227 で一つの `configure` にまとまるため、負荷は小さい | 推奨。ドラッグ経路については、`CWindow::moveToWorkspace()` で再計算する 1 行の差分と回帰テストを用意した（[詳細](#hyprland-のドラッグ経路での再計算漏れ)）。上流への投稿は未実施 |
 | Qt Wayland（堅牢化の提案） | `suspended` の間もフレームコールバックを一つだけ張り、`done` が返ったら次の `configure` まで露出として扱う。本当に隠れているなら `done` は返らず、追加の描画はない | 提案段階。今回は停止直前に `done` が返ったが、停止中も返り続けるかと、非表示のサーフェスに返さないかは未確認 |
 | Qt Wayland（軽量案） | `activated` を `suspended` より優先する | 今回の停止のうち、フォーカスがない区間（38.793〜42.872 など）は救えない |
-| Swiftify の製品コード | タイマーや定期的な更新は方針で除外し、Qt Quick は未露出の間の更新要求を描画しないため効果もない。アプリ側の回避策は[Swiftify 側の回避策の候補](#swiftify-側の回避策の候補)で再検討した | 未実装。`configure` の状態配列から `suspended` を除く案が最有力で、承認と実機確認が要る |
+| Swiftify の製品コード | タイマーや定期的な更新は方針で除外し、Qt Quick は未露出の間の更新要求を描画しないため効果もない。アプリ側の回避策は[Swiftify 側の回避策の候補](#swiftify-側の回避策の候補)で再検討した | 既定で無効の試作を作り、上流の修正を優先して中断した（未コミット）。採否は上流の状況を見て判断する |
 | Qt の公開 API | 該当なし。`suspended` を無視する設定や、xdg-shell の版を制限する設定もない（[追加調査](#qt-の環境変数公開-api設定6121)） | — |
 | 既存の環境変数・設定 | `QT_QPA_PLATFORM=xcb`（XWayland）は `suspended` を受けないため避けられるが、恒久策から除外する。`QT_WAYLAND_FRAME_CALLBACK_TIMEOUT`、`QSG_RENDER_LOOP=basic`、`QT_QUICK_BACKEND=software` は、どれも同じ expose の判定を通るため効果は見込めない（未実測）。Hyprland に `suspended` を止める設定はなく、`renderunfocused` は描画頻度にだけ関わる | 暫定の回避は、別のワークスペースへ切り替えて戻す操作 |
 
 ## 未確認事項
 
 - 状態配列の中身を直接は読んでいない。`qt.qpa.wayland` を有効にすれば、Qt の出力で確認できる。
-- Hyprland のどの経路で `suspended` が残るか。実際の移動操作（キーバインド、ディスパッチャー、追従の有無）。
+- 実機の停止が、ソースで特定したドラッグ経路によるものか。修正版の Hyprland での確認と hyprtester の実行は未実施（[詳細](#hyprland-のドラッグ経路での再計算漏れ)）。
 - 移動のたびに起きるか、条件付きか。22:13 の試行では、直前の移動は 0.39 秒で復帰した。
 - Hyprland の 0.57.2 より新しい版で直っているか。2026-12-04 の main のソースでは再計算の箇所に変化がない（[追加調査](#hyprland-main-の状況)）。実機では試していない。
 - Firefox が実際に v6 で結合しているか、止まらない理由がどの経路か。
@@ -249,7 +251,7 @@ Swiftify 側の回避策、Qt と他の実装の復旧方法、Hyprland の未�
 | 確定 | 停止直前、`suspended` を含むとみられる `configure` の後に描いたフレームのコールバックは 6 ms 後に返った | Wayland のログ |
 | 推定（消去法） | 停止中の `configure` に `suspended` が含まれていた | 上の三つと配列の長さ |
 | 推定 | `activated` と `suspended` が同時に届いていた | `array[28]` の長さと `active=true` |
-| 未確認 | Hyprland のどの処理で `suspended` が残ったか | Hyprland のログが必要 |
+| 推定（ソースで特定） | ドラッグ中の切り替えの後、次のポインター移動で所属が変わり、再計算されずに `suspended` が残った | [ドラッグ経路](#hyprland-のドラッグ経路での再計算漏れ)。実機での確認は未実施 |
 
 ### Qt の環境変数・公開 API・設定（6.12.1）
 
@@ -303,7 +305,7 @@ Firefox が今回止まらない理由は、この判定によるという説明
 4. **`activateWorkspace()`。** `changeWorkspace()` の後で `setVisible(true)` を設定する。`changeWorkspace()` が早期に戻った場合は、3 と同じ形になる（静的な推定）。
 5. **描画の条件とのずれ。** ワークスペースのアニメーション中、スワイプのプレビュー、ピン留め、移動のアニメーションでは描画するが、`suspended` の判定はこれらを見ない。いずれも一時的。 [描画の判定](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/render/Renderer.cpp#L234-L262)
 
-今回は単一モニターのため 2〜4 は当てはまりにくい。ログでは、ポインターが約 30 ms 後にウィンドウ中央（476, 574）へ入り直している。これは追従する移動の最後の `warpCursor()` と合う。ただし、その 30 ms 前に別の処理で `suspended` が付いており、どの操作の組み合わせかは未特定。 [移動の最後のカーソル移動](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/config/shared/actions/ConfigActions.cpp#L432-L436)
+今回は単一モニターのため 2〜4 は当てはまりにくい。ログでは、ポインターが約 30 ms 後にウィンドウ中央（476, 574）へ入り直している。これは追従する移動の最後の `warpCursor()` と合う。ただし、その 30 ms 前に別の処理で `suspended` が付いていた。その後、停止はドラッグ中のスクロールでの切り替えで起きると分かり、2 のドラッグの経路と特定した。この記録の試行で使った操作は控えていないため、ログとの対応は推定（[詳細](#hyprland-のドラッグ経路での再計算漏れ)）。 [移動の最後のカーソル移動](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/config/shared/actions/ConfigActions.cpp#L432-L436)
 
 ### Hyprland main の状況
 
@@ -334,7 +336,7 @@ Q1 が最も精確で、提案の第一候補。
 
 ### Swiftify 側の回避策の候補
 
-最有力は A。
+最有力は A。既定で無効の試作を作り、上流での修正を優先して中断した（[試作の状況](#swiftify-側の試作中断中)）。
 
 **A. `xdg_toplevel.configure` の状態配列から `suspended` を除く（プロセス内のシンボル差し替え）**
 
@@ -362,3 +364,113 @@ Q1 が最も精確で、提案の第一候補。
 
 - GTK4 のアプリ（Mission Center など）を `GDK_DEBUG=events` で起動し、同じ移動を行う。GTK4 は `configure` の状態を名前で出し（`suspended` を含む）、フレームコールバックごとに `frame` を出す。状態配列の中身と、`suspended` の間もフレームコールバックが返るかを、Swiftify を使わずに直接確かめられる。discussion #14224 では Arch の配布版でこの出力を得ている。 [GTK4 の出力](https://gitlab.gnome.org/GNOME/gtk/-/blob/4.24.2/gdk/wayland/gdktoplevel-wayland.c#L695-L702)
 - 候補 A を試作する場合は、同じ移動の前後で、Qt のログに `Didn't receive frame callback in time` と、その後の再開が出ることを確かめる。隠れている間の CPU と GPU の使用率を、候補 A の有無で比べる。
+
+## Hyprland のドラッグ経路での再計算漏れ
+
+2026-12-04 の実機の報告で、操作による違いが分かった。ショートカットキーで別のワークスペースへ移すと正常に表示される。Super キーとマウスでウィンドウを掴んだまま、スクロールに割り当てたワークスペースの切り替えで移すと、描画が止まる。この違いを手がかりに、Hyprland のソースで原因箇所を特定し、修正差分と回帰テストを用意した。上流には投稿していない。修正版はシステムに導入していない。
+
+### ドラッグ中の処理の順序
+
+v0.57.2 と main（c67d43f）のソースで確認した。どちらも順序は同じ。
+
+| 段階 | 処理 | `suspended` |
+| --- | --- | --- |
+| 1. ドラッグ開始 | `dragBegin()` | 再計算しない |
+| 2. スクロールで切り替え | スクロールのバインドを処理する `onAxisEvent()` は、ドラッグを終えない。キーとボタンの処理は、先に `endDragTarget()` でドラッグを終える。`Actions::changeWorkspace()` が `CMonitor::changeWorkspace(ws, false, true)` を呼ぶ。この関数は旧ワークスペースを非表示に、新しいワークスペースを表示にして、最後に `updateSuspendedStates()` を呼ぶ。掴んでいるウィンドウはまだ旧ワークスペースに属するため、ここで `suspended` が付く。第 3 引数が `true` なので、関数の中でポインターの移動は模擬されない | 付く（この時点では正しい） |
+| 3. 次のポインター移動 | `CDragStateController::mouseMove()` が `assignToSpace(WS->space())` を呼ぶ。`CWindowTarget::assignToSpace()` を経て `CWindow::moveToWorkspace()` に至り、ウィンドウは表示中のワークスペースに移る。ここで再計算されない | 残る |
+| 4. ドラッグ終了 | `dragEnd()` | 再計算しない |
+
+ショートカットでの移動は、`Actions::moveToWorkspace()` から `CGlobalWindowController::moveWindowToWorkspace()` を呼ぶ。この関数は `moveToWorkspace()` で移した後に `updateSuspendedStates()` を呼ぶため、正常に表示される。ドラッグの経路では、別のワークスペースへ切り替えて戻すなどで次に再計算が走るまで、`suspended` が残る。
+
+実機のログでは、`configure` が約 30 ms の間隔で 2 回届いた（`array[24]` の後に `array[28]`）。この間隔は、2 のスクロールと 3 のポインター移動が別々の入力イベントとして処理されたことと合う。状態配列の中身は読んでいないため、これは推定にとどまる。
+
+[changeWorkspace（v0.57.2）](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/output/Monitor.cpp#L1330-L1422) · [main](https://github.com/hyprwm/Hyprland/blob/c67d43fcccce7b6dfdbbcf8b2c9e5826ef3c6a43/src/output/Monitor.cpp#L1344-L1436) · [Actions::changeWorkspace](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/config/shared/actions/ConfigActions.cpp#L1027-L1056) · [キーとボタンでのドラッグ終了](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/keybinds/Manager.cpp#L223) · [onAxisEvent](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/keybinds/Manager.cpp#L312-L346) · [mouseMove の assignToSpace](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/layout/supplementary/DragController.cpp#L490) · [main](https://github.com/hyprwm/Hyprland/blob/c67d43fcccce7b6dfdbbcf8b2c9e5826ef3c6a43/src/layout/supplementary/DragController.cpp#L508) · [CWindowTarget::assignToSpace](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/layout/target/WindowTarget.cpp#L260-L273) · [CWindow::moveToWorkspace](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/desktop/view/window/Window.cpp#L450-L491) · [moveWindowToWorkspace](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/desktop/state/GlobalWindowController.cpp#L38-L88) · [Actions::moveToWorkspace](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/config/shared/actions/ConfigActions.cpp#L383-L420)
+
+### discussion #15995 との関係
+
+- [discussion #15995](https://github.com/hyprwm/Hyprland/discussions/15995)（2026-08-25 起票、クローズ）は、同じ操作（ボタンを押したままのワークスペース切り替え）で起きる別の不具合の報告。`changeWorkspace()` の `releaseAllMouseButtons()` が押下中のボタンの記録を消し、マウスの解放バインドが落ちる。同じ内容の Issue #15994 はクローズされ、続く [discussion #15996](https://github.com/hyprwm/Hyprland/discussions/15996) が未解決で残っている。
+- #15995 の本文は末尾で別件にも触れている。同じ操作で落としたウィンドウに `suspended` が残り、プロトコルに従うクライアントが止まるという内容で、今回の 3 と同じ観察。ただし、その別件の報告は 2026-12-04 時点で公開されていない（見つからない）。
+- `suspended` の件は 3 の再計算漏れで、解放バインドの件とは独立している。#15995 の修正案（押下中のボタンの記録を消さない）では直らない。
+- #15995 には、テンプレートを使わず LLM が書いた投稿だとして、本人の言葉での書き直しを求めるコメントが付いた。上流へ出す場合は、Discussion のテンプレートに沿い、本人の言葉で書く必要がある。
+
+### 修正案の比較
+
+| 案 | 変更 | 対象 | 評価 |
+| --- | --- | --- | --- |
+| B（推奨） | `CWindow::moveToWorkspace()` で、所属を変えた後に `updateSuspendedStates()` を呼ぶ | ドラッグに加え、同じ形の経路全て。ドラッグしたウィンドウをグループに落とす場合（グループの処理が `moveToWorkspace()` を直接呼ぶ）、レイアウト経由の移動、`onUpdateSpace()`、スワロー、ピン留めの移動 | 1 行。所属が実際に変わったときだけ走る |
+| A | `CDragStateController::mouseMove()` で `assignToSpace()` の前後のワークスペースを比べ、変わったら再計算する | ドラッグだけ | 変更は最小だが、同じ形の他の経路が残る。切り替え後に動かさずにグループへ落とす場合も直らない |
+| C | ウィンドウ単位の `CWindow::updateSuspended()` を足し、`updateSuspendedStates()` もそれを使う | B と同じ | 1 ウィンドウ分の計算で済むが、関数が増える。B の負荷が問題になった場合の代案 |
+| 採らない | `changeWorkspace()` で、掴んでいるウィンドウを先に新しいワークスペースへ移す | — | ドラッグで所属を変える時点が変わり、挙動の変更が大きい |
+
+B の差分（main c67d43f に対して作成）:
+
+```diff
+--- a/src/desktop/view/window/Window.cpp
++++ b/src/desktop/view/window/Window.cpp
+@@ -482,6 +482,11 @@ void CWindow::moveToWorkspace(PHLWORKSPACE pWorkspace) {
+ 
+     m_swallowing->moveToWorkspace(pWorkspace);
+ 
++    // moving between a hidden and a visible workspace changes whether the window is suspended. Not every
++    // caller recomputes it afterwards: an interactive drag reassigns the window on the next motion after
++    // the view has already switched workspaces, which would otherwise leave it suspended while shown.
++    Desktop::globalWindowController()->updateSuspendedStates();
++
+     if (OLDWORKSPACE && OLDWORKSPACE->type() == Workspace::eWorkspaceType::SPECIAL && OLDWORKSPACE->getWindowCount() == 0 && *PCLOSEONLASTSPECIAL) {
+         if (const auto PMONITOR = OLDWORKSPACE->m_monitor.lock(); PMONITOR)
+             PMONITOR->setSpecialWorkspace(nullptr);
+```
+
+### B と既存の移動処理との整合性、副作用
+
+ソースから確認した。実行しての確認はまだない。
+
+- **走る条件。** `moveToWorkspace()` は、移動先がないか同じワークスペースなら最初に戻る。ドラッグ中のポインター移動ごとには走らず、所属が変わったときだけ走る。
+- **既存の移動との重複。** `moveWindowToWorkspace()` では、この再計算の後に既存の再計算がもう一度走る。2 回目は値が変わらず、`CWindow::setSuspended()` は同じ値なら何もしない。
+- **負荷。** マップ済みウィンドウを一巡する O(N) の処理を、移動 1 回につき 1 回足す。値が変わったウィンドウにだけ送信を予定し、同じイベントループ内の変更は PR #14227 の集約で一つの `configure` にまとまる。
+- **途中の値。** ショートカットで移動先へ追従する場合、移した直後は移動先がまだ非表示のため、一度 `suspended` が付く。その後の `changeWorkspace()` の再計算で外れる。これは既存の `moveWindowToWorkspace()` の再計算でも起きていることで、送信は集約される。
+- **可視性が確定した後か。** `changeWorkspace()` のピン留めの移動は、ワークスペースの可視性を更新した後に走るため、正しい値になる。マップ時は `m_workspace` に直接代入するためこの関数を通らず、未マップのウィンドウは再計算の対象外。
+- **再入。** `updateSuspendedStates()` はウィンドウの状態を読んで `setSuspended()` を呼ぶだけで、ウィンドウの一覧やワークスペースを変えない。`moveToWorkspace()` を呼び返すこともない。
+- **特殊ワークスペース。** 空になった特殊ワークスペースを閉じる処理（直後の `setSpecialWorkspace(nullptr)`）は、閉じた後でもう一度再計算する。
+
+### 回帰テスト
+
+Hyprland のテスト（hyprtester）に `dragAcrossWorkspaceSwitchResumesWindow` を追加した（`hyprtester/src/tests/main/drag.cpp` に 48 行）。テスト用プラグインには、`m_suspended` を確かめる `expect_window_suspended` を追加した（`hyprtester/plugin/src/main.cpp` に 16 行）。
+
+1. Kitty を浮動にして置き、`suspended` が付いていないことを確かめる。
+2. ボタンを押してドラッグを始め、ドラッグ中であることを確かめる。
+3. `hl.dsp.focus({ workspace = '2' })` で切り替える。ドラッグが続き、ウィンドウに `suspended` が付いていることを確かめる。スクロールのバインドと同じく `Actions::changeWorkspace()` を通る。キー入力ではドラッグが終わるため使えない。
+4. ポインターを動かし、ウィンドウがワークスペース 2 に移り、`suspended` が外れていることを確かめる。修正前はここで失敗するはず（推定。未実行）。
+5. ボタンを離し、ドラッグが終わって `suspended` がないことを確かめる。
+
+### 確認できたことと未確認のこと
+
+| 区分 | 内容 |
+| --- | --- |
+| 確定（ソース） | 上のドラッグ中の順序。3 で再計算しないこと。ショートカットの経路では再計算すること。スクロールのバインドはドラッグを終えず、キーとボタンは終えること。v0.57.2 と main で同じこと |
+| 確定（実機、ユーザーの確認） | ドラッグ中のスクロールでの切り替えで起き、ショートカットでの移動では起きない |
+| 確定（ビルド） | main で `Window.cpp` をコンパイルし、警告なし。テストの 2 ファイルは構文の確認のみ。clang-format（Hyprland の設定）で差分なし。v0.57.2 には `git apply --check` で適用でき（2 行のずれのみ）、使う関数とヘッダーが同じことを確認。v0.57.2 でのビルドはしていない |
+| 推定 | 実機の停止がこの経路によること、停止中の状態配列に `suspended` が含まれていたこと。#15995 の報告者も同じ観察を書いている（第三者の記述で、検証していない） |
+| 未実施 | hyprtester の実行（ヘッドレスの Hyprland を起動し GPU を使うため、承認待ち）。修正版での実機確認（システムには導入しない方針） |
+
+上流へ出す前に、hyprtester で修正の前後を実行し、修正前に 4 で失敗し、修正後に全て通ることを確かめる。報告は、再現手順（Super とマウスでのドラッグ中に、スクロールのバインドで切り替える）、上の順序、差分、テストをそろえ、テンプレートに沿って本人の言葉で書く。投稿の直前に、#15995 が触れた別件の報告が公開されていないかを再び調べる。
+
+### Swiftify 側の試作（中断中）
+
+上流での修正を優先するため、候補 A の試作を中断した。作業ツリーに未コミットのまま残し、既定では無効にしてある。
+
+- `SWIFTIFY_WAYLAND_SUSPENDED` で選ぶ。`log` は状態を記録するだけ、`strip` は `suspended` を除いて元と変更後の状態を記録する、`xdg-v5` は `xdg_wm_base` を版 5 で Qt に見せる。未設定なら呼び出しをそのまま libwayland に渡す。
+- 単体テスト 27 件が通った（リスナーの共有、上限、並行登録、版の制限、記録）。
+- 未実施: 実機での確認。非表示時の CPU・GPU の使用率、描画回数、メモリの比較。「最大で 1 フレームと 100 ms」の推定の実測。
+
+`strip` と `xdg-v5` の比較（ソースから整理）:
+
+| 観点 | `strip` | `xdg-v5` |
+| --- | --- | --- |
+| プロトコル | 受け取った状態を書き換える | 版 5 として正規に結合する。Hyprland は版 5 のクライアントに `suspended` を送らない |
+| 失うもの | なし（`suspended` 以外はそのまま） | 版 6 で増えたのは `suspended` だけなので、Qt 6.12.1 では失うものはない。Qt が版 7 の状態（`constrained_*`）を使うようになると失う |
+| 診断 | 元の状態と変更後の状態を記録できる | `suspended` が届かないため、観測できない |
+| 負荷 | `configure` ごとに配列を複写する（32 要素まではスタック上） | なし |
+| 仕組み | どちらも `wl_proxy_add_listener` の差し替えを使う | 同左 |
+
+採否は、上流での修正状況を見て改めて判断する。
