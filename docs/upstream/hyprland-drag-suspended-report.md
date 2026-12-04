@@ -19,6 +19,7 @@ Hyprland の修正は上流のメンテナーに任せる。報告はユーザ�
 | 環境 | CachyOS、Lua 設定、単一モニター。影響を受けたクライアントは Qt 6.12.1（`qt6-base`、`qt6-wayland` 6.12.1-1.1）の Swiftify と Kitty 0.51.1 |
 | 起きること | 表示中のウィンドウが描画を止める。入力は届く（Swiftify ではボタンが反応する）。別のワークスペースへ切り替えて戻すと直る |
 | 起きない操作 | ショートカットキーで別のワークスペースへ移すと正常 |
+| 状態の直接の確認 | Mission Center（GTK4）を `GDK_DEBUG=events` で起動すると、`focused`（xdg の `activated`）と `suspended` が同時に通知され続けた（ユーザーが実機で確認）。GTK4 は `suspended` で描画を止めないため、Mission Center の表示は止まらない |
 
 ## 再現手順
 
@@ -67,13 +68,15 @@ hl.bind(mainMod .. " + mouse_up",   hl.dsp.focus({ workspace = "m+1" }))
 | 46.008 | 6 状態の `configure`。1 ms 後に露出に戻り、3 ms 後に描画が再開 | ワークスペースを切り替えて戻し、再計算された |
 
 - 描画は 13:13:29.958 から 46.009 までの 16.05 秒止まった。この間、Qt はウィンドウを未露出として扱い、`frame` と `attach` を送らなかった。フレームコールバックのタイムアウトは 0 件だった（Qt のログで確認）。
-- `WAYLAND_DEBUG` は状態配列をバイト長でしか出さない。`suspended` が含まれていたことは、状態の数と Qt の反応からの推定で、配列の中身は読んでいない。ボタンとスクロールは Hyprland が処理するため、クライアントのログには出ない。
+- `WAYLAND_DEBUG` は状態配列をバイト長でしか出さない。Swiftify の記録で `suspended` が含まれていたことは、状態の数と Qt の反応からの推定で、配列の中身は読んでいない。同じ組み合わせ（`activated` と `suspended`）が届くことは、下の Mission Center の確認で名前として確かめられている。ボタンとスクロールは Hyprland が処理するため、クライアントのログには出ない。
 - Hyprland はこのウィンドウに常に tiled の 4 状態と `maximized` を付けるため、5 状態が基準になる（[状態配列の読み方](../wayland-workspace-rendering.md#状態配列の読み方)）。
 
-状態の名前まで記録に残すなら、投稿前に次のどちらかで取り直す。GUI の操作はユーザーが行う。
+## Mission Center（GTK4）での状態の確認
 
-- Qt のアプリを `QT_LOGGING_RULES='qt.qpa.wayland.debug=true'` で起動する。Qt 6.12.1 は、このデバッグ出力に `suspended` の値を書く。
-- GTK4 のアプリを `GDK_DEBUG=events` で起動する。GTK4 は `configure` の状態を名前で出力する。GTK4 は `suspended` で描画を止めないため、表示は止まらないが、状態だけを確かめられる。
+Mission Center（GTK4）を `GDK_DEBUG=events` で起動すると、`focused`（xdg の `activated`）と `suspended` が同時に通知され続けた（ユーザーが実機で確認）。GTK4 は `configure` の状態を名前で出力するため、Hyprland がフォーカスを持つウィンドウに `activated` と `suspended` を同時に送り続けていることを、Qt を介さずに確かめられる。GTK4 は `suspended` で描画を止めないので、Mission Center の表示は止まらない。止まるかどうかの違いはクライアントの反応で、受け取る状態は同じ。
+
+- 報告に添えるなら、`GDK_DEBUG=events` の出力のうち、`focused` と `suspended` が並ぶ行と、その直前の操作（ドラッグ中のスクロールでの切り替えか）を書き添える。出力と操作の記録は、この資料には含めていない。
+- 補足として、Qt のアプリを `QT_LOGGING_RULES='qt.qpa.wayland.debug=true'` で起動すれば、Qt 6.12.1 もデバッグ出力に `suspended` の値を書く。
 
 ## 原因候補のソースの位置
 

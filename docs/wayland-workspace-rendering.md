@@ -132,7 +132,7 @@ Hyprland 0.57.2 は、`xdg_wm_base` v6 以上で結合したネイティブ Wayl
 | Kitty | 0.51.1 の独自 GLFW。既定でネイティブ Wayland | v6 まで | 0.35.0 から、隠れたウィンドウとして描画を飛ばす | 同上 | 発生（報告。この端末のログは未取得） |
 | ChatGPT デスクトップ | Electron／Chromium。導入形態と版は未確認で、Chromium 158.0.8127.89 のソースで確認 | Wayland 接続時は v6 まで | 状態を保持するが、既定では描画を止めない。使うのは外部 BeginFrame（既定で無効）と、画面キャプチャ中にコミットを省く処理だけ | 止まらない | 発生しない（報告） |
 | Firefox | 161.0.1。GTK3 3.24.52 を経由 | GTK3 を wayland-protocols 1.32 以上でビルドした場合だけ v6、それ以外は v2 | GTK3 が「完全に隠れた」可視性イベントに変換し、Firefox はコンポジターを一時停止する | `suspended` の解除、または GTK の expose イベント | 発生しない（報告。復帰した経路は推定） |
-| Mission Center | 1.2.0。GTK4 4.24.2 | v7 | `GtkWindow:suspended` プロパティを更新するだけ。アプリはこのプロパティを使っていない | 止まらない | 発生しない（報告） |
+| Mission Center | 1.2.0。GTK4 4.24.2 | v7 | `GtkWindow:suspended` プロパティを更新するだけ。アプリはこのプロパティを使っていない | 止まらない | 発生しない（報告）。`GDK_DEBUG=events` で `focused` と `suspended` の同時通知が続くことを実機で確認 |
 | XWayland のウィンドウ | — | — | 受け取らない | — | 対象外 |
 
 - Kitty は Swiftify と同じく、`suspended` を描画停止の条件にして、自力で戻る経路を持たない。 [状態の適用](https://github.com/kovidgoyal/kitty/blob/v0.51.1/glfw/wl_window.c#L892-L938) · [隠れたウィンドウの判定](https://github.com/kovidgoyal/kitty/blob/v0.51.1/glfw/wl_window.c#L1958-L1964) · [描画の省略](https://github.com/kovidgoyal/kitty/blob/v0.51.1/kitty/child-monitor.c#L1191-L1196) · [導入コミット](https://github.com/kovidgoyal/kitty/commit/849dcd424db630dcac345874d2bc3665f04276c1)
@@ -191,8 +191,8 @@ Hyprland 0.57.2 は、`xdg_wm_base` v6 以上で結合したネイティブ Wayl
 
 ## 未確認事項
 
-- 状態配列の中身を直接は読んでいない。`qt.qpa.wayland` を有効にすれば、Qt の出力で確認できる。
-- 実機の停止が、ソースで特定したドラッグ経路によるものか。ログのポインター座標はドラッグを示すが、状態配列は読んでいない。修正は上流に任せ、修正版の Hyprland と hyprtester は動かさない（[詳細](#hyprland-のドラッグ経路での再計算漏れ)）。
+- Swiftify（Qt）が受けた状態配列の中身は直接読んでいない。`qt.qpa.wayland` を有効にすれば、Qt の出力で確認できる。Hyprland が `activated` と `suspended` を同時に送ることは、Mission Center（GTK4）を `GDK_DEBUG=events` で起動すると、`focused`（xdg の `activated`）と `suspended` が同時に通知され続けた（ユーザーが実機で確認）。
+- 実機の停止が、ソースで特定したドラッグ経路によるものか。ログのポインター座標はドラッグを示すが、Swiftify の状態配列は読んでいない。修正は上流に任せ、修正版の Hyprland と hyprtester は動かさない（[詳細](#hyprland-のドラッグ経路での再計算漏れ)）。
 - 移動のたびに起きるか、条件付きか。22:13 の試行では、直前の移動は 0.39 秒で復帰した。
 - Hyprland の 0.57.2 より新しい版で直っているか。2026-12-04 の main のソースでは再計算の箇所に変化がない（[追加調査](#hyprland-main-の状況)）。実機では試していない。
 - Firefox が実際に v6 で結合しているか、止まらない理由がどの経路か。
@@ -241,7 +241,7 @@ Swiftify 側の回避策、Qt と他の実装の復旧方法、Hyprland の未�
 
 ### 確度の区別
 
-状態配列の中身を直接読むまでは、次のとおり区別する。
+Swiftify（Qt）の状態配列の中身を直接読むまでは、次のとおり区別する。GTK4 で確かめた状態は確定とした。
 
 | 区分 | 内容 | 根拠 |
 | --- | --- | --- |
@@ -250,7 +250,8 @@ Swiftify 側の回避策、Qt と他の実装の復旧方法、Hyprland の未�
 | 確定 | Qt 6.12.1 で、表示済み・設定済みのトップレベルが `exposed=false` になる経路は、`suspended` とタイムアウトの二つだけ | [calculateExposure](https://github.com/qt/qtbase/blob/v6.12.1/src/plugins/platforms/wayland/qwaylandwindow.cpp#L1605-L1620) · [isExposed](https://github.com/qt/qtbase/blob/v6.12.1/src/plugins/platforms/wayland/plugins/shellintegration/xdg-shell/qwaylandxdgshell.cpp#L424-L437) |
 | 確定 | 停止直前、`suspended` を含むとみられる `configure` の後に描いたフレームのコールバックは 6 ms 後に返った | Wayland のログ |
 | 推定（消去法） | 停止中の `configure` に `suspended` が含まれていた | 上の三つと配列の長さ |
-| 推定 | `activated` と `suspended` が同時に届いていた | `array[28]` の長さと `active=true` |
+| 確定 | Hyprland がフォーカスを持つウィンドウに `activated` と `suspended` を同時に送り続けることがある | Mission Center（GTK4）の `GDK_DEBUG=events` で `focused` と `suspended` の同時通知が続いた（ユーザーの実機確認） |
+| 推定（GTK4 の確認で補強） | Swiftify にも `activated` と `suspended` が同時に届いていた | `array[28]` の長さと `active=true`。同じ組み合わせが GTK4 で確認されている |
 | 推定（ソースで特定） | ドラッグ中の切り替えの後、次のポインター移動で所属が変わり、再計算されずに `suspended` が残った | [ドラッグ経路](#hyprland-のドラッグ経路での再計算漏れ)。実機での確認は未実施 |
 
 ### Qt の環境変数・公開 API・設定（6.12.1）
@@ -363,6 +364,7 @@ Q1 が最も精確で、提案の第一候補。
 上の「最小限の実機検証」に次を加える。どれも GUI の操作はユーザーが行う。
 
 - GTK4 のアプリ（Mission Center など）を `GDK_DEBUG=events` で起動し、同じ移動を行う。GTK4 は `configure` の状態を名前で出し（`suspended` を含む）、フレームコールバックごとに `frame` を出す。状態配列の中身と、`suspended` の間もフレームコールバックが返るかを、Swiftify を使わずに直接確かめられる。discussion #14224 では Arch の配布版でこの出力を得ている。 [GTK4 の出力](https://gitlab.gnome.org/GNOME/gtk/-/blob/4.24.2/gdk/wayland/gdktoplevel-wayland.c#L695-L702)
+  - 実施済み: ユーザーが Mission Center で、`focused` と `suspended` の同時通知が続くことを確認した。`suspended` の間にフレームコールバックが返るかは報告されていない。
 - 候補 A を試作する場合は、同じ移動の前後で、Qt のログに `Didn't receive frame callback in time` と、その後の再開が出ることを確かめる。隠れている間の CPU と GPU の使用率を、候補 A の有無で比べる。
 
 ## Hyprland のドラッグ経路での再計算漏れ
@@ -448,9 +450,9 @@ Hyprland のテスト（hyprtester）に `dragAcrossWorkspaceSwitchResumesWindow
 | 区分 | 内容 |
 | --- | --- |
 | 確定（ソース） | 上のドラッグ中の順序。3 で再計算しないこと。ショートカットの経路では再計算すること。スクロールのバインドはドラッグを終えず、キーとボタンは終えること。v0.57.2 と main で同じこと |
-| 確定（実機、ユーザーの確認） | ドラッグ中のスクロールでの切り替えで起き、ショートカットでの移動では起きない |
+| 確定（実機、ユーザーの確認） | ドラッグ中のスクロールでの切り替えで起き、ショートカットでの移動では起きない。Mission Center（GTK4）の `GDK_DEBUG=events` で、`focused` と `suspended` の同時通知が続く |
 | 確定（ビルド） | main で `Window.cpp` をコンパイルし、警告なし。テストの 2 ファイルは構文の確認のみ。clang-format（Hyprland の設定）で差分なし。v0.57.2 には `git apply --check` で適用でき（2 行のずれのみ）、使う関数とヘッダーが同じことを確認。v0.57.2 でのビルドはしていない |
-| 推定 | 実機の停止がこの経路によること（ログのポインター座標がドラッグを示す）、停止中の状態配列に `suspended` が含まれていたこと。#15995 の報告者も同じ観察を書いている（第三者の記述で、検証していない） |
+| 推定 | 実機の停止がこの経路によること（ログのポインター座標がドラッグを示す）、Swiftify の停止中の状態配列に `suspended` が含まれていたこと（同じ組み合わせは GTK4 で確認済み）。#15995 の報告者も同じ観察を書いている（第三者の記述で、検証していない） |
 | 行わない | hyprtester の実行、Hyprland 全体のビルド、修正版での実機確認。修正は上流に任せる方針のため。テストは修正前に 4 で失敗するはずだが、確かめていない |
 
 報告はユーザーが、Hyprland の Discussions のテンプレートに沿って本人の言葉で書く（利用者は Issue を作れない）。再現手順、実機ログ、ソースの位置、関連する既存の報告は[報告資料](upstream/hyprland-drag-suspended-report.md)にまとめた。差分は未検証であることを明記し、採否を上流に委ねる。

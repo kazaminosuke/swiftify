@@ -54,7 +54,7 @@
 - ローカル再生は全形式で Symphonia 0.6 の単一の経路になった。PipeWire の実デバイスで MP3・FLAC・Ogg Vorbis・Ogg Opus・AAC・WebM のシーク、曲末、DSP を聞いて確認する。比較には `tools/audio-decoder-compare` を使う。
 - rodio 0.23／cpal 0.18 の更新は、出力経路の `Source` 実装とデバイスの切り替えを実デバイスで確認できる時に行う。
 - chrono（ytmapi-rs 経由）と paste（lofty 経由）は保守終了の通知だけで、上流の移行を待つ。
-- Hyprland のワークスペース移動の表示異常は、`releaseResources()` の仮説を静的に除外した。2026-12-04 に実機ログを再確認し、Hyprland が表示中のウィンドウに `suspended` を残し、Qt が描画を止める経路と推定した（状態配列の中身は未確認）。Hyprland 側の経路は未特定。
+- Hyprland のワークスペース移動の表示異常は、`releaseResources()` の仮説を静的に除外した。2026-12-04 に実機ログを再確認し、Hyprland が表示中のウィンドウに `suspended` を残し、Qt が描画を止める経路と推定した。その後、ドラッグ経路と特定し、Mission Center（GTK4）で `focused` と `suspended` の同時通知が続くことを実機で確認した（[描画診断](wayland-workspace-rendering.md)）。
 
 [全体監査](history/audits/2026-12-03.md)
 
