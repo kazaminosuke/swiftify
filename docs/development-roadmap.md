@@ -46,7 +46,7 @@
 ## クラウドでの性能改善後の検証
 
 - 同じ公開プレイリストを基準版と比較する。起動11秒、ページ巡回中、巡回終了後の RSS・PSS・ヒープを取り、画面外の行と画像が解放されること、末尾まで読み込んで戻ったときの位置を確認する。描画時の CPU・GPU と RSS の暫定目標の判断は CachyOS の同一条件の結果を使う。 [模擬データの比較手順](playlist-performance.md)
-- Hyprland で最小 Qt Quick・上流・基準版・新版の窓を同じサイズで移す。表面の状態と画面の提示を照合し、再現が確認できた経路に修正を絞る。 [描画診断](wayland-workspace-rendering.md)
+- Hyprland のワークスペース移動後の描画停止は、表示中のウィンドウに `suspended` が残る経路と確認した。次は、通常の移動で一度起きたときに Qt の状態出力と Hyprland のログを同時に記録し、Hyprland のどの経路で残るかを特定する。 [描画診断](wayland-workspace-rendering.md)
 - アニメ映像・投稿カバー・ライブ版の取得では、動画・版・尺・歌唱者の確認と同期品質を含めて評価する。提供許諾が明示された候補について現行13ソースとの取得差と通信数を確認する。 [外部ソースと MusicBeatSP の調査](history/source-reviews/lyrics-sources-and-musicbeatsp-2026-12-02.md)
 
 ## 2026-12-03 全体監査後の確認
@@ -54,7 +54,7 @@
 - ローカル再生は全形式で Symphonia 0.6 の単一の経路になった。PipeWire の実デバイスで MP3・FLAC・Ogg Vorbis・Ogg Opus・AAC・WebM のシーク、曲末、DSP を聞いて確認する。比較には `tools/audio-decoder-compare` を使う。
 - rodio 0.23／cpal 0.18 の更新は、出力経路の `Source` 実装とデバイスの切り替えを実デバイスで確認できる時に行う。
 - chrono（ytmapi-rs 経由）と paste（lofty 経由）は保守終了の通知だけで、上流の移行を待つ。
-- Hyprland のワークスペース移動の表示異常は、`releaseResources()` の仮説を静的に除外した。原因は実機で未検証。
+- Hyprland のワークスペース移動の表示異常は、`releaseResources()` の仮説を静的に除外した。2026-12-04 に実機ログを再確認し、Hyprland が表示中のウィンドウに `suspended` を残し、Qt が描画を止める経路を確認した。Hyprland 側の経路は未特定。
 
 [全体監査](history/audits/2026-12-03.md)
 
