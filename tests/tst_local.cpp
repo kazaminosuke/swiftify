@@ -22,6 +22,7 @@
 #include "app/Settings.h"
 #include "library/LibraryStore.h"
 #include "library/LocalLibrary.h"
+#include "library/SongListModel.h"
 #include "playback/Lyrics.h"
 #include "playback/PlaybackController.h"
 #include "spotify/CredentialStore.h"
@@ -688,6 +689,28 @@ private slots:
         emit session.loggedOut();
         QVERIFY(!store.playlistPagesLoading());
         QVERIFY(loading.count() > 0);
+    }
+
+    void removingWhatIsNotListedReportsNothing()
+    {
+        SongListModel model;
+        Song first;
+        first.name = QStringLiteral("Avalon");
+        first.uri = QStringLiteral("youtube:track:NPdgPZ0u3zQ");
+        first.durationMs = 1000;
+        Song second = first;
+        second.name = QStringLiteral("Bluebird");
+        second.uri = QStringLiteral("youtube:track:Pk9vPMurHVo");
+        second.durationMs = 2000;
+        model.setSongs({first, second});
+        QSignalSpy counts(&model, &SongListModel::countChanged);
+        model.removeAll([](const Song &song) { return song.uri == QLatin1StringView("youtube:track:dQw4w9WgXcQ"); });
+        QCOMPARE(counts.count(), 0);
+        QCOMPARE(model.count(), 2);
+        model.removeAll([&](const Song &song) { return song.uri == first.uri; });
+        QCOMPARE(counts.count(), 1);
+        QCOMPARE(model.count(), 1);
+        QCOMPARE(model.totalDurationMs(), 2000);
     }
 
     void savedSongsFilterFollowsTheShownCollection()

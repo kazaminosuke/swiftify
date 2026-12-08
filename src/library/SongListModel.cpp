@@ -188,15 +188,18 @@ void SongListModel::moveRows(int from, int count, int to)
 
 void SongListModel::removeAll(const std::function<bool(const Song &)> &predicate)
 {
+    bool removed = false;
     for (int row = int(m_songs.size()) - 1; row >= 0; --row) {
         if (predicate(m_songs.at(row))) {
             beginRemoveRows({}, row, row);
             m_totalDurationMs -= m_songs.at(row).durationMs;
             m_songs.removeAt(row);
             endRemoveRows();
+            removed = true;
         }
     }
-    emit countChanged();
+    // a song that was not in the list changes nothing to report
+    if (removed) emit countChanged();
 }
 
 void SongListModel::append(const Song &song)
