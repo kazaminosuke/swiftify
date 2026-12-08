@@ -58,6 +58,20 @@
 
 [全体監査](history/audits/2026-12-03.md)
 
+## 2026-12-08 クラウド保守後の確認
+
+| 項目 | 問題と原因 | 主な箇所 | 対応の候補と影響 | 優先度と必要な確認 |
+| --- | --- | --- | --- | --- |
+| 上流 PR #169（キューとは別のユーザーキュー） | 未移植。キューの意味、保存済みの再生状態の形式、`Song::operator==` の比較の意味が変わる | `PlaybackController`、`PlaybackState`、`SpotifyTypes`、`QueuePanel.qml` | YouTube Music のラジオ補充と並ぶ「次に再生」の層として部分移植するか、見送る。キュー全般と保存状態の互換に影響する | P1。設計変更として承認を得る。ラジオ、シャッフル、繰り返し、保存状態の移行を組み合わせて試験する |
+| 上流 PR #167（タッチ操作） | 未移植。29ファイルのうち10ファイルが競合する | QML の各画面とコンポーネント | 競合のないファイルから段階的に移植する。操作全般に影響する | P2。タッチ端末の実機で確認する |
+| 上流 PR #168（Windows の音声スレッド優先度） | 未移植。Windows 専用 | `native-audio/src/output.rs` | 他 OS（G10）の作業時に取り込む | P3。Windows の実機で確認する |
+| 色の変化（`8af0709`） | MCU の `abs` の誤りを直したため、`SchemeContent` の tertiary が primary と別の色相になった | `third_party/material-color-utilities`、`src/theme` | 上流の Material Color Utilities と同じ結果。既存の見た目は変わる | P1。実機でカバー由来のテーマと固定テーマの見た目を確認する |
+| 曲の画面の検索欄（`deb16f0`、`d4d29aa`） | Xvfb と模擬データでのみ確認した | `TopBar.qml`、`SavedSongsView.qml`、`LibraryStore` | 必要なら1万曲を超える一覧向けに差分の絞り込みを入れる（1万曲で1文字約4 ms） | P1。CachyOS で日本語入力、文字切れ、大きなライブラリの応答を確認する |
+| MPRIS の Seek と SetPosition（`c084629`） | 模擬試験でのみ確認した | `src/system/dbus/Mpris.cpp` | なし | P1。playerctl などの実クライアントで、範囲外の位置を無視することを確認する |
+| 勧告のない Rust の互換更新 | rustls 0.23.48、hyper 1.13.1 など16件が未適用 | `spotify-core/Cargo.lock` | まとめて更新し、ライセンス表記を再生成する | P2。CachyOS で YouTube Music の実通信（HTTP/1.1）を確認する |
+
+[クラウドでの保守・上流追従](history/audits/2026-12-08.md)
+
 ## 独立して進める項目
 
 | 項目 | 後回しにする理由 | 再開条件と確認 |
