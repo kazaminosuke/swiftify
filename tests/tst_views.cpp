@@ -4415,6 +4415,8 @@ private slots:
         auto *search = holder->findChild<QQuickItem *>(QStringLiteral("toolbarSearch"));
         QVERIFY(search);
         QTRY_VERIFY(search->isVisible());
+        // it finds within these songs, not a playlist
+        QCOMPARE(search->property("placeholder").toString(), QStringLiteral("Find in Songs"));
         const auto view = rig.show(QStringLiteral("SavedSongsView"));
         QVERIFY(view);
         const auto shown = [&] { return qobject_cast<SongListModel *>(view->property("songs").value<QObject *>()); };

@@ -263,7 +263,7 @@ Item {
         Reveal.shown: root.searching || root.onPlaylist || root.onSavedSongs
         width: visible ? root.reservedSearchWidth + editProgress * (expandedWidth - root.reservedSearchWidth) : 0
         placeholder: root.searching ? (Library.youtubeMusic ? qsTr("Search YouTube Music") : qsTr("Search Spotify"))
-                                    : qsTr("Find in Playlist")
+                                    : (root.onSavedSongs ? qsTr("Find in Songs") : qsTr("Find in Playlist"))
         text: root.searching ? Library.searchQuery : (root.onSavedSongs ? Library.savedSongsFilterQuery : Library.playlistFilterQuery)
         onAccepted: {
             if (root.searching && Library.searchIsLink)
