@@ -63,6 +63,9 @@ class AudioShaping : public QObject {
 
 public:
     static constexpr double kMaximumGain = 12.0;
+    static constexpr double kMinimumTempo = 0.5;
+    static constexpr double kMaximumTempo = 2.0;
+    static constexpr double kMaximumPitch = 12.0;
 
     AudioShaping(PlaybackCore *core, Settings *settings, SpotifySession *session, QObject *parent = nullptr);
     ~AudioShaping() override;

@@ -136,10 +136,14 @@ PlaybackController::PlaybackController(PlaybackCore *core, SpotifySession *sessi
     m_sleepTimer.setInterval(250);
     connect(&m_sleepTimer, &QTimer::timeout, this, &PlaybackController::sleepTimerTick);
 
-    const double storedVolume = std::clamp(m_settings->value(kVolumeKey, 0.75).toDouble(), 0.0, 1.0);
+    // std::clamp passes NaN, which a damaged file can hold and the core refuses
+    const auto storedLevel = [this](const QString &key, double fallback, double low) {
+        const double value = m_settings->value(key, fallback).toDouble();
+        return std::isfinite(value) ? std::clamp(value, low, 1.0) : fallback;
+    };
+    const double storedVolume = storedLevel(kVolumeKey, 0.75, 0.0);
     m_volume = storedVolume;
-    m_volumeBeforeMute = std::clamp(
-        m_settings->value(kVolumeBeforeMuteKey, storedVolume > 0.01 ? storedVolume : 0.75).toDouble(), 0.01, 1.0);
+    m_volumeBeforeMute = storedLevel(kVolumeBeforeMuteKey, storedVolume > 0.01 ? storedVolume : 0.75, 0.01);
     try {
         m_core->setVolume(float(m_volume));
     } catch (const SpotifyError &) {

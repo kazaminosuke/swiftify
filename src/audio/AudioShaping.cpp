@@ -46,6 +46,13 @@ const QString kTempoKey = QStringLiteral("audioPlaybackTempo");
 const QString kPitchKey = QStringLiteral("audioPlaybackPitch");
 const QString kPreservesPitchKey = QStringLiteral("audioPreservesPitch");
 
+/// `value` within [low, high], or `fallback` when it is not finite. Stored
+/// values come from a file that may be edited or damaged.
+double bounded(double value, double low, double high, double fallback)
+{
+    return std::isfinite(value) ? std::clamp(value, low, high) : fallback;
+}
+
 QVariantList toVariantList(const QList<double> &values)
 {
     QVariantList list;
@@ -118,20 +125,21 @@ AudioShaping::AudioShaping(PlaybackCore *core, Settings *settings, SpotifySessio
     m_gains = QList<double>(m_frequencies.size(), 0.0);
     if (stored.size() == m_frequencies.size()) {
         for (qsizetype band = 0; band < stored.size(); ++band) {
-            m_gains[band] = std::clamp(stored.at(band).toDouble(), -kMaximumGain, kMaximumGain);
+            m_gains[band] = bounded(stored.at(band).toDouble(), -kMaximumGain, kMaximumGain, 0.0);
         }
     }
-    m_preampGain = std::clamp(m_settings->value(kPreampKey, 0.0).toDouble(), -kMaximumGain, kMaximumGain);
+    m_preampGain = bounded(m_settings->value(kPreampKey, 0.0).toDouble(), -kMaximumGain, kMaximumGain, 0.0);
     m_equalizerEnabled = m_settings->value(kEnabledKey, true).toBool();
-    m_tempo = m_settings->value(kTempoKey, 1.0).toDouble();
-    m_pitch = m_settings->value(kPitchKey, 0.0).toDouble();
+    // the core bounds what it plays the same way; MPRIS reports this tempo
+    m_tempo = bounded(m_settings->value(kTempoKey, 1.0).toDouble(), kMinimumTempo, kMaximumTempo, 1.0);
+    m_pitch = bounded(m_settings->value(kPitchKey, 0.0).toDouble(), -kMaximumPitch, kMaximumPitch, 0.0);
     m_preservesPitch = m_settings->value(kPreservesPitchKey, true).toBool();
 
     for (const QJsonValue &value : QJsonDocument::fromJson(m_settings->value(kPresetsKey).toByteArray()).array()) {
         const QJsonObject object = value.toObject();
         EqualizerPreset preset {object.value(QStringLiteral("name")).toString(), {}};
         for (const QJsonValue &gain : object.value(QStringLiteral("gains")).toArray()) {
-            preset.gains.append(gain.toDouble());
+            preset.gains.append(bounded(gain.toDouble(), -kMaximumGain, kMaximumGain, 0.0));
         }
         // a preset from a build with a different band count is ignored rather
         // than stretched across the wrong frequencies.
@@ -260,7 +268,7 @@ void AudioShaping::setEqualizerEnabled(bool enabled)
 
 void AudioShaping::setTempo(double tempo)
 {
-    tempo = std::clamp(tempo, 0.5, 2.0);
+    tempo = bounded(tempo, kMinimumTempo, kMaximumTempo, m_tempo);
     if (tempo == m_tempo) {
         return;
     }
@@ -273,7 +281,7 @@ void AudioShaping::setTempo(double tempo)
 
 void AudioShaping::setPitch(double pitch)
 {
-    pitch = std::clamp(pitch, -12.0, 12.0);
+    pitch = bounded(pitch, -kMaximumPitch, kMaximumPitch, m_pitch);
     if (pitch == m_pitch) {
         return;
     }

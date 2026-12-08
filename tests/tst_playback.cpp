@@ -38,6 +38,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonArray>
+#include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QScopeGuard>
 #include <QSignalSpy>
@@ -1581,6 +1582,65 @@ private slots:
         QVERIFY(!rig.player.hasSong());
         QVERIFY(!rig.player.isPlaying());
         QVERIFY(rig.player.activeQueue().isEmpty());
+    }
+
+    // The core bounds tempo, pitch and gains itself, but the panel and MPRIS
+    // read these values. A stored tempo of 3 was reported as the rate while
+    // the core played at 2, and a NaN reached the D-Bus property.
+    void storedShapingStaysInItsRange()
+    {
+        Rig rig;
+        rig.settings.setValue(QStringLiteral("audioPlaybackTempo"), 3.0);
+        rig.settings.setValue(QStringLiteral("audioPlaybackPitch"), qQNaN());
+        rig.settings.setValue(QStringLiteral("audioEqualizerPreamp"), qQNaN());
+        QVariantList gains(RustCore::equalizerFrequencies().size(), 30.0);
+        gains[0] = qQNaN();
+        rig.settings.setValue(QStringLiteral("audioEqualizerGains"), gains);
+        QList<double> presetGains(gains.size(), 2.0);
+        presetGains[1] = 40.0;
+        QJsonArray presetJson;
+        for (double gain : presetGains) {
+            presetJson.append(gain);
+        }
+        rig.settings.setValue(QStringLiteral("audioEqualizerPresets"),
+                              QJsonDocument(QJsonArray {QJsonObject {{QStringLiteral("name"), QStringLiteral("Loud")},
+                                                                     {QStringLiteral("gains"), presetJson}}})
+                                  .toJson(QJsonDocument::Compact));
+
+        AudioShaping sound(&rig.core, &rig.settings, &rig.session);
+        QCOMPARE(sound.tempo(), AudioShaping::kMaximumTempo);
+        QCOMPARE(sound.pitch(), 0.0);
+        QCOMPARE(sound.preampGain(), 0.0);
+        QCOMPARE(sound.gains().first(), 0.0);
+        QCOMPARE(sound.gains().last(), AudioShaping::kMaximumGain);
+
+        sound.applyPreset(QStringLiteral("Loud"));
+        QCOMPARE(sound.gains().at(1), AudioShaping::kMaximumGain);
+        QCOMPARE(sound.gains().at(0), 2.0);
+
+        QSignalSpy shaped(&sound, &AudioShaping::shapingChanged);
+        sound.setTempo(qQNaN());
+        sound.setPitch(qQNaN());
+        QCOMPARE(shaped.count(), 0);
+        QCOMPARE(sound.tempo(), AudioShaping::kMaximumTempo);
+        QCOMPARE(sound.pitch(), 0.0);
+    }
+
+    void storedVolumeThatIsNotANumberStartsAtTheDefault()
+    {
+        QTemporaryDir directory;
+        const QString path = directory.filePath(QStringLiteral("swiftify.conf"));
+        {
+            QSettings store(path, QSettings::IniFormat);
+            store.setValue(QStringLiteral("playerVolume"), qQNaN());
+            store.setValue(QStringLiteral("playerVolumeBeforeMute"), qQNaN());
+        }
+        Rig rig(path);
+        QCOMPARE(rig.player.volume(), 0.75);
+        rig.player.toggleMute();
+        QCOMPARE(rig.player.volume(), 0.0);
+        rig.player.toggleMute();
+        QCOMPARE(rig.player.volume(), 0.75);
     }
 
 #if defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
