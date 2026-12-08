@@ -21,6 +21,9 @@
 #include "theme/Theme.h"
 #include "theme/Themes.h"
 
+#include "cpp/cam/hct.h"
+#include "cpp/temperature/temperature_cache.h"
+
 #include <QFile>
 #include <QDir>
 #include <QGuiApplication>
@@ -136,6 +139,34 @@ private slots:
         // a content scheme keeps the seed's hue for primary.
         QVERIFY(qAbs(role(light, MaterialScheme::Role::Primary).hueF()
                      - QColor::fromRgba(Theme::kAccent).hueF()) < 0.05);
+    }
+
+    // The reference values of upstream's temperature_cache_test.cc. The content
+    // scheme takes its tertiary colour from these analogous colours. An `abs`
+    // that truncates to int made every temperature difference zero, so the
+    // complement was the first hue tried and the analogous colours were the
+    // next hues along.
+    void temperatureCacheMatchesUpstreamReferences()
+    {
+        using material_color_utilities::Hct;
+        using material_color_utilities::TemperatureCache;
+        QCOMPARE(TemperatureCache(Hct(0xff0000ff)).GetComplement().ToInt(), 0xff9d0002u);
+        QCOMPARE(TemperatureCache(Hct(0xffff0000)).GetComplement().ToInt(), 0xff007bfcu);
+        QCOMPARE(TemperatureCache(Hct(0xff00ff00)).GetComplement().ToInt(), 0xffffd2c9u);
+
+        const auto analogous = [](material_color_utilities::Argb seed) {
+            QList<material_color_utilities::Argb> colors;
+            for (const Hct &hct : TemperatureCache(Hct(seed)).GetAnalogousColors()) {
+                colors.append(hct.ToInt());
+            }
+            return colors;
+        };
+        QCOMPARE(analogous(0xff0000ff),
+                 (QList<material_color_utilities::Argb>{0xff00590c, 0xff00564e, 0xff0000ff, 0xff6700cc, 0xff81009f}));
+        QCOMPARE(analogous(0xffff0000),
+                 (QList<material_color_utilities::Argb>{0xfff60082, 0xfffc004c, 0xffff0000, 0xffd95500, 0xffaf7200}));
+        QCOMPARE(analogous(0xff00ff00),
+                 (QList<material_color_utilities::Argb>{0xffcee900, 0xff92f500, 0xff00ff00, 0xff00fd6f, 0xff00fab3}));
     }
 
     void derivedColorsFollowEnd4()

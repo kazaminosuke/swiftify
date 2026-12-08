@@ -12,3 +12,10 @@ Changes from upstream:
   `score`. `quantize/lab` stays because the temperature cache uses it.
 - `utils.cc` formats `HexFromArgb` with `snprintf` instead of Abseil, so the
   subset has no dependencies beyond the C++ standard library.
+- `contrast.cc`, `dynamic_color.cc`, `material_dynamic_colors.cc` and
+  `temperature_cache.cc` call `std::abs` where upstream calls an unqualified
+  `abs` on a `double`. With only `<cmath>` included, libstdc++ resolves that
+  call to the C library's `int abs(int)`, which truncates the argument: the
+  temperature cache's complement and analogous colours, the content scheme's
+  chroma search and the contrast checks come out wrong. Upstream still has the
+  unqualified calls at `fac5217ed82f8e9674d4b23e590afd33862fcd2b`.
