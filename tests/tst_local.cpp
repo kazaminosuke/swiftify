@@ -690,6 +690,94 @@ private slots:
         QVERIFY(loading.count() > 0);
     }
 
+    void savedSongsFilterFollowsTheShownCollection()
+    {
+        QTemporaryDir storage;
+        Settings settings(storage.filePath(QStringLiteral("swiftify.conf")));
+        ErrorCenter errors {nullptr};
+        QNetworkAccessManager network;
+        testing::FakeCore core;
+        SpotifySession session(&core, nullptr, &network, &errors, nullptr, false);
+        LibraryStore store(&session, &settings, &errors, nullptr, true);
+        const auto request = [&](QLatin1StringView operation) -> std::shared_ptr<testing::PendingCall> {
+            for (qsizetype i = 0; i < core.pending.size(); ++i) {
+                const auto &call = core.pending.at(i);
+                if (call->name == QLatin1StringView("youtubeRequest")
+                    && QJsonDocument::fromJson(call->argument.toUtf8()).object().value(QStringLiteral("operation")).toString()
+                        == operation) {
+                    return core.pending.takeAt(i);
+                }
+            }
+            return {};
+        };
+        const QString avalon = QStringLiteral(
+            R"({"name":"Avalon","artists":"Roxy Music","albumName":"Avalon","uri":"youtube:track:NPdgPZ0u3zQ","liked":true,"durationMs":1000})");
+        const QString bluebird = QStringLiteral(
+            R"({"name":"Bluebird","artists":"Wings","albumName":"Band on the Run","uri":"youtube:track:Pk9vPMurHVo","liked":true,"durationMs":2000})");
+        const QString comet = QStringLiteral(
+            R"({"name":"Comet","artists":"Roxy Tribute","albumName":"Covers","uri":"youtube:track:dQw4w9WgXcQ","liked":true,"durationMs":3000})");
+
+        store.setYoutubeSignedIn(true);
+        store.showLikedSongs();
+        auto liked = request(QLatin1StringView("liked"));
+        QVERIFY(liked);
+        liked->succeed(QStringLiteral(R"({"items":[%1,%2]})").arg(avalon, bluebird));
+        QTRY_COMPARE(store.likedSongs()->count(), 2);
+        QTRY_VERIFY(!store.isLoadingSavedSongs());
+        // without a filter, the list itself shows: nothing is copied
+        QCOMPARE(store.displayedSavedSongs(), store.likedSongs());
+
+        QSignalSpy shown(&store, &LibraryStore::displayedSavedSongsChanged);
+        QSignalSpy filter(&store, &LibraryStore::savedSongsFilterChanged);
+        store.setSavedSongsFilterQuery(QStringLiteral("  band "));
+        QCOMPARE(filter.count(), 1);
+        QCOMPARE(shown.count(), 1);
+        QVERIFY(store.displayedSavedSongs() != store.likedSongs());
+        QCOMPARE(namesOf(store.displayedSavedSongs()->songs()), (QStringList {"Bluebird"}));
+        QCOMPARE(store.displayedSavedSongs()->totalDurationMs(), 2000);
+        // the whole list is left as it is
+        QCOMPARE(store.likedSongs()->count(), 2);
+        store.setSavedSongsFilterQuery(QStringLiteral("ROXY"));
+        QCOMPARE(shown.count(), 1);
+        QCOMPARE(namesOf(store.displayedSavedSongs()->songs()), (QStringList {"Avalon"}));
+
+        // a list fetched again is filtered again
+        store.refreshYoutubeCollection();
+        auto again = request(QLatin1StringView("liked"));
+        QVERIFY(again);
+        again->succeed(QStringLiteral(R"({"items":[%1,%2,%3]})").arg(avalon, bluebird, comet));
+        QTRY_COMPARE(store.likedSongs()->count(), 3);
+        QTRY_COMPARE(namesOf(store.displayedSavedSongs()->songs()), (QStringList {"Avalon", "Comet"}));
+
+        // the list opened afresh shows whole, the filter gone
+        store.showPlaylists();
+        store.showLikedSongs();
+        QVERIFY(store.savedSongsFilterQuery().isEmpty());
+        QCOMPARE(store.displayedSavedSongs(), store.likedSongs());
+        QCOMPARE(store.displayedSavedSongs()->count(), 3);
+        QCOMPARE(shown.count(), 2);
+
+        // the saved list filters its own songs, not the liked ones
+        store.setSavedSongsFilterQuery(QStringLiteral("Avalon"));
+        store.showSavedSongs();
+        QVERIFY(store.savedSongsFilterQuery().isEmpty());
+        QVERIFY(!store.likedView());
+        auto library = request(QLatin1StringView("library"));
+        QVERIFY(library);
+        library->succeed(QStringLiteral(R"({"items":[%1]})").arg(comet));
+        QTRY_COMPARE(store.savedSongs()->count(), 1);
+        QCOMPARE(store.displayedSavedSongs(), store.savedSongs());
+        store.setSavedSongsFilterQuery(QStringLiteral("Avalon"));
+        QCOMPARE(store.displayedSavedSongs()->count(), 0);
+        store.setSavedSongsFilterQuery(QStringLiteral("covers"));
+        QCOMPARE(namesOf(store.displayedSavedSongs()->songs()), (QStringList {"Comet"}));
+
+        // signing out forgets the filter with the account's songs
+        store.setYoutubeSignedIn(false);
+        QVERIFY(store.savedSongsFilterQuery().isEmpty());
+        QCOMPARE(store.displayedSavedSongs()->count(), 0);
+    }
+
     void youtubePlaylistRefreshKeepsConfirmedRowsAndCancelsOldPages()
     {
         QTemporaryDir storage;

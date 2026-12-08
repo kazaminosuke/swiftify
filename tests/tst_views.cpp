@@ -4385,6 +4385,66 @@ private slots:
         QCOMPARE(payload.value(QStringLiteral("id")).toString(), QStringLiteral("UCartist0"));
     }
 
+    void likedSongsFilterFromTheTopBar()
+    {
+        Rig rig(false, true);
+        rig.library.setYoutubeSignedIn(true, false);
+        while (rig.core.take(QStringLiteral("youtubeRequest"))) {
+        }
+        rig.library.showLikedSongs();
+        const auto liked = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(liked);
+        QCOMPARE(QJsonDocument::fromJson(liked->argument.toUtf8()).object().value(QStringLiteral("operation")).toString(),
+                 QStringLiteral("liked"));
+        liked->succeed(QStringLiteral(R"({"items":[
+            {"name":"Avalon","artists":"Roxy Music","uri":"youtube:track:NPdgPZ0u3zQ","liked":true,"durationMs":1000},
+            {"name":"Bluebird","artists":"Wings","albumName":"Band on the Run","uri":"youtube:track:Pk9vPMurHVo","liked":true,"durationMs":2000}]})"));
+        QTRY_COMPARE(rig.library.likedSongs()->count(), 2);
+
+        QQmlComponent component(&rig.engine);
+        component.setData("import QtQuick\nimport Swiftify\n"
+                          "Item { width: 1280; height: 160\n"
+                          "Window { id: host; visible: false }\n"
+                          "Rectangle { id: page; anchors.fill: parent }\n"
+                          "TopBar { width: parent.width; window: host; backdropSource: page } }", QUrl());
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *holder = qobject_cast<QQuickItem *>(object.get());
+        holder->setParentItem(rig.window->contentItem());
+        Rig::settle();
+        auto *search = holder->findChild<QQuickItem *>(QStringLiteral("toolbarSearch"));
+        QVERIFY(search);
+        QTRY_VERIFY(search->isVisible());
+        const auto view = rig.show(QStringLiteral("SavedSongsView"));
+        QVERIFY(view);
+        const auto shown = [&] { return qobject_cast<SongListModel *>(view->property("songs").value<QObject *>()); };
+        QCOMPARE(shown(), rig.library.likedSongs());
+
+        search->setProperty("text", QStringLiteral("band"));
+        Rig::settle();
+        QCOMPARE(rig.library.savedSongsFilterQuery(), QStringLiteral("band"));
+        QVERIFY(shown());
+        QCOMPARE(shown()->count(), 1);
+        QCOMPARE(shown()->at(0).name, QStringLiteral("Bluebird"));
+        QVERIFY(!view->property("showsEmpty").toBool());
+
+        search->setProperty("text", QStringLiteral("zzz"));
+        Rig::settle();
+        QVERIFY(view->property("showsEmpty").toBool());
+        QCOMPARE(view->property("emptySymbol").toString(), QStringLiteral("search_off"));
+        QVERIFY(view->property("emptyTitle").toString().contains(QStringLiteral("zzz")));
+        // not loading: the whole list is there
+        QVERIFY(!view->property("loading").toBool());
+
+        // opened again, the list shows whole and the field is empty
+        rig.library.showPlaylists();
+        rig.library.showLikedSongs();
+        Rig::settle();
+        QCOMPARE(search->property("text").toString(), QString());
+        QCOMPARE(shown(), rig.library.likedSongs());
+        QVERIFY(!view->property("showsEmpty").toBool());
+    }
+
     void searchVerticalGridsFormatUnknownCountAndYoutubeSavedSongsLabel()
     {
         Rig rig(false, true);

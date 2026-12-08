@@ -207,6 +207,7 @@ LibraryStore::LibraryStore(SpotifySession *session, Settings *settings, ErrorCen
     , m_recommendedSongs(new SongListModel(this))
     , m_recommendedPlaylists(new PlaylistListModel(this))
     , m_savedSongs(new SongListModel(this))
+    , m_filteredSavedSongs(new SongListModel(this))
     , m_recentlyPlayed(new SongListModel(this))
     , m_recommendedArtists(new ArtistListModel(this))
     , m_recommendedAlbums(new AlbumListModel(this))
@@ -242,6 +243,21 @@ LibraryStore::LibraryStore(SpotifySession *session, Settings *settings, ErrorCen
     initCollections();
 
     connect(m_savedSongs, &SongListModel::countChanged, this, &LibraryStore::savedSongTotalChanged);
+    // a filtered list follows edits to its source once they have all arrived:
+    // setSongs reports a refresh row by row
+    for (SongListModel *source : {m_savedSongs, m_likedSongs}) {
+        connect(source, &QAbstractItemModel::modelReset, this, &LibraryStore::queueSavedSongsFilterRefresh);
+        connect(source, &QAbstractItemModel::rowsInserted, this, &LibraryStore::queueSavedSongsFilterRefresh);
+        connect(source, &QAbstractItemModel::rowsRemoved, this, &LibraryStore::queueSavedSongsFilterRefresh);
+        connect(source, &QAbstractItemModel::rowsMoved, this, &LibraryStore::queueSavedSongsFilterRefresh);
+        connect(source, &QAbstractItemModel::dataChanged, this, &LibraryStore::queueSavedSongsFilterRefresh);
+    }
+    // the liked and the saved list share the page
+    connect(this, &LibraryStore::destinationChanged, this, [this] {
+        if (!m_savedSongsFilterQuery.trimmed().isEmpty()) refreshDisplayedSavedSongs();
+        announceDisplayedSavedSongs();
+    });
+    m_announcedSavedSongs = displayedSavedSongs();
     connect(this, &LibraryStore::destinationChanged, this, &LibraryStore::browseDetailsChanged);
     m_session->setInitialLibraryLoader([this] { return loadInitialLibrary(); });
     connect(m_session, &SpotifySession::loggedOut, this, &LibraryStore::reset);
@@ -572,6 +588,62 @@ void LibraryStore::refreshDisplayedSongs()
     }
 }
 
+SongListModel *LibraryStore::displayedSavedSongs() const
+{
+    if (m_savedSongsFilterQuery.trimmed().isEmpty()) {
+        return likedView() ? m_likedSongs : m_savedSongs;
+    }
+    return m_filteredSavedSongs;
+}
+
+void LibraryStore::refreshDisplayedSavedSongs()
+{
+    m_savedSongsFilterRefreshQueued = false;
+    const QString query = m_savedSongsFilterQuery.trimmed();
+    if (query.isEmpty()) {
+        if (m_filteredSavedSongs->count() > 0) m_filteredSavedSongs->clear();
+        return;
+    }
+    QList<Song> shown;
+    for (const Song &song : (likedView() ? m_likedSongs : m_savedSongs)->songs()) {
+        if (matchesPlaylistQuery(song, query)) shown.append(song);
+    }
+    m_filteredSavedSongs->setSongs(shown);
+}
+
+void LibraryStore::queueSavedSongsFilterRefresh()
+{
+    if (m_savedSongsFilterRefreshQueued || m_savedSongsFilterQuery.trimmed().isEmpty()) return;
+    m_savedSongsFilterRefreshQueued = true;
+    QMetaObject::invokeMethod(this, [this] {
+        if (m_savedSongsFilterRefreshQueued) refreshDisplayedSavedSongs();
+    }, Qt::QueuedConnection);
+}
+
+void LibraryStore::announceDisplayedSavedSongs()
+{
+    SongListModel *const shown = displayedSavedSongs();
+    if (shown == m_announcedSavedSongs) return;
+    m_announcedSavedSongs = shown;
+    emit displayedSavedSongsChanged();
+}
+
+void LibraryStore::setSavedSongsFilterQuery(const QString &query)
+{
+    if (m_savedSongsFilterQuery == query) {
+        return;
+    }
+    m_savedSongsFilterQuery = query;
+    refreshDisplayedSavedSongs();
+    emit savedSongsFilterChanged();
+    announceDisplayedSavedSongs();
+}
+
+void LibraryStore::clearSavedSongsFilter()
+{
+    setSavedSongsFilterQuery({});
+}
+
 void LibraryStore::setPlaylistFilterQuery(const QString &query)
 {
     if (m_playlistFilterQuery == query) {
@@ -761,6 +833,8 @@ void LibraryStore::showSavedSongs()
 {
     cancelDetailLoads();
     navigate({Page::Songs});
+    // after the page is set, so the list it shows changes once
+    clearSavedSongsFilter();
     if (m_youtubeMusic) {
         if (!m_hasLoadedSavedSongs) detach(loadYoutubeCollection(false));
         return;
@@ -1842,6 +1916,7 @@ void LibraryStore::setYoutubeSignedIn(bool signedIn, bool explicitChange)
     m_pendingLikedUris.clear();
     m_savedSongs->clear();
     m_likedSongs->clear();
+    clearSavedSongsFilter();
     m_recentlyPlayed->clear();
     m_recommendedSongs->clear();
     m_recommendedAlbums->setItems({});
@@ -1978,6 +2053,7 @@ void LibraryStore::showLikedSongs()
     Destination target {Page::Songs};
     target.liked = true;
     navigate(target);
+    clearSavedSongsFilter();
     if (!m_hasLoadedLikedSongs) detach(loadYoutubeCollection(true));
 }
 
@@ -3203,6 +3279,7 @@ void LibraryStore::reset()
     m_sortOrder = SortOrder::Playlist;
     m_sortReversed = false;
     refreshDisplayedSongs();
+    clearSavedSongsFilter();
 
     m_loadingPlaylists = m_loadingSongs = m_loadingHome = m_loadingSavedSongs = false;
     m_searching = m_loadingArtist = m_savingPlaylist = false;

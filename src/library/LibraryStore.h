@@ -137,6 +137,10 @@ class LibraryStore : public QObject {
     Q_PROPERTY(swiftify::PlaylistListModel *recommendedPlaylists READ recommendedPlaylists CONSTANT FINAL)
 
     Q_PROPERTY(swiftify::SongListModel *savedSongs READ savedSongs CONSTANT FINAL)
+    /// the liked or saved songs the songs page shows: the whole list, or the
+    /// rows matching savedSongsFilterQuery
+    Q_PROPERTY(swiftify::SongListModel *displayedSavedSongs READ displayedSavedSongs NOTIFY displayedSavedSongsChanged FINAL)
+    Q_PROPERTY(QString savedSongsFilterQuery READ savedSongsFilterQuery WRITE setSavedSongsFilterQuery NOTIFY savedSongsFilterChanged FINAL)
     Q_PROPERTY(swiftify::SongListModel *recentlyPlayed READ recentlyPlayed CONSTANT FINAL)
     Q_PROPERTY(swiftify::ArtistListModel *recommendedArtists READ recommendedArtists CONSTANT FINAL)
     Q_PROPERTY(swiftify::AlbumListModel *recommendedAlbums READ recommendedAlbums CONSTANT FINAL)
@@ -264,6 +268,9 @@ public:
     PlaylistListModel *recommendedPlaylists() const { return m_recommendedPlaylists; }
 
     SongListModel *savedSongs() const { return m_savedSongs; }
+    SongListModel *displayedSavedSongs() const;
+    QString savedSongsFilterQuery() const { return m_savedSongsFilterQuery; }
+    void setSavedSongsFilterQuery(const QString &query);
     SongListModel *recentlyPlayed() const { return m_recentlyPlayed; }
     ArtistListModel *recommendedArtists() const { return m_recommendedArtists; }
     AlbumListModel *recommendedAlbums() const { return m_recommendedAlbums; }
@@ -433,6 +440,8 @@ signals:
     void pinsChanged();
     void playlistViewChanged();
     void displayedPlaylistSongsChanged();
+    void displayedSavedSongsChanged();
+    void savedSongsFilterChanged();
     void searchChanged();
     void savedChanged();
     void savedSongTotalChanged();
@@ -478,6 +487,10 @@ private:
     void persistPins();
     void setSongs(const QList<Song> &songs);
     void refreshDisplayedSongs();
+    void refreshDisplayedSavedSongs();
+    void queueSavedSongsFilterRefresh();
+    void announceDisplayedSavedSongs();
+    void clearSavedSongsFilter();
     void refreshRecommendations();
     void persistSearchHistory();
     void setSearchHistory(const QList<Song> &songs);
@@ -609,6 +622,10 @@ private:
     SongListModel *m_recommendedSongs;
     PlaylistListModel *m_recommendedPlaylists;
     SongListModel *m_savedSongs;
+    SongListModel *m_filteredSavedSongs;
+    SongListModel *m_announcedSavedSongs = nullptr;
+    QString m_savedSongsFilterQuery;
+    bool m_savedSongsFilterRefreshQueued = false;
     SongListModel *m_recentlyPlayed;
     ArtistListModel *m_recommendedArtists;
     AlbumListModel *m_recommendedAlbums;

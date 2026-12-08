@@ -33,6 +33,7 @@ Item {
     property bool windowControlsOnRight: false
     property bool inspectorShown: false
     readonly property bool onPlaylist: Library.page === Library.Page.Playlist && Library.selectedPlaylist.valid
+    readonly property bool onSavedSongs: Library.page === Library.Page.Songs
     readonly property bool searching: (Session.libraryConnected || Library.youtubeMusic) && Library.page === Library.Page.Search
     readonly property bool compact: width < 600
     readonly property real buttonSize: width < 420 ? 26 : (compact ? 34 : 46)
@@ -259,11 +260,11 @@ Item {
         x: root.searchRightEdge - width
         anchors.verticalCenter: parent.verticalCenter
         z: editing ? 9 : 0
-        Reveal.shown: root.searching || root.onPlaylist
+        Reveal.shown: root.searching || root.onPlaylist || root.onSavedSongs
         width: visible ? root.reservedSearchWidth + editProgress * (expandedWidth - root.reservedSearchWidth) : 0
         placeholder: root.searching ? (Library.youtubeMusic ? qsTr("Search YouTube Music") : qsTr("Search Spotify"))
                                     : qsTr("Find in Playlist")
-        text: root.searching ? Library.searchQuery : Library.playlistFilterQuery
+        text: root.searching ? Library.searchQuery : (root.onSavedSongs ? Library.savedSongsFilterQuery : Library.playlistFilterQuery)
         onAccepted: {
             if (root.searching && Library.searchIsLink)
                 Library.openYoutubeMusicLink(text)
@@ -275,6 +276,8 @@ Item {
                 Library.searchQuery = text;
             } else if (root.onPlaylist) {
                 Library.playlistFilterQuery = text;
+            } else if (root.onSavedSongs) {
+                Library.savedSongsFilterQuery = text;
             }
         }
 

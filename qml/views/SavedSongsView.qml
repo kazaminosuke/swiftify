@@ -24,17 +24,20 @@ import Swiftify
 SongListPage {
     id: root
 
-    songs: Library.likedView ? Library.likedSongs : Library.savedSongs
-    loading: Library.loadingSavedSongs && root.songs.count === 0
+    // the whole liked or saved list, whatever the filter shows
+    readonly property SongListModel collection: Library.likedView ? Library.likedSongs : Library.savedSongs
+
+    songs: Library.displayedSavedSongs
+    loading: Library.loadingSavedSongs && root.collection.count === 0
     showsEmpty: root.songs.count === 0
-    emptySymbol: "star"
-    emptyTitle: qsTr("No Saved Songs")
-    emptyDescription: qsTr("Save tracks from Search or a playlist.")
+    emptySymbol: root.collection.count === 0 ? "star" : "search_off"
+    emptyTitle: root.collection.count === 0 ? qsTr("No Saved Songs") : qsTr("No Results for “%1”").arg(Library.savedSongsFilterQuery.trim())
+    emptyDescription: root.collection.count === 0 ? qsTr("Save tracks from Search or a playlist.") : qsTr("Check the spelling or try a new search.")
 
     hero: CollectionHero {
         kind: "PLAYLIST"
         title: Library.likedView ? qsTr("Liked Songs") : (Library.youtubeMusic ? qsTr("Library Songs") : qsTr("Favourite Songs"))
-        facts: Format.joined([Format.songCount(root.songs.count), Format.totalDuration(root.songs.totalDurationMs)], "  •  ")
+        facts: Format.joined([Format.songCount(root.collection.count), Format.totalDuration(root.collection.totalDurationMs)], "  •  ")
 
         artwork: Rectangle {
             anchors.fill: parent
