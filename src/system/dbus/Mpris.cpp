@@ -26,6 +26,9 @@
 #include <QDBusMessage>
 #include <QLoggingCategory>
 
+#include <algorithm>
+#include <limits>
+
 namespace swiftify {
 
 Q_LOGGING_CATEGORY(lcMpris, "swiftify.mpris")
@@ -353,7 +356,10 @@ void MprisPlayerAdaptor::Play()
 
 void MprisPlayerAdaptor::Seek(qlonglong offset)
 {
-    m_mpris->player()->seekBy(int(offset / 1000));
+    // an offset past the int range still moves the right way, to an end
+    const qlonglong offsetMs = std::clamp<qlonglong>(offset / 1000, std::numeric_limits<int>::min(),
+                                                     std::numeric_limits<int>::max());
+    m_mpris->player()->seekBy(int(offsetMs));
 }
 
 void MprisPlayerAdaptor::SetPosition(const QDBusObjectPath &trackId, qlonglong position)
@@ -362,7 +368,13 @@ void MprisPlayerAdaptor::SetPosition(const QDBusObjectPath &trackId, qlonglong p
     if (!m_mpris->player()->hasSong() || trackId != trackPath(m_mpris->player()->currentSong())) {
         return;
     }
-    m_mpris->player()->seek(int(position / 1000));
+    // as is a position before the start or past the end
+    const qlonglong positionMs = position / 1000;
+    const qlonglong lengthMs = std::max<qlonglong>(m_mpris->player()->durationMs(), m_mpris->player()->currentSong().durationMs);
+    if (position < 0 || (lengthMs > 0 && positionMs > lengthMs) || positionMs > std::numeric_limits<int>::max()) {
+        return;
+    }
+    m_mpris->player()->seek(int(positionMs));
 }
 
 } // namespace swiftify

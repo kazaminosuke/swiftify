@@ -47,6 +47,7 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 
 using namespace swiftify;
 using swiftify::testing::FakeCore;
@@ -1673,6 +1674,53 @@ private slots:
 
         rig.player.resume();
         QCOMPARE(mpris.playbackStatus(), QStringLiteral("Playing"));
+    }
+
+    void mprisSeeksStayWithinTheTrack()
+    {
+        Rig rig;
+        Mpris mpris(&rig.player, nullptr);
+        auto *adaptor = mpris.findChild<MprisPlayerAdaptor *>();
+        QVERIFY(adaptor);
+        const QList<Song> queue = makeQueue(2);
+        rig.core.duration = quint32(queue[0].durationMs);
+        rig.player.play(queue[0], queue);
+        rig.finishLoading();
+        QVERIFY(mpris.canSeek());
+        QTRY_COMPARE(rig.player.durationMs(), queue[0].durationMs);
+        const qlonglong lengthUs = qlonglong(queue[0].durationMs) * 1000;
+        const auto lastSeek = [&rig] {
+            for (qsizetype i = rig.core.log.size() - 1; i >= 0; --i) {
+                if (rig.core.log.at(i).startsWith(QLatin1StringView("seek "))) return rig.core.log.at(i);
+            }
+            return QString();
+        };
+        const auto seekCount = [&rig] {
+            return std::count_if(rig.core.log.cbegin(), rig.core.log.cend(),
+                                 [](const QString &entry) { return entry.startsWith(QLatin1StringView("seek ")); });
+        };
+
+        adaptor->Seek(30'000'000);
+        QTRY_COMPARE(lastSeek(), QStringLiteral("seek 30000"));
+        // an offset too large for an int seeks to the end, not somewhere before
+        adaptor->Seek(std::numeric_limits<qlonglong>::max());
+        QTRY_COMPARE(lastSeek(), QStringLiteral("seek %1").arg(queue[0].durationMs));
+        adaptor->Seek(std::numeric_limits<qlonglong>::min());
+        QTRY_COMPARE(lastSeek(), QStringLiteral("seek 0"));
+
+        const QDBusObjectPath track = mpris.metadata().value(QStringLiteral("mpris:trackid")).value<QDBusObjectPath>();
+        adaptor->SetPosition(track, 45'000'000);
+        QTRY_COMPARE(lastSeek(), QStringLiteral("seek 45000"));
+        // positions outside the track are ignored, as the specification asks
+        const auto before = seekCount();
+        adaptor->SetPosition(track, -1);
+        adaptor->SetPosition(track, lengthUs + 1000);
+        adaptor->SetPosition(track, std::numeric_limits<qlonglong>::max());
+        adaptor->SetPosition(QDBusObjectPath(QStringLiteral("/org/mpris/MediaPlayer2/TrackList/NoTrack")), 1'000'000);
+        QCoreApplication::processEvents();
+        QCOMPARE(seekCount(), before);
+        adaptor->SetPosition(track, lengthUs);
+        QTRY_COMPARE(lastSeek(), QStringLiteral("seek %1").arg(queue[0].durationMs));
     }
 #endif
 
