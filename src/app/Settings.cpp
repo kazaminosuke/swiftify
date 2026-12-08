@@ -28,6 +28,7 @@
 #include <QUrl>
 
 #include <algorithm>
+#include <cmath>
 #include <initializer_list>
 
 namespace swiftify {
@@ -50,6 +51,13 @@ QString interfaceLanguage(const QString &value)
 int quality(int kbps, int fallback)
 {
     return kbps == 96 || kbps == 160 || kbps == 320 ? kbps : fallback;
+}
+
+/// `value` within [low, high], or `fallback` when it is not a number.
+/// std::clamp returns NaN unchanged, and QSettings reads "nan" as a double.
+double bounded(double value, double low, double high, double fallback)
+{
+    return std::isnan(value) ? fallback : std::clamp(value, low, high);
 }
 
 template <typename T>
@@ -142,7 +150,7 @@ void Settings::load()
     }
     {
         const double raw = stored<double>(m_store, "visualizerSensitivity", m_visualizerSensitivity);
-        m_visualizerSensitivity = std::clamp(raw, 0.6, 1.8);
+        m_visualizerSensitivity = bounded(raw, 0.6, 1.8, m_visualizerSensitivity);
     }
     {
         const int raw = stored<int>(m_store, "streamingQuality", m_streamingQuality);
@@ -192,11 +200,11 @@ void Settings::load()
     m_livingBackdrop = stored<bool>(m_store, "livingBackdrop", m_livingBackdrop);
     {
         const double raw = stored<double>(m_store, "backdropBlur", m_backdropBlur);
-        m_backdropBlur = std::clamp(raw, 0.0, 60.0);
+        m_backdropBlur = bounded(raw, 0.0, 60.0, m_backdropBlur);
     }
     {
         const double raw = stored<double>(m_store, "backdropReactivity", m_backdropReactivity);
-        m_backdropReactivity = std::clamp(raw, 0.0, 3.0);
+        m_backdropReactivity = bounded(raw, 0.0, 3.0, m_backdropReactivity);
     }
     m_debuggingEnabled = stored<bool>(m_store, "debuggingEnabled", m_debuggingEnabled);
     m_loggingEnabled = stored<bool>(m_store, "loggingEnabled", m_loggingEnabled);
@@ -240,7 +248,7 @@ void Settings::load()
     m_trackListening = stored<bool>(m_store, "trackListening", m_trackListening);
     m_nativeTitleBar = stored<bool>(m_store, "nativeTitleBar", m_nativeTitleBar);
     m_trayIcon = stored<bool>(m_store, "trayIcon", m_trayIcon);
-    m_zoom = std::clamp(stored<double>(m_store, "zoom", m_zoom), 0.5, 2.0);
+    m_zoom = bounded(stored<double>(m_store, "zoom", m_zoom), 0.5, 2.0, m_zoom);
     m_discordEnabled = stored<bool>(m_store, "discordEnabled", false);
     const QString id = stored<QString>(m_store, "discordApplicationId", {}).trimmed();
     if (QRegularExpression(QStringLiteral("^[0-9]{17,20}$")).match(id).hasMatch()) {
@@ -344,7 +352,7 @@ void Settings::setVisualizerShape(const QString &raw)
 
 void Settings::setVisualizerSensitivity(double raw)
 {
-    const double value = std::clamp(raw, 0.6, 1.8);
+    const double value = bounded(raw, 0.6, 1.8, m_visualizerSensitivity);
     if (m_visualizerSensitivity == value) {
         return;
     }
@@ -605,7 +613,7 @@ void Settings::setLivingBackdrop(bool value)
 
 void Settings::setBackdropBlur(double raw)
 {
-    const double value = std::clamp(raw, 0.0, 60.0);
+    const double value = bounded(raw, 0.0, 60.0, m_backdropBlur);
     if (m_backdropBlur == value) {
         return;
     }
@@ -616,7 +624,7 @@ void Settings::setBackdropBlur(double raw)
 
 void Settings::setBackdropReactivity(double raw)
 {
-    const double value = std::clamp(raw, 0.0, 3.0);
+    const double value = bounded(raw, 0.0, 3.0, m_backdropReactivity);
     if (m_backdropReactivity == value) {
         return;
     }
@@ -813,7 +821,7 @@ void Settings::setTrayIcon(bool value)
 
 void Settings::setZoom(double raw)
 {
-    const double value = std::clamp(raw, 0.5, 2.0);
+    const double value = bounded(raw, 0.5, 2.0, m_zoom);
     if (qFuzzyCompare(m_zoom, value)) {
         return;
     }

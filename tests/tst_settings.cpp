@@ -252,6 +252,44 @@ private slots:
         QCOMPARE(settings.songCacheMegabytes(), 1000);
     }
 
+    // QSettings writes NaN as "nan" and reads it back as a double, and
+    // std::clamp passes NaN through. A stored NaN zoom broke every size in the
+    // window on each start.
+    void notANumberKeepsTheDefault()
+    {
+        QTemporaryDir directory;
+        const QString path = directory.filePath(QStringLiteral("swiftify.conf"));
+        {
+            QSettings store(path, QSettings::IniFormat);
+            for (const char *key : {"zoom", "visualizerSensitivity", "backdropBlur", "backdropReactivity"}) {
+                store.setValue(QLatin1StringView(key), qQNaN());
+            }
+        }
+        const Settings defaults(directory.filePath(QStringLiteral("defaults.conf")));
+        Settings settings(path);
+        QCOMPARE(settings.zoom(), defaults.zoom());
+        QCOMPARE(settings.visualizerSensitivity(), defaults.visualizerSensitivity());
+        QCOMPARE(settings.backdropBlur(), defaults.backdropBlur());
+        QCOMPARE(settings.backdropReactivity(), defaults.backdropReactivity());
+
+        settings.setZoom(1.25);
+        settings.setBackdropBlur(12);
+        QSignalSpy zoomed(&settings, &Settings::zoomChanged);
+        QSignalSpy blurred(&settings, &Settings::backdropBlurChanged);
+        settings.setZoom(qQNaN());
+        settings.setBackdropBlur(qQNaN());
+        settings.setVisualizerSensitivity(qQNaN());
+        settings.setBackdropReactivity(qQNaN());
+        QCOMPARE(zoomed.count(), 0);
+        QCOMPARE(blurred.count(), 0);
+        QCOMPARE(settings.zoom(), 1.25);
+        QCOMPARE(settings.backdropBlur(), 12.0);
+        QCOMPARE(settings.visualizerSensitivity(), defaults.visualizerSensitivity());
+        QCOMPARE(settings.backdropReactivity(), defaults.backdropReactivity());
+        settings.sync();
+        QCOMPARE(QSettings(path, QSettings::IniFormat).value(QStringLiteral("zoom")).toDouble(), 1.25);
+    }
+
     void changesNotifyOnceAndPersistUnderTheMacKeys()
     {
         QTemporaryDir directory;
