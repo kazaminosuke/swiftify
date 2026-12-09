@@ -85,6 +85,9 @@ Item {
             required property int index
             required property string words
             required property bool hasWordTimings
+            required property string background
+            required property bool hasBackgroundTimings
+            required property bool alternate
             readonly property bool active: !Player.lyricsSynchronized || Player.activeLyricIndex === index
             property bool highlighted: false
             property real glowStrength: active ? 1 : 0
@@ -94,7 +97,7 @@ Item {
             }
 
             width: Math.max(0, list.width - list.leftMargin - list.rightMargin)
-            height: label.implicitHeight + 44
+            height: label.implicitHeight + 44 + (backing.visible ? backing.implicitHeight + 4 : 0)
 
             property real lag: 0
             transform: Translate { y: line.lag }
@@ -118,7 +121,8 @@ Item {
             property real springing: active ? 1 : 0.96
             property real eased: active ? 1 : 0.96
             scale: Appearance.reduceMotion ? eased : springing
-            transformOrigin: Item.Left
+            // a duet's other singer answers from the far side
+            transformOrigin: alternate ? Item.Right : Item.Left
 
             Behavior on springing {
                 enabled: !Appearance.reduceMotion
@@ -158,6 +162,7 @@ Item {
                 width: Math.max(0, parent.width - 48)
                 x: 24
                 y: 22
+                horizontalAlignment: line.alternate ? Qt.AlignRight : Qt.AlignLeft
                 text: line.words.length > 0 || !Player.lyricsSynchronized ? line.words : "♪"
                 model: wordHighlight ? Player.lyrics : null
                 timedRow: Settings.smoothLyrics && Player.lyricsSynchronized && line.active && line.hasWordTimings
@@ -181,6 +186,32 @@ Item {
                     blurMax: 24
                     shadowHorizontalOffset: 0
                     shadowVerticalOffset: 0
+                }
+            }
+
+            // the backing vocal, smaller beneath the lead and swept on its own timing
+            LyricText {
+                id: backing
+                objectName: "lyricBackground"
+                visible: line.background.length > 0
+                width: label.width
+                x: label.x
+                y: label.y + label.implicitHeight + 4
+                horizontalAlignment: label.horizontalAlignment
+                text: line.background
+                model: wordHighlight ? Player.lyrics : null
+                background: true
+                timedRow: Settings.smoothLyrics && Player.lyricsSynchronized && line.active
+                          && line.hasBackgroundTimings ? line.index : -1
+                inViewport: label.inViewport
+                upcomingColor: label.upcomingColor
+                font.pixelSize: 21
+                font.weight: Font.DemiBold
+                color: "white"
+                opacity: line.active ? 0.8 : 0.24
+
+                Behavior on opacity {
+                    NumberAnimation { duration: Appearance.duration(320); easing.type: Easing.InOutQuad }
                 }
             }
 

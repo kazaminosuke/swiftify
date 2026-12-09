@@ -39,6 +39,12 @@ struct LyricLine {
     QString words;
     QList<LyricWord> timings;
     bool hasKnownEnd = false;
+    /// a backing vocal sung over the line (TTML `ttm:role="x-bg"`), with
+    /// word timing of its own on the track clock
+    QString background;
+    QList<LyricWord> backgroundTimings;
+    /// led by a duet's other singer (TTML `ttm:agent`), shown from the far side
+    bool alternate = false;
 };
 
 /// spotify's color-lyrics, as the core returns them (SpotifyLyrics.swift)
@@ -80,6 +86,9 @@ public:
         StartTimeMsRole,
         EndTimeMsRole,
         HasWordTimingsRole,
+        BackgroundRole,
+        HasBackgroundTimingsRole,
+        AlternateRole,
     };
 
     explicit LyricsModel(QObject *parent = nullptr);

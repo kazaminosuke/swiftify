@@ -986,6 +986,84 @@ private slots:
         QVERIFY(!Lyrics::fromTtml(QStringLiteral("<!DOCTYPE tt><tt><body><p>Bad</p></body></tt>")));
     }
 
+    void ttmlKeepsBackingVocalsAndDuetSingersApartFromTheLead()
+    {
+        // Apple's word-timed lyrics, and Swiftify's LyricsPlus conversion,
+        // put a backing vocal inside the lead's line and name each singer.
+        const auto lyrics = Lyrics::fromTtml(QStringLiteral(
+            "<tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:ttm=\"http://www.w3.org/ns/ttml#metadata\">"
+            "<head><metadata><ttm:agent type=\"person\" xml:id=\"v1\"/><ttm:agent type=\"person\" xml:id=\"v2\"/>"
+            "<ttm:agent type=\"group\" xml:id=\"v1000\"/></metadata></head><body><div>"
+            "<p begin=\"153154ms\" end=\"156038ms\" ttm:agent=\"v1\"><span begin=\"0ms\" end=\"195ms\">Move</span> "
+            "<span begin=\"195ms\" end=\"331ms\">it</span> <span begin=\"1688ms\" end=\"2168ms\">oh</span> "
+            "<span ttm:role=\"x-bg\"><span begin=\"751ms\" end=\"1063ms\">(Move</span> "
+            "<span begin=\"1063ms\" end=\"1202ms\">it</span> <span begin=\"2245ms\" end=\"2884ms\">oh)</span></span></p>"
+            "<p begin=\"157000ms\" end=\"158000ms\" ttm:agent=\"v2\"><span begin=\"0ms\" end=\"500ms\">Answer</span></p>"
+            "<p begin=\"159000ms\" end=\"160000ms\" ttm:agent=\"v1000\">Together</p>"
+            "<p begin=\"161000ms\" end=\"162000ms\"><span ttm:role=\"x-bg\">"
+            "<span begin=\"0ms\" end=\"400ms\">(Ooh)</span></span></p>"
+            "</div></body></tt>"));
+        QVERIFY(lyrics && lyrics->synchronized);
+        QCOMPARE(lyrics->lines.size(), 4);
+        const auto &first = lyrics->lines[0];
+        QCOMPARE(first.words, QStringLiteral("Move it oh"));
+        // the echo overlaps the lead, yet both keep every word's timing
+        QCOMPARE(first.timings.size(), 3);
+        QCOMPARE(first.background, QStringLiteral("Move it oh"));
+        QCOMPARE(first.backgroundTimings.size(), 3);
+        QCOMPARE(first.backgroundTimings[0].startTimeMs, 153905u);
+        QCOMPARE(first.backgroundTimings[0].offset, 0);
+        QCOMPARE(first.backgroundTimings[0].length, 4);
+        QCOMPARE(first.backgroundTimings[2].offset, 8);
+        QCOMPARE(first.backgroundTimings[2].length, 2);
+        QCOMPARE(first.backgroundTimings[2].endTimeMs, 156038u);
+        QVERIFY(!first.alternate);
+        QVERIFY(lyrics->lines[1].alternate);
+        QVERIFY(!lyrics->lines[2].alternate);
+        // a line of nothing but a backing vocal is shown as the line
+        QCOMPARE(lyrics->lines[3].words, QStringLiteral("Ooh"));
+        QVERIFY(lyrics->lines[3].background.isEmpty());
+        QCOMPARE(lyrics->lines[3].timings.size(), 1);
+        QCOMPARE(lyrics->wordIndex(0, 153400), 1);
+        QCOMPARE(lyrics->wordIndex(0, 154000), -1);
+
+        LyricsModel model;
+        model.setLines(lyrics->lines);
+        QCOMPARE(model.data(model.index(0), LyricsModel::BackgroundRole).toString(), QStringLiteral("Move it oh"));
+        QVERIFY(model.data(model.index(0), LyricsModel::HasBackgroundTimingsRole).toBool());
+        QVERIFY(model.data(model.index(1), LyricsModel::AlternateRole).toBool());
+        QVERIFY(!model.data(model.index(2), LyricsModel::HasBackgroundTimingsRole).toBool());
+
+        // an edited sidecar keeps the backing vocal and the duet
+        auto edited = *lyrics;
+        QVERIFY(edited.editLine(0, 153654, first.words));
+        const auto saved = Lyrics::fromTtml(QString::fromUtf8(edited.toTtml()));
+        QVERIFY(saved.has_value());
+        QCOMPARE(saved->lines[0].background, QStringLiteral("Move it oh"));
+        QCOMPARE(saved->lines[0].backgroundTimings[0].startTimeMs, 154405u);
+        QCOMPARE(saved->lines[0].timings[2].startTimeMs, 155342u);
+        QVERIFY(saved->lines[1].alternate);
+        QVERIFY(!saved->lines[2].alternate);
+    }
+
+    void ttmlWithoutDeclaredSingersLetsTheFirstNamedOneLead()
+    {
+        const auto lyrics = Lyrics::fromTtml(QStringLiteral(
+            "<tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:ttm=\"http://www.w3.org/ns/ttml#metadata\"><body>"
+            "<div ttm:agent=\"v2\"><p begin=\"1s\" end=\"2s\">first</p></div>"
+            "<div><p begin=\"3s\" end=\"4s\" ttm:agent=\"v1\">second</p>"
+            "<p begin=\"5s\" end=\"6s\">third (with parentheses) inside</p>"
+            "<p begin=\"7s\" end=\"8s\">lead <span ttm:role=\"x-bg\">(one) and (two)</span></p></div>"
+            "</body></tt>"));
+        QVERIFY(lyrics && lyrics->synchronized);
+        QVERIFY(!lyrics->lines[0].alternate);
+        QVERIFY(lyrics->lines[1].alternate);
+        QVERIFY(!lyrics->lines[2].alternate);
+        QCOMPARE(lyrics->lines[2].words, QStringLiteral("third (with parentheses) inside"));
+        // only parentheses wrapping the whole backing vocal are dropped
+        QCOMPARE(lyrics->lines[3].background, QStringLiteral("(one) and (two)"));
+    }
+
     void appleTtmlUsesTrackRelativeWordTimes()
     {
         const auto lyrics = Lyrics::fromTtml(QStringLiteral(

@@ -4315,6 +4315,120 @@ private slots:
         QCOMPARE(brightPixels(350), early);
     }
 
+    void backingVocalsAndDuetsShowInBothLyricViews()
+    {
+        Rig rig;
+        rig.settings.setPerformanceMode(true);
+        QFile lyrics(rig.directory.filePath(QStringLiteral("duet.ttml")));
+        QVERIFY(lyrics.open(QIODevice::WriteOnly));
+        lyrics.write("<tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:ttm=\"http://www.w3.org/ns/ttml#metadata\">"
+                     "<head><metadata><ttm:agent type=\"person\" xml:id=\"v1\"/><ttm:agent type=\"person\" xml:id=\"v2\"/>"
+                     "</metadata></head><body><div>"
+                     "<p begin=\"0ms\" end=\"4000ms\" ttm:agent=\"v1\"><span begin=\"0ms\" end=\"1000ms\">lead</span> "
+                     "<span ttm:role=\"x-bg\"><span begin=\"500ms\" end=\"2000ms\">(echo)</span></span></p>"
+                     "<p begin=\"5000ms\" end=\"6000ms\" ttm:agent=\"v2\">answer</p>"
+                     "<p begin=\"7000ms\" end=\"8000ms\" ttm:agent=\"v1\">again</p></div></body></tt>");
+        lyrics.close();
+        Song song;
+        song.uri = QUrl::fromLocalFile(rig.directory.filePath(QStringLiteral("duet.flac"))).toString();
+        song.durationMs = 200'000;
+        rig.player.play(song, {song});
+        Rig::settle();
+        QVERIFY(rig.player.lyricsSynchronized());
+
+        for (const auto &[view, listName] : {std::pair{QStringLiteral("ImmersiveLyrics"), QStringLiteral("immersiveLyricsList")},
+                                              std::pair{QStringLiteral("LyricsPanel"), QStringLiteral("lyricsList")}}) {
+            const auto panel = rig.show(view);
+            QVERIFY(panel);
+            panel->setWidth(480);
+            auto *list = panel->findChild<QQuickItem *>(listName);
+            QVERIFY2(list, qPrintable(view));
+            Rig::settle();
+            rig.render();
+            const auto lineAt = [&](int index) {
+                QQuickItem *line = nullptr;
+                QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, line), Q_ARG(int, index));
+                return line;
+            };
+            auto *first = lineAt(0);
+            auto *second = lineAt(1);
+            QVERIFY2(first && second, qPrintable(view));
+            auto *backing = first->findChild<QQuickItem *>(QStringLiteral("lyricBackground"));
+            auto *lead = first->findChild<QQuickItem *>(QStringLiteral("lyricText"));
+            QVERIFY(backing && lead);
+            QVERIFY(backing->isVisible());
+            QCOMPARE(backing->property("text").toString(), QStringLiteral("echo"));
+            QCOMPARE(lead->property("text").toString(), QStringLiteral("lead"));
+            // the backing vocal sits below the lead, inside the line
+            QVERIFY(backing->y() >= lead->y() + lead->height() - 1);
+            QVERIFY(first->height() >= backing->y() + backing->height());
+            QVERIFY(!second->findChild<QQuickItem *>(QStringLiteral("lyricBackground"))->isVisible());
+            const auto alignment = [](QQuickItem *line) {
+                return line->findChild<QQuickItem *>(QStringLiteral("lyricText"))
+                    ->property("horizontalAlignment").value<Qt::Alignment>();
+            };
+            QCOMPARE(alignment(first), Qt::Alignment(Qt::AlignLeft));
+            QCOMPARE(alignment(second), Qt::Alignment(Qt::AlignRight));
+        }
+    }
+
+    void karaokeSweepsARightAlignedBackingVocalFromItsOwnStart()
+    {
+        Rig rig(false, true);
+        LyricTextItem label(rig.window->contentItem());
+        rig.window->setColor(Qt::black);
+        QFont font;
+        font.setPixelSize(30);
+        font.setBold(true);
+        label.setFont(font);
+        label.setWidth(300);
+        label.setColor(Qt::white);
+        label.setUpcomingColor(Qt::black);
+        const QString lead = QStringLiteral("lead");
+        const QString echo = QStringLiteral("echo");
+        LyricLine line{0, 2000, lead, {{0, 400, 0, lead.size()}}, true};
+        line.background = echo;
+        line.backgroundTimings = {{1000, 2000, 0, echo.size()}};
+        LyricsModel model;
+        model.setLines({line});
+        label.setModel(&model);
+        label.setText(echo);
+        label.setBackground(true);
+        label.setHorizontalAlignment(Qt::AlignRight);
+        label.setTimedRow(0);
+
+        const auto brightColumns = [&](qreal position) {
+            label.setPositionMs(position);
+            rig.render();
+            const auto frame = rig.render();
+            const qreal ratio = rig.window->devicePixelRatio();
+            int first = -1;
+            int count = 0;
+            for (int x = 0; x < std::min(frame.width(), qCeil(label.width() * ratio)); ++x) {
+                for (int y = 0; y < std::min(frame.height(), qCeil(label.height() * ratio)); ++y) {
+                    if (frame.pixelColor(x, y).lightness() > 150) {
+                        if (first < 0) first = x;
+                        ++count;
+                        break;
+                    }
+                }
+            }
+            return std::pair{first, count};
+        };
+        // the lead vocal's timing does not light the backing vocal
+        QCOMPARE(brightColumns(400).second, 0);
+        const auto half = brightColumns(1500);
+        const auto whole = brightColumns(2000);
+        QVERIFY(half.second > 0 && half.second < whole.second);
+        // the sweep starts where the right-aligned glyphs start
+        QVERIFY2(whole.first > qCeil(label.width() * rig.window->devicePixelRatio() / 2),
+                 qPrintable(QString::number(whole.first)));
+        QCOMPARE(half.first, whole.first);
+        // text that is not the row's backing vocal stays unswept
+        label.setText(lead);
+        QCOMPARE(brightColumns(1500).second, brightColumns(0).second);
+    }
+
     void queueDragDropAndLikeButtonAndClickableArtistWork()
     {
         Rig rig(false, true);

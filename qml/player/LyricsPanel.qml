@@ -69,10 +69,13 @@ Item {
             required property int index
             required property string words
             required property bool hasWordTimings
+            required property string background
+            required property bool hasBackgroundTimings
+            required property bool alternate
             readonly property bool active: !Player.lyricsSynchronized || Player.activeLyricIndex === index
 
             width: Math.max(0, list.width - list.leftMargin - list.rightMargin)
-            height: text.implicitHeight
+            height: text.implicitHeight + (backing.visible ? backing.implicitHeight + 2 : 0)
 
             property real lag: 0
             transform: Translate { y: line.lag }
@@ -96,7 +99,9 @@ Item {
                 id: text
                 objectName: "lyricText"
                 width: parent.width
-                transformOrigin: Item.TopLeft
+                // a duet's other singer answers from the far side
+                horizontalAlignment: line.alternate ? Qt.AlignRight : Qt.AlignLeft
+                transformOrigin: line.alternate ? Item.TopRight : Item.TopLeft
                 text: line.words.length > 0 || !Player.lyricsSynchronized ? line.words : "♪"
                 model: wordHighlight ? Player.lyrics : null
                 timedRow: Settings.smoothLyrics && Player.lyricsSynchronized && line.active && line.hasWordTimings
@@ -121,6 +126,34 @@ Item {
                     enabled: !root.suspended && Appearance.reduceMotion && !Appearance.performanceMode
                     NumberAnimation { duration: 420; easing.type: Easing.OutCubic }
                 }
+                Behavior on opacity {
+                    enabled: !root.suspended
+                    NumberAnimation { duration: Appearance.duration(280); easing.type: Easing.InOutQuad }
+                }
+            }
+
+            // the backing vocal, smaller beneath the lead and swept on its own timing
+            LyricText {
+                id: backing
+                objectName: "lyricBackground"
+                visible: line.background.length > 0
+                width: parent.width
+                y: text.implicitHeight + 2
+                horizontalAlignment: text.horizontalAlignment
+                transformOrigin: text.transformOrigin
+                text: line.background
+                model: wordHighlight ? Player.lyrics : null
+                background: true
+                timedRow: Settings.smoothLyrics && Player.lyricsSynchronized && line.active
+                          && line.hasBackgroundTimings ? line.index : -1
+                inViewport: text.inViewport
+                upcomingColor: text.upcomingColor
+                font.pixelSize: 16
+                font.weight: Font.DemiBold
+                color: root.scheme.onSurface
+                scale: text.scale
+                opacity: line.active ? 0.78 : 0.28
+
                 Behavior on opacity {
                     enabled: !root.suspended
                     NumberAnimation { duration: Appearance.duration(280); easing.type: Easing.InOutQuad }

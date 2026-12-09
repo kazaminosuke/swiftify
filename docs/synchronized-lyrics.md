@@ -26,7 +26,13 @@ The original LRC or TTML file remains available alongside that sidecar. Regular
 TTML resolves `begin`, `end` and `dur` relative to their parent, including clock,
 frame and tick units. Apple Music's `itunes` profile and existing Swiftify edits
 also support their authored absolute spans. A document with collapsed timings can
-still be read as plain text. External timed lyrics gain music notes at a long
+still be read as plain text. A backing vocal marked `ttm:role="x-bg"` is shown
+in smaller type beneath its line and swept on its own word timing, without the
+parentheses that only set it apart inside the line. When `ttm:agent` names
+more than one singer, lines led by a singer other than the first declared
+person are set from the far side; a `group` agent is never set apart. Edited
+sidecars keep both. LyricsPlus word timing derived from Apple Music keeps its
+backing vocals and duet singers the same way. External timed lyrics gain music notes at a long
 intro or a gap with a known end to the previous vocal cue.
 
 External lookups can read song and artist credits from music video titles and

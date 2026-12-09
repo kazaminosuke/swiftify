@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace swiftify {
 
@@ -73,7 +74,51 @@ void sortAndFinish(QList<LyricLine> &lines)
             word.startTimeMs = std::clamp(word.startTimeMs, line.startTimeMs, line.endTimeMs);
             word.endTimeMs = std::min(word.endTimeMs, line.endTimeMs);
         }
+        // A backing vocal may run on past the lead's last word.
+        quint32 backgroundEnd = line.endTimeMs;
+        for (const auto &word : line.backgroundTimings) {
+            backgroundEnd = std::max(backgroundEnd, word.endTimeMs);
+        }
+        for (auto &word : line.backgroundTimings) {
+            word.startTimeMs = std::clamp(word.startTimeMs, line.startTimeMs, backgroundEnd);
+            word.endTimeMs = std::min(word.endTimeMs, backgroundEnd);
+        }
     }
+}
+
+bool hasSungWord(const QList<LyricWord> &timings)
+{
+    return std::any_of(timings.cbegin(), timings.cend(),
+                       [](const auto &word) { return word.endTimeMs > word.startTimeMs; });
+}
+
+/// Trims text the way a line is shown and keeps its word cues on the same
+/// characters. A backing vocal also loses the parentheses around it, which
+/// only marked it apart inside the lead's line.
+void trimCued(QString &text, QList<LyricWord> &timings, bool dropParentheses)
+{
+    const QStringView view(text);
+    const auto trimmed = view.trimmed();
+    qsizetype from = trimmed.data() - view.data();
+    qsizetype length = trimmed.size();
+    if (dropParentheses && length >= 2 && trimmed.front() == u'(' && trimmed.back() == u')'
+        && trimmed.indexOf(u'(', 1) < 0 && trimmed.lastIndexOf(u')', length - 2) < 0) {
+        const auto inner = trimmed.sliced(1, length - 2).trimmed();
+        from = inner.data() - view.data();
+        length = inner.size();
+    }
+    QList<LyricWord> kept;
+    kept.reserve(timings.size());
+    for (auto word : timings) {
+        const qsizetype start = std::max(word.offset, from);
+        const qsizetype end = std::min(word.offset + word.length, from + length);
+        if (end <= start) continue;
+        word.offset = start - from;
+        word.length = end - start;
+        kept.append(word);
+    }
+    text = text.mid(from, length);
+    timings = std::move(kept);
 }
 
 void finishLyrics(Lyrics &lyrics)
@@ -90,6 +135,7 @@ void finishLyrics(Lyrics &lyrics)
             line.startTimeMs = line.endTimeMs = 0;
             line.hasKnownEnd = false;
             line.timings.clear();
+            line.backgroundTimings.clear();
         }
     }
 }
@@ -229,7 +275,14 @@ struct TtmlFrame {
     bool hasOwnEnd = false;
     bool hasInheritedTiming = false;
     bool preserveSpace = false;
+    /// inside a backing-vocal span
+    bool background = false;
+    /// the duet singer this element and its children belong to
+    QString agent;
 };
+
+constexpr auto TtmlMetadataNs = u"http://www.w3.org/ns/ttml#metadata";
+constexpr auto XmlNs = u"http://www.w3.org/XML/1998/namespace";
 
 QString sidecarPath(const QString &musicPath, QLatin1StringView suffix)
 {
@@ -325,6 +378,11 @@ std::optional<Lyrics> Lyrics::fromTtml(const QString &text)
     bool apple = false;
     bool declaredUntimed = false;
     bool anyTimedLine = false;
+    // Duet singers: the first person declared, or else the first named on a
+    // line, leads; a group singing together is never set apart.
+    QString leadAgent;
+    QStringList groupAgents;
+    QString lineAgent;
     while (!xml.atEnd()) {
         const auto token = xml.readNext();
         if (token == QXmlStreamReader::DTD || token == QXmlStreamReader::EntityReference) {
@@ -378,9 +436,20 @@ std::optional<Lyrics> Lyrics::fromTtml(const QString &text)
             frame.hasOwnTiming = frame.hasBegin || frame.hasOwnEnd;
             frame.hasInheritedTiming = !stack.isEmpty()
                 && (stack.last().hasOwnTiming || stack.last().hasInheritedTiming);
-            const auto space = attrs.value(u"http://www.w3.org/XML/1998/namespace", u"space");
+            const auto space = attrs.value(XmlNs, u"space");
             frame.preserveSpace = space == u"preserve"
                 || (space.isEmpty() && !stack.isEmpty() && stack.last().preserveSpace);
+            frame.background = (!stack.isEmpty() && stack.last().background)
+                || (name == u"span" && attrs.value(TtmlMetadataNs, u"role") == u"x-bg");
+            const auto agent = attrs.value(TtmlMetadataNs, u"agent").trimmed();
+            frame.agent = !agent.isEmpty() ? agent.toString() : stack.isEmpty() ? QString() : stack.last().agent;
+            if (name == u"agent" && xml.namespaceUri() == TtmlMetadataNs) {
+                const auto id = attrs.value(XmlNs, u"id").trimmed();
+                if (!id.isEmpty()) {
+                    if (attrs.value(u"type") == u"group") groupAgents.append(id.toString());
+                    else if (leadAgent.isEmpty()) leadAgent = id.toString();
+                }
+            }
             if (endMs) {
                 frame.end = frame.end ? std::min(*frame.end, base + *endMs) : base + *endMs;
             }
@@ -395,54 +464,64 @@ std::optional<Lyrics> Lyrics::fromTtml(const QString &text)
                 }
                 inLine = true;
                 line = {quint32(frame.start), frame.end ? quint32(*frame.end) : 0, {}, {}, frame.hasOwnEnd};
+                lineAgent = frame.agent;
+                if (leadAgent.isEmpty() && !lineAgent.isEmpty() && !groupAgents.contains(lineAgent)) {
+                    leadAgent = lineAgent;
+                }
             } else if (inLine && name == u"span") {
-                frame.offset = line.words.size();
-                frame.childTimings = line.timings.size();
+                frame.offset = frame.background ? line.background.size() : line.words.size();
+                frame.childTimings = frame.background ? line.backgroundTimings.size() : line.timings.size();
             } else if (inLine && name == u"br") {
-                if (line.words.endsWith(u' ')) line.words.chop(1);
-                line.words += u'\n';
+                auto &text = frame.background ? line.background : line.words;
+                if (text.endsWith(u' ')) text.chop(1);
+                text += u'\n';
             }
             stack.append(std::move(frame));
         } else if (xml.isCharacters() && inLine) {
+            auto &text = stack.last().background ? line.background : line.words;
             if (stack.last().preserveSpace) {
-                line.words += xml.text();
+                text += xml.text();
             } else {
                 // XML formatting whitespace does not participate in lyric timing or wrapping.
                 for (const QChar character : xml.text()) {
                     if (character == u' ' || character == u'\n' || character == u'\r' || character == u'\t') {
-                        if (!line.words.isEmpty() && !line.words.endsWith(u' ') && !line.words.endsWith(u'\n')) {
-                            line.words += u' ';
+                        if (!text.isEmpty() && !text.endsWith(u' ') && !text.endsWith(u'\n')) {
+                            text += u' ';
                         }
                     } else {
-                        line.words += character;
+                        text += character;
                     }
                 }
             }
         } else if (xml.isEndElement() && !stack.isEmpty()) {
             const auto frame = stack.takeLast();
-            if (inLine && frame.name == u"span" && frame.hasOwnTiming && frame.childTimings == line.timings.size()) {
-                const auto raw = QStringView(line.words).sliced(frame.offset);
+            auto &cues = frame.background ? line.backgroundTimings : line.timings;
+            if (inLine && frame.name == u"span" && frame.hasOwnTiming && frame.childTimings == cues.size()) {
+                const auto raw = QStringView(frame.background ? line.background : line.words).sliced(frame.offset);
                 const auto word = raw.trimmed();
                 if (!word.isEmpty() && frame.start >= line.startTimeMs
                     && (!frame.end || *frame.end >= frame.start)
-                    && (line.timings.isEmpty() || frame.start >= line.timings.last().startTimeMs)) {
+                    && (cues.isEmpty() || frame.start >= cues.last().startTimeMs)) {
                     const auto end = frame.hasOwnEnd && frame.end ? quint32(*frame.end) : 0;
-                    line.timings.append({quint32(frame.start), end,
-                                         frame.offset + (word.data() - raw.data()), word.size()});
+                    cues.append({quint32(frame.start), end, frame.offset + (word.data() - raw.data()), word.size()});
                 }
             } else if (frame.name == u"p") {
                 inLine = false;
-                const bool timedLine = frame.hasOwnTiming || frame.hasInheritedTiming || !line.timings.isEmpty();
+                const bool timedLine = frame.hasOwnTiming || frame.hasInheritedTiming || !line.timings.isEmpty()
+                    || !line.backgroundTimings.isEmpty();
                 if (frame.end && *frame.end < frame.start) continue;
-                const auto trimmed = QStringView(line.words).trimmed();
-                if (trimmed.isEmpty() && !timedLine) continue;
+                trimCued(line.words, line.timings, false);
+                trimCued(line.background, line.backgroundTimings, true);
+                if (line.words.isEmpty()) {
+                    // only a backing vocal is sung: it is the line
+                    line.words = std::exchange(line.background, {});
+                    line.timings = std::exchange(line.backgroundTimings, {});
+                }
+                if (line.words.isEmpty() && !timedLine) continue;
                 if (!frame.hasBegin && !line.timings.isEmpty()) {
                     line.startTimeMs = line.timings.first().startTimeMs;
                 }
-                for (auto &word : line.timings) {
-                    word.offset -= trimmed.data() - line.words.constData();
-                }
-                line.words = trimmed.toString();
+                line.alternate = !lineAgent.isEmpty() && lineAgent != leadAgent && !groupAgents.contains(lineAgent);
                 anyTimedLine |= timedLine;
                 lyrics.lines.append(std::move(line));
             }
@@ -490,30 +569,57 @@ QByteArray Lyrics::toTtml() const
     QByteArray data;
     QXmlStreamWriter xml(&data);
     xml.writeStartDocument();
+    const bool duet = std::any_of(lines.cbegin(), lines.cend(), [](const auto &line) { return line.alternate; });
+    const bool backing = std::any_of(lines.cbegin(), lines.cend(),
+                                     [](const auto &line) { return !line.background.isEmpty(); });
+    const QString metadata = QString(TtmlMetadataNs);
     xml.writeStartElement(QStringLiteral("tt"));
     xml.writeDefaultNamespace(QStringLiteral("http://www.w3.org/ns/ttml"));
+    if (duet || backing) xml.writeNamespace(metadata, QStringLiteral("ttm"));
     xml.writeAttribute(QStringLiteral("xml:space"), QStringLiteral("preserve"));
+    if (duet) {
+        xml.writeStartElement(QStringLiteral("head"));
+        xml.writeStartElement(QStringLiteral("metadata"));
+        for (const auto id : {QStringLiteral("v1"), QStringLiteral("v2")}) {
+            xml.writeEmptyElement(metadata, QStringLiteral("agent"));
+            xml.writeAttribute(QStringLiteral("type"), QStringLiteral("person"));
+            xml.writeAttribute(QStringLiteral("xml:id"), id);
+        }
+        xml.writeEndElement();
+        xml.writeEndElement();
+    }
     xml.writeStartElement(QStringLiteral("body"));
     xml.writeStartElement(QStringLiteral("div"));
+    const auto writeCued = [&](const QString &text, const QList<LyricWord> &timings, quint32 lineStart) {
+        qsizetype position = 0;
+        for (const auto &word : timings) {
+            xml.writeCharacters(text.mid(position, word.offset - position));
+            xml.writeStartElement(QStringLiteral("span"));
+            xml.writeAttribute(QStringLiteral("begin"), time(word.startTimeMs - lineStart));
+            if (word.endTimeMs > word.startTimeMs) {
+                xml.writeAttribute(QStringLiteral("end"), time(word.endTimeMs - lineStart));
+            }
+            xml.writeCharacters(text.mid(word.offset, word.length));
+            xml.writeEndElement();
+            position = word.offset + word.length;
+        }
+        xml.writeCharacters(text.mid(position));
+    };
     for (const auto &line : lines) {
         xml.writeStartElement(QStringLiteral("p"));
         if (synchronized) {
             xml.writeAttribute(QStringLiteral("begin"), time(line.startTimeMs));
             if (line.hasKnownEnd) xml.writeAttribute(QStringLiteral("end"), time(line.endTimeMs));
         }
-        qsizetype position = 0;
-        for (const auto &word : line.timings) {
-            xml.writeCharacters(line.words.mid(position, word.offset - position));
+        if (duet) xml.writeAttribute(metadata, QStringLiteral("agent"), line.alternate ? QStringLiteral("v2") : QStringLiteral("v1"));
+        writeCued(line.words, synchronized ? line.timings : QList<LyricWord>{}, line.startTimeMs);
+        if (!line.background.isEmpty()) {
+            xml.writeCharacters(QStringLiteral(" "));
             xml.writeStartElement(QStringLiteral("span"));
-            xml.writeAttribute(QStringLiteral("begin"), time(word.startTimeMs - line.startTimeMs));
-            if (word.endTimeMs > word.startTimeMs) {
-                xml.writeAttribute(QStringLiteral("end"), time(word.endTimeMs - line.startTimeMs));
-            }
-            xml.writeCharacters(line.words.mid(word.offset, word.length));
+            xml.writeAttribute(metadata, QStringLiteral("role"), QStringLiteral("x-bg"));
+            writeCued(line.background, synchronized ? line.backgroundTimings : QList<LyricWord>{}, line.startTimeMs);
             xml.writeEndElement();
-            position = word.offset + word.length;
         }
-        xml.writeCharacters(line.words.mid(position));
         xml.writeEndElement();
     }
     xml.writeEndElement();
@@ -563,6 +669,10 @@ bool Lyrics::editLine(int index, quint32 start, const QString &text)
     const qint64 delta = qint64(boundedTime(start)) - line.startTimeMs;
     line.startTimeMs = boundedTime(qint64(line.startTimeMs) + delta);
     line.endTimeMs = boundedTime(qint64(line.endTimeMs) + delta);
+    for (auto &word : line.backgroundTimings) {
+        word.startTimeMs = boundedTime(qint64(word.startTimeMs) + delta);
+        if (word.endTimeMs) word.endTimeMs = boundedTime(qint64(word.endTimeMs) + delta);
+    }
     if (line.words == text) {
         for (auto &word : line.timings) {
             word.startTimeMs = boundedTime(qint64(word.startTimeMs) + delta);
@@ -720,9 +830,10 @@ QVariant LyricsModel::data(const QModelIndex &index, int role) const
     case WordsRole: return line.words;
     case StartTimeMsRole: return line.startTimeMs;
     case EndTimeMsRole: return line.endTimeMs;
-    case HasWordTimingsRole:
-        return std::any_of(line.timings.cbegin(), line.timings.cend(),
-                           [](const auto &word) { return word.endTimeMs > word.startTimeMs; });
+    case HasWordTimingsRole: return hasSungWord(line.timings);
+    case BackgroundRole: return line.background;
+    case HasBackgroundTimingsRole: return hasSungWord(line.backgroundTimings);
+    case AlternateRole: return line.alternate;
     default: return {};
     }
 }
@@ -730,7 +841,8 @@ QVariant LyricsModel::data(const QModelIndex &index, int role) const
 QHash<int, QByteArray> LyricsModel::roleNames() const
 {
     return {{WordsRole, "words"}, {StartTimeMsRole, "startTimeMs"}, {EndTimeMsRole, "endTimeMs"},
-            {HasWordTimingsRole, "hasWordTimings"}};
+            {HasWordTimingsRole, "hasWordTimings"}, {BackgroundRole, "background"},
+            {HasBackgroundTimingsRole, "hasBackgroundTimings"}, {AlternateRole, "alternate"}};
 }
 
 void LyricsModel::setLines(const QList<LyricLine> &lines)

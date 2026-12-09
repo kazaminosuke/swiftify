@@ -42,6 +42,10 @@ class LyricTextItem : public QQuickItem {
     Q_PROPERTY(int timedRow READ timedRow WRITE setTimedRow NOTIFY timedRowChanged FINAL)
     Q_PROPERTY(qreal positionMs READ positionMs WRITE setPositionMs NOTIFY positionChanged FINAL)
     Q_PROPERTY(int lineCount READ lineCount NOTIFY layoutChanged FINAL)
+    /// sweep the row's backing vocal instead of its lead vocal
+    Q_PROPERTY(bool background READ background WRITE setBackground NOTIFY backgroundChanged FINAL)
+    Q_PROPERTY(Qt::Alignment horizontalAlignment READ horizontalAlignment WRITE setHorizontalAlignment
+                   NOTIFY horizontalAlignmentChanged FINAL)
 
 public:
     explicit LyricTextItem(QQuickItem *parent = nullptr);
@@ -61,6 +65,10 @@ public:
     qreal positionMs() const { return m_positionMs; }
     void setPositionMs(qreal positionMs);
     int lineCount() const { return m_layout.lineCount(); }
+    bool background() const { return m_background; }
+    void setBackground(bool background);
+    Qt::Alignment horizontalAlignment() const { return m_alignment; }
+    void setHorizontalAlignment(Qt::Alignment alignment);
 
 signals:
     void textChanged();
@@ -70,6 +78,8 @@ signals:
     void timedRowChanged();
     void positionChanged();
     void layoutChanged();
+    void backgroundChanged();
+    void horizontalAlignmentChanged();
 
 protected:
     void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
@@ -86,6 +96,7 @@ private:
         int textEnd;
         qreal advanceBefore;
         qreal advance;
+        qreal x;
         qreal y;
         qreal height;
     };
@@ -106,6 +117,8 @@ private:
     QList<Run> m_runs;
     int m_timedRow = -1;
     qreal m_positionMs = 0;
+    bool m_background = false;
+    Qt::Alignment m_alignment = Qt::AlignLeft;
     quint64 m_revision = 0;
 };
 

@@ -126,6 +126,23 @@ void LyricTextItem::setTimedRow(int row)
     emit timedRowChanged();
 }
 
+void LyricTextItem::setBackground(bool background)
+{
+    if (m_background == background) return;
+    m_background = background;
+    updateTimings();
+    emit backgroundChanged();
+}
+
+void LyricTextItem::setHorizontalAlignment(Qt::Alignment alignment)
+{
+    alignment &= Qt::AlignHorizontal_Mask;
+    if (m_alignment == alignment) return;
+    m_alignment = alignment;
+    relayout();
+    emit horizontalAlignmentChanged();
+}
+
 void LyricTextItem::setPositionMs(qreal positionMs)
 {
     if (!std::isfinite(positionMs) || m_positionMs == positionMs) return;
@@ -145,6 +162,9 @@ void LyricTextItem::relayout()
 {
     m_layout.clearLayout();
     m_layout.setFont(m_font);
+    QTextOption option = m_layout.textOption();
+    option.setAlignment(m_alignment);
+    m_layout.setTextOption(option);
     m_layout.setText(QString(m_text).replace(u'\n', QChar::LineSeparator));
     m_rows.clear();
     qreal height = 0;
@@ -156,7 +176,9 @@ void LyricTextItem::relayout()
             line.setPosition(QPointF(0, height));
             const qreal rowAdvance = line.horizontalAdvance();
             const qreal rowHeight = std::ceil(line.height());
-            m_rows.append({line.textStart() + line.textLength(), advance, rowAdvance, height, rowHeight});
+            // the aligned start of the row's glyphs
+            const qreal rowX = line.naturalTextRect().x();
+            m_rows.append({line.textStart() + line.textLength(), advance, rowAdvance, rowX, height, rowHeight});
             advance += rowAdvance;
             height += rowHeight;
         }
@@ -174,15 +196,16 @@ qreal LyricTextItem::advanceAt(int cursor) const
     if (row == m_rows.cend()) return 0;
     if (cursor == row->textEnd) return row->advanceBefore + row->advance;
     const auto line = m_layout.lineAt(int(row - m_rows.cbegin()));
-    return row->advanceBefore + std::clamp(line.cursorToX(cursor), qreal(0), row->advance);
+    return row->advanceBefore + std::clamp(line.cursorToX(cursor) - row->x, qreal(0), row->advance);
 }
 
 void LyricTextItem::updateTimings()
 {
     m_runs.clear();
     const auto *line = m_model ? m_model->lineAt(m_timedRow) : nullptr;
-    if (line && line->words == m_text && !m_rows.isEmpty()) {
-        for (const auto &word : line->timings) {
+    const QString *cuedText = line ? (m_background ? &line->background : &line->words) : nullptr;
+    if (line && *cuedText == m_text && !m_rows.isEmpty()) {
+        for (const auto &word : m_background ? line->backgroundTimings : line->timings) {
             if (word.endTimeMs <= word.startTimeMs || word.offset < 0 || word.length <= 0
                 || word.offset + word.length > m_text.size()) continue;
             const qreal from = advanceAt(int(word.offset));
@@ -249,8 +272,8 @@ QSGNode *LyricTextItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
         const auto &row = m_rows.at(index);
         const qreal sungHere = sung - row.advanceBefore;
         // Include glyph overhang at the outer edges of a fully sung row.
-        const qreal fill = sungHere >= row.advance ? width() + 2 : sungHere;
-        nodes->rows.at(index)->reveal(sungHere > 0 ? QRectF(-2, row.y, fill + 2, row.height) : QRectF{});
+        const qreal fill = sungHere >= row.advance ? width() - row.x + 2 : sungHere;
+        nodes->rows.at(index)->reveal(sungHere > 0 ? QRectF(row.x - 2, row.y, fill + 2, row.height) : QRectF{});
     }
     return nodes;
 }

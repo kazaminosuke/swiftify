@@ -89,7 +89,8 @@ qsizetype lyricsStorageBytes(const Lyrics &lyrics)
         + lyrics.lines.capacity() * sizeof(LyricLine)
         + (lyrics.language.capacity() + lyrics.provider.capacity()) * sizeof(QChar);
     for (const auto &line : lyrics.lines) {
-        bytes += line.words.capacity() * sizeof(QChar) + line.timings.capacity() * sizeof(LyricWord);
+        bytes += (line.words.capacity() + line.background.capacity()) * sizeof(QChar)
+            + (line.timings.capacity() + line.backgroundTimings.capacity()) * sizeof(LyricWord);
     }
     return bytes;
 }

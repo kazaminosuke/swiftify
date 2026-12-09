@@ -804,13 +804,48 @@ fn url_encode(value: &str) -> String {
 type TimedSpan = (u64, u64, String, bool);
 type TimedLine = (u64, u64, String, Vec<TimedSpan>);
 
+/// What a source can say about a line beyond its lead vocal: the backing
+/// vocal sung over it, and which singer leads it in a duet.
+#[derive(Default)]
+struct LineExtras {
+    background: Vec<TimedSpan>,
+    agent: Option<String>,
+}
+
+const TTML_METADATA_NS: &str = "http://www.w3.org/ns/ttml#metadata";
+
 /// Provider adapters express milliseconds on the track clock. In standard TTML
 /// span offset expressions are relative to their paragraph's start.
 fn build_ttml(lines: &[TimedLine], duration_ms: u64) -> Option<String> {
-    let mut ttml = String::from(r#"<tt xmlns="http://www.w3.org/ns/ttml"><body><div>"#);
+    build_ttml_with_extras(lines, &[], &[], duration_ms)
+}
+
+/// Backing vocals become an Apple-style `ttm:role="x-bg"` span inside the
+/// line, and a duet's singers `ttm:agent` declarations, so the TTML reader
+/// keeps them apart from the lead vocal's word timing.
+fn build_ttml_with_extras(
+    lines: &[TimedLine],
+    extras: &[LineExtras],
+    agents: &[(String, bool)],
+    duration_ms: u64,
+) -> Option<String> {
+    let mut ttml = format!(r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="{TTML_METADATA_NS}">"#);
+    if !agents.is_empty() {
+        ttml.push_str("<head><metadata>");
+        for (id, group) in agents {
+            ttml.push_str(&format!(
+                r#"<ttm:agent type="{}" xml:id="{}"/>"#,
+                if *group { "group" } else { "person" },
+                escape_xml_text(id)
+            ));
+        }
+        ttml.push_str("</metadata></head>");
+    }
+    ttml.push_str("<body><div>");
     let limit = timeline_limit(duration_ms);
     let mut starts = BTreeSet::new();
-    for (start, end, fallback_text, words) in lines {
+    for (index, (start, end, fallback_text, words)) in lines.iter().enumerate() {
+        let extra = extras.get(index);
         if *start > limit {
             return None;
         }
@@ -850,9 +885,33 @@ fn build_ttml(lines: &[TimedLine], duration_ms: u64) -> Option<String> {
         } else {
             line_end
         };
+        // Backing vocals are kept only when their own timing holds together
+        // and they start within the line.
+        let background = extra
+            .map(|extra| extra.background.as_slice())
+            .filter(|spans| {
+                let mut previous = *start;
+                !spans.is_empty()
+                    && spans.iter().all(|(begin, stop, text, _)| {
+                        let valid = text.trim().is_empty()
+                            || (*begin >= previous && *stop > *begin && *stop <= limit);
+                        if !text.trim().is_empty() {
+                            previous = *begin;
+                        }
+                        valid
+                    })
+            })
+            .unwrap_or_default();
+        let line_end = background
+            .iter()
+            .map(|(_, stop, _, _)| *stop)
+            .fold(line_end, u64::max);
         ttml.push_str(&format!(r#"<p begin="{start}ms""#));
         if line_end > *start {
             ttml.push_str(&format!(r#" end="{line_end}ms""#));
+        }
+        if let Some(agent) = extra.and_then(|extra| extra.agent.as_deref()) {
+            ttml.push_str(&format!(r#" ttm:agent="{}""#, escape_xml_text(agent)));
         }
         ttml.push('>');
         if show_words {
@@ -879,6 +938,31 @@ fn build_ttml(lines: &[TimedLine], duration_ms: u64) -> Option<String> {
             }
         } else {
             ttml.push_str(&escape_xml_text(line_text));
+        }
+        if !background.is_empty() {
+            if !ttml.ends_with(' ') {
+                ttml.push(' ');
+            }
+            ttml.push_str(r#"<span ttm:role="x-bg">"#);
+            for (word_start, word_end, word, trailing_space) in background {
+                let trimmed = word.trim();
+                if word.starts_with(char::is_whitespace) && !ttml.ends_with(' ') {
+                    ttml.push(' ');
+                }
+                if !trimmed.is_empty() {
+                    ttml.push_str(&format!(
+                        r#"<span begin="{}ms" end="{}ms">{}</span>"#,
+                        word_start - start,
+                        word_end - start,
+                        escape_xml_text(trimmed)
+                    ));
+                }
+                if (*trailing_space || word.ends_with(char::is_whitespace)) && !ttml.ends_with(' ')
+                {
+                    ttml.push(' ');
+                }
+            }
+            ttml.push_str("</span>");
         }
         ttml.push_str("</p>");
         if ttml.len() > MAX_LYRICS {
@@ -1288,6 +1372,20 @@ struct KpoeResponse {
     #[serde(default)]
     r#type: String,
     lyrics: Vec<KpoeLine>,
+    #[serde(default)]
+    metadata: Option<KpoeMetadata>,
+}
+
+#[derive(Deserialize, Default)]
+struct KpoeMetadata {
+    #[serde(default)]
+    agents: Option<std::collections::BTreeMap<String, KpoeAgent>>,
+}
+
+#[derive(Deserialize)]
+struct KpoeAgent {
+    #[serde(default)]
+    r#type: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1296,6 +1394,22 @@ struct KpoeLine {
     duration: Option<u64>,
     text: Option<String>,
     syllabus: Option<Vec<KpoeSyllable>>,
+    #[serde(default)]
+    element: Option<KpoeElement>,
+}
+
+#[derive(Deserialize)]
+struct KpoeElement {
+    #[serde(default)]
+    singer: Option<String>,
+}
+
+/// A duet singer's id as the source names it ("v1", "v2", "v1000"): short
+/// and plain, so it can go into an attribute unchanged.
+fn kpoe_agent_id(singer: Option<&str>) -> Option<String> {
+    let singer = singer?.trim();
+    (!singer.is_empty() && singer.len() <= 16 && singer.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .then(|| singer.to_owned())
 }
 
 #[derive(Deserialize)]
@@ -1303,13 +1417,28 @@ struct KpoeSyllable {
     time: Option<i64>,
     duration: Option<u64>,
     text: Option<String>,
+    #[serde(default, rename = "isBackground")]
+    is_background: Option<bool>,
 }
 
 fn parse_kpoe_json(body: &[u8], max_duration_ms: u64) -> Option<Found> {
     let resp: KpoeResponse = serde_json::from_slice(body).ok()?;
     let is_word_type = resp.r#type.eq_ignore_ascii_case("word");
     let is_line_type = resp.r#type.eq_ignore_ascii_case("line");
+    let declared: std::collections::BTreeMap<String, bool> = resp
+        .metadata
+        .and_then(|metadata| metadata.agents)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(id, agent)| {
+            let id = kpoe_agent_id(Some(&id))?;
+            let group = agent.r#type.as_deref().is_some_and(|kind| kind.eq_ignore_ascii_case("group"));
+            Some((id, group))
+        })
+        .collect();
+    let mut agents: Vec<(String, bool)> = Vec::new();
     let mut lines = Vec::new();
+    let mut extras = Vec::new();
     let mut plain = Vec::new();
     for line in resp.lyrics {
         let text = line.text.unwrap_or_default();
@@ -1326,8 +1455,16 @@ fn parse_kpoe_json(body: &[u8], max_duration_ms: u64) -> Option<Found> {
             continue;
         }
         let end = start.saturating_add(line.duration.unwrap_or_default());
+        let agent = kpoe_agent_id(line.element.and_then(|element| element.singer).as_deref());
+        if let Some(id) = &agent {
+            if !agents.iter().any(|(known, _)| known == id) {
+                agents.push((id.clone(), declared.get(id).copied().unwrap_or(false)));
+            }
+        }
         // The KPoe line and syllable offsets are absolute track milliseconds.
         // An incomplete or missing duration downgrades that line to line timing.
+        // Backing vocals overlap the lead vocal, so they are timed apart from it.
+        let mut background = Vec::new();
         let words: Option<Vec<_>> = line
             .syllabus
             .unwrap_or_default()
@@ -1337,28 +1474,49 @@ fn parse_kpoe_json(body: &[u8], max_duration_ms: u64) -> Option<Found> {
                 if text.trim().is_empty() {
                     return None;
                 }
-                Some((|| {
+                let timed = (|| {
                     let time = u64::try_from(syllable.time?).ok()?;
                     let end = time.checked_add(syllable.duration?)?;
                     let trailing_space = text.ends_with(char::is_whitespace);
                     Some((time, end, text, trailing_space))
-                })())
+                })();
+                if syllable.is_background == Some(true) {
+                    if let Some(span) = timed {
+                        background.push(span);
+                    }
+                    return None;
+                }
+                Some(timed)
             })
             .collect();
-        lines.push((
-            start,
-            end,
-            text,
-            if is_word_type {
-                words.unwrap_or_default()
-            } else {
-                Vec::new()
-            },
-        ));
+        let words = if is_word_type {
+            words.unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        // The line text repeats the backing vocal, so the lead vocal's text
+        // comes from its own syllables, or the backing vocal leads when
+        // nothing else is sung.
+        let (text, words, background) = if background.is_empty() || !is_word_type {
+            (text, words, Vec::new())
+        } else if words.is_empty() {
+            let lead: String = background.iter().map(|(_, _, word, _)| word.as_str()).collect();
+            (lead, background, Vec::new())
+        } else {
+            let lead: String = words.iter().map(|(_, _, word, _)| word.as_str()).collect();
+            (lead, words, background)
+        };
+        lines.push((start, end, text, words));
+        extras.push(LineExtras { background, agent });
     }
     let plain = plain.join("\n");
     let plain = valid_lyrics(&plain).then_some(plain);
-    let synced = build_ttml(&lines, max_duration_ms);
+    // A single singer needs no declaration.
+    if agents.iter().filter(|(_, group)| !group).count() < 2 {
+        agents.clear();
+        extras.iter_mut().for_each(|extra| extra.agent = None);
+    }
+    let synced = build_ttml_with_extras(&lines, &extras, &agents, max_duration_ms);
     let word_synced = synced.as_deref().is_some_and(ttml_has_word_times);
     (synced.is_some() || plain.is_some()).then_some(Found {
         synced,
@@ -3050,6 +3208,60 @@ mod tests {
             found.plain.as_deref(),
             Some("first line\nsecond line\nthird line")
         );
+    }
+
+    #[test]
+    fn kpoe_backing_vocals_keep_the_lead_vocal_word_timing() {
+        // Shaped like a LyricsPlus reply from Apple's word-timed lyrics: the
+        // backing vocal echoes the lead and overlaps it.
+        let body = br#"{"type":"Word","metadata":{"agents":{"v1":{"type":"person"}}},"lyrics":[
+            {"time":55644,"duration":2349,"text":"(Yes)I know","element":{"singer":"v1"},"syllabus":[
+                {"time":55644,"duration":642,"text":"(Yes)","isBackground":true},
+                {"time":55911,"duration":250,"text":"I "},
+                {"time":56161,"duration":318,"text":"know"}]},
+            {"time":58000,"duration":1000,"text":"plain one","element":{"singer":"v1"},"syllabus":[
+                {"time":58000,"duration":400,"text":"plain "},{"time":58400,"duration":500,"text":"one"}]},
+            {"time":153154,"duration":2884,"text":"Move it oh (Move it oh)","element":{"singer":"v1"},"syllabus":[
+                {"time":153154,"duration":195,"text":"Move "},
+                {"time":153349,"duration":136,"text":"it "},
+                {"time":154842,"duration":480,"text":"oh "},
+                {"time":153905,"duration":312,"text":"(Move ","isBackground":true},
+                {"time":154217,"duration":139,"text":"it ","isBackground":true},
+                {"time":155399,"duration":639,"text":"oh)","isBackground":true}]}
+        ]}"#;
+        let found = parse_kpoe_json(body, 200_000).unwrap();
+        assert!(found.word_synced);
+        let synced = found.synced.unwrap();
+        // the lead keeps its own words, and its space, and the echo is its own span
+        assert!(synced.contains(
+            r#"<p begin="55644ms" end="57993ms"><span begin="267ms" end="517ms">I</span> <span begin="517ms" end="835ms">know</span> <span ttm:role="x-bg"><span begin="0ms" end="642ms">(Yes)</span></span></p>"#
+        ), "{synced}");
+        assert!(synced.contains(
+            r#"<span begin="0ms" end="195ms">Move</span> <span begin="195ms" end="331ms">it</span> <span begin="1688ms" end="2168ms">oh</span> <span ttm:role="x-bg"><span begin="751ms" end="1063ms">(Move</span> <span begin="1063ms" end="1202ms">it</span> <span begin="2245ms" end="2884ms">oh)</span></span>"#
+        ), "{synced}");
+        assert!(synced.contains(r#"xmlns:ttm="http://www.w3.org/ns/ttml#metadata""#));
+        // one singer: no duet markup
+        assert!(!synced.contains("ttm:agent"));
+        assert_eq!(ttml::inspect(&synced, 200_000), Some(true));
+    }
+
+    #[test]
+    fn kpoe_duet_singers_are_declared_once_and_marked_per_line() {
+        let body = br#"{"type":"Word","metadata":{"agents":{"v1":{"type":"person"},"v2":{"type":"person"},"v1000":{"type":"group"}}},"lyrics":[
+            {"time":1000,"duration":900,"text":"one","element":{"singer":"v1"},"syllabus":[{"time":1000,"duration":900,"text":"one"}]},
+            {"time":2000,"duration":900,"text":"two","element":{"singer":"v2"},"syllabus":[{"time":2000,"duration":900,"text":"two"}]},
+            {"time":3000,"duration":900,"text":"all","element":{"singer":"v1000"},"syllabus":[{"time":3000,"duration":900,"text":"all"}]},
+            {"time":4000,"duration":900,"text":"odd","element":{"singer":"v\"3"},"syllabus":[{"time":4000,"duration":900,"text":"odd"}]}
+        ]}"#;
+        let synced = parse_kpoe_json(body, 10_000).unwrap().synced.unwrap();
+        assert!(synced.contains(
+            r#"<head><metadata><ttm:agent type="person" xml:id="v1"/><ttm:agent type="person" xml:id="v2"/><ttm:agent type="group" xml:id="v1000"/></metadata></head>"#
+        ), "{synced}");
+        assert!(synced.contains(r#"<p begin="2000ms" end="2900ms" ttm:agent="v2">"#));
+        assert!(synced.contains(r#"<p begin="3000ms" end="3900ms" ttm:agent="v1000">"#));
+        // an id that is not a plain token is left out rather than escaped into markup
+        assert!(synced.contains(r#"<p begin="4000ms" end="4900ms">"#));
+        assert!(ttml::inspect(&synced, 10_000).is_some());
     }
 
     #[test]
