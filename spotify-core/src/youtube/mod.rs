@@ -74,6 +74,39 @@ struct ResolvedMedia {
     format: StreamFormat,
 }
 
+/// The quietest a loudness correction may make a track: YouTube reports a
+/// few videos far above its reference, and a misreported value should not
+/// silence a song.
+const MIN_LOUDNESS_GAIN_DB: f32 = -24.0;
+
+/// How loud the service measured the recording, in dB above its playback
+/// reference. The track value comes first. A value for each format is read
+/// only when the response says those are meaningful, because music responses
+/// otherwise list zeros for every format.
+fn content_loudness_db(response: &Value, offer: &Value) -> Option<f32> {
+    let config = response.pointer("/playerConfig/audioConfig");
+    let track = config.and_then(|config| config.get("loudnessDb")).and_then(Value::as_f64);
+    let per_format = config
+        .and_then(|config| config.get("enablePerFormatLoudness"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let format = per_format
+        .then(|| offer.get("loudnessDb").and_then(Value::as_f64))
+        .flatten();
+    let loudness = track.or(format)? as f32;
+    (loudness.is_finite() && loudness.abs() <= 60.0).then_some(loudness)
+}
+
+/// The linear gain that brings a track down to the service's reference, as
+/// YouTube's own player does. Quieter recordings stay as they are: the
+/// response has no peak level, so a boost could clip.
+pub(super) fn loudness_gain(loudness_db: Option<f32>) -> f32 {
+    match loudness_db {
+        Some(db) if db > 0.0 => 10f32.powf((-db).max(MIN_LOUDNESS_GAIN_DB) / 20.0),
+        _ => 1.0,
+    }
+}
+
 /// Which offered audio format to prefer. The service decides what it offers;
 /// the choice only orders the formats Swiftify can decode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,6 +150,9 @@ pub(super) struct StreamFormat {
     pub(super) channels: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) artwork_url: Option<String>,
+    /// the service's loudness measurement, in dB above its reference
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) loudness_db: Option<f32>,
 }
 
 struct WarmMedia {
@@ -338,6 +374,7 @@ impl YoutubeMusic {
         )
         .map_err(|_| YoutubeError::Response)?;
         let mut format = offer.format();
+        format.loudness_db = content_loudness_db(&result, offer.row);
         format.artwork_url = result
             .pointer("/videoDetails/thumbnail/thumbnails")
             .and_then(Value::as_array)
@@ -454,6 +491,7 @@ impl Offer<'_> {
                 .filter(|channels| *channels <= 8)
                 .unwrap_or(0),
             artwork_url: None,
+            loudness_db: None,
         }
     }
 }
@@ -512,3 +550,36 @@ fn parse_media_url(raw: &str) -> Result<Url, YoutubeError> {
 }
 
 use transport::Session;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loudness_comes_from_the_track_and_only_lowers_the_level() {
+        let offer = json!({"itag": 251, "loudnessDb": 0.0006});
+        let loud = json!({"playerConfig": {"audioConfig": {"loudnessDb": 6.0, "perceptualLoudnessDb": -1.0}}});
+        assert_eq!(content_loudness_db(&loud, &offer), Some(6.0));
+        assert!((loudness_gain(Some(6.0)) - 0.501_187).abs() < 1e-5);
+
+        let quiet = json!({"playerConfig": {"audioConfig": {"loudnessDb": -1.784}}});
+        assert_eq!(content_loudness_db(&quiet, &offer), Some(-1.784));
+        assert_eq!(loudness_gain(Some(-1.784)), 1.0);
+        assert_eq!(loudness_gain(None), 1.0);
+        assert_eq!(loudness_gain(Some(0.0)), 1.0);
+        // the floor keeps a misreported value from silencing the song
+        assert!((loudness_gain(Some(50.0)) - 10f32.powf(-24.0 / 20.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn format_loudness_needs_the_response_to_vouch_for_it() {
+        let offer = json!({"itag": 251, "loudnessDb": 5.22});
+        let unflagged = json!({"playerConfig": {"audioConfig": {}}});
+        assert_eq!(content_loudness_db(&unflagged, &offer), None);
+        let flagged = json!({"playerConfig": {"audioConfig": {"enablePerFormatLoudness": true}}});
+        assert_eq!(content_loudness_db(&flagged, &offer), Some(5.22));
+        let nonsense = json!({"playerConfig": {"audioConfig": {"loudnessDb": f64::MAX}}});
+        assert_eq!(content_loudness_db(&nonsense, &offer), None);
+        assert_eq!(content_loudness_db(&json!({}), &offer), None);
+    }
+}

@@ -1300,6 +1300,24 @@ private slots:
         load->succeed();
         QTRY_VERIFY(rig.player.isPlaying());
         QCOMPARE(rig.player.streamFormat(), QStringLiteral("Opus · 135 kbps · 48 kHz · itag 251"));
+
+        // the loudness that normalisation follows is shown with its sign
+        rig.core.streamFormat.insert(QStringLiteral("loudnessDb"), 5.26);
+        const Song next = youtubeSong(2);
+        rig.player.play(next, {next});
+        Rig::settle();
+        auto second = rig.core.take(QStringLiteral("playTrack"));
+        QVERIFY(second);
+        second->succeed();
+        QTRY_COMPARE(rig.player.streamFormat(), QStringLiteral("Opus · 135 kbps · 48 kHz · itag 251 · loudness +5.3 dB"));
+        rig.core.streamFormat.insert(QStringLiteral("loudnessDb"), -1.78);
+        const Song quiet = youtubeSong(3);
+        rig.player.play(quiet, {quiet});
+        Rig::settle();
+        auto third = rig.core.take(QStringLiteral("playTrack"));
+        QVERIFY(third);
+        third->succeed();
+        QTRY_COMPARE(rig.player.streamFormat(), QStringLiteral("Opus · 135 kbps · 48 kHz · itag 251 · loudness -1.8 dB"));
     }
 
     void aDroppedYoutubeConnectionIsRetriedUntilPaused()

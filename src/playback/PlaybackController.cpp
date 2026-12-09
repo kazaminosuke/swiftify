@@ -1689,6 +1689,13 @@ void PlaybackController::updateStreamFormat(const Song &song)
     if (rate > 0) parts.append(tr("%1 kHz").arg(QLocale().toString(double(rate) / 1000.0, 'g', 3)));
     const qint64 itag = format.value(QStringLiteral("itag")).toInteger();
     if (itag > 0) parts.append(QStringLiteral("itag %1").arg(itag));
+    // the service's measurement that volume normalisation follows
+    const QJsonValue loudness = format.value(QStringLiteral("loudnessDb"));
+    if (loudness.isDouble() && std::isfinite(loudness.toDouble())) {
+        const double db = std::round(loudness.toDouble() * 10.0) / 10.0;
+        const QString value = QLocale().toString(db, 'f', 1);
+        parts.append(tr("loudness %1 dB").arg(db > 0 ? u'+' + value : value));
+    }
     setStreamFormat(parts.join(QStringLiteral(" · ")));
 }
 

@@ -667,9 +667,11 @@ impl SpotifyCore {
         // A cancelled coroutine also has to stop the decoder's blocking open.
         let input = MediaCancellation::default();
         let mut guard = youtube::CancelInput(Some(input.clone()));
+        // Like ReplayGain for a file, the gain applies while normalisation is on.
+        let gain = youtube::loudness_gain(format.loudness_db);
         let open = tokio::task::spawn_blocking(move || {
             let opened = media.open(input)?;
-            core.install_media(media, opened, duration, 1.0, ticket)
+            core.install_media(media, opened, duration, gain, ticket)
         });
         let result = tokio::select! {
             biased;

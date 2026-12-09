@@ -833,6 +833,7 @@
   "The connection to YouTube Music dropped. Reconnecting…": "YouTube Music との接続が切れました。再接続しています…",
   "%1 kbps": "%1 kbps",
   "%1 kHz": "%1 kHz",
+  "loudness %1 dB": "ラウドネス %1 dB",
   "The lyrics file could not be read.": "歌詞ファイルを読み込めませんでした。",
   "That file has no lyrics Swiftify can read (LRC or TTML).": "このファイルには Swiftify が読める歌詞（LRC または TTML）がありません。",
   "The lyrics file could not be saved.": "歌詞ファイルを保存できませんでした。",
