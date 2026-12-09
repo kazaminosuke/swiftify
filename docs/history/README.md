@@ -32,6 +32,7 @@ of the retired YouTube integration and earlier verification limits.
 - [Refryt, Limusic and Raaga](source-reviews/youtube-music-client-comparison.md)
 - [MusicBeatSP](source-reviews/musicbeatsp-source-review.md)
 - [MusicBeatSP の再調査と外部歌詞の実通信](source-reviews/lyrics-sources-and-musicbeatsp-2026-12-02.md)
+- [OSS 音楽プレイヤーの機能調査と移植（2026-12-09）](source-reviews/oss-player-feature-survey-2026-12-09.md)
 
 These snapshots preserve source observations, test conditions and credits
 for the previously examined revisions.
