@@ -1037,6 +1037,11 @@ void SoloistCore::setVolumeNormalization(bool enabled)
     m_fallback->setVolumeNormalization(enabled);
 }
 
+void SoloistCore::setReplayGain(bool preferAlbum, float preampDb, float untaggedDb)
+{
+    m_fallback->setReplayGain(preferAlbum, preampDb, untaggedDb);
+}
+
 void SoloistCore::setAudioCache(const QString &path, qint64 limitBytes)
 {
     m_fallback->setAudioCache(path, limitBytes);

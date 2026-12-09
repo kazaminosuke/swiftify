@@ -332,6 +332,29 @@ void PlaybackController::forgetLongSongPosition(const Song &song)
     }
 }
 
+bool PlaybackController::playingWholeAlbum(const Song &song) const
+{
+    if (m_shuffle || song.albumName.isEmpty() || m_queue.size() < 2) {
+        return false;
+    }
+    return std::all_of(m_queue.cbegin(), m_queue.cend(), [&](const Song &item) {
+        return item.albumName == song.albumName && item.albumUri == song.albumUri && item.isLocalFile();
+    });
+}
+
+void PlaybackController::applyReplayGain(const Song &song)
+{
+    const QString mode = m_settings->replayGainMode();
+    const bool preferAlbum = mode == QLatin1StringView("album")
+        || (mode == QLatin1StringView("auto") && playingWholeAlbum(song));
+    try {
+        m_core->setReplayGain(preferAlbum, float(m_settings->replayGainPreampDb()),
+                              float(m_settings->replayGainUntaggedDb()));
+    } catch (const SpotifyError &error) {
+        qCWarning(lcPlayer) << "ReplayGain was not applied:" << error.message();
+    }
+}
+
 void PlaybackController::savePlaybackState()
 {
     if (m_currentSong && !m_playbackNeedsLoad) {
@@ -1085,6 +1108,7 @@ QCoro::Task<> PlaybackController::runStartPlayback(Song song, CancelToken token,
         }
 
         if (song.isLocalFile()) {
+            applyReplayGain(song);
             // the core gives up on a request that something newer replaced:
             // another song, or the session reconnecting. this song is still
             // the one wanted, unless the request was withdrawn
@@ -1355,6 +1379,7 @@ QCoro::Task<> PlaybackController::restartAudioOutput(CancelToken token)
         m_audioOutputNeedsRestart = false;
 
         if (song.isLocalFile()) {
+            applyReplayGain(song);
             co_await m_core->playFile(song.localPath());
         } else if (song.isYoutubeMusic()) {
             co_await m_core->playTrack(song.uri);

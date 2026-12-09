@@ -91,6 +91,7 @@ public:
     float volume() const override { return m_volume; }
     void setStreamQuality(int kbps) override;
     void setVolumeNormalization(bool enabled) override;
+    void setReplayGain(bool preferAlbum, float preampDb, float untaggedDb) override;
     void setAudioCache(const QString &path, qint64 limitBytes) override;
     void setPlaybackShaping(float tempo, float pitchSemitones, bool preservesPitch) override;
     void setPreampGain(float gainDb) override;

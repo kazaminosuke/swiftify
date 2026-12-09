@@ -904,5 +904,10 @@
   "Continuing from %1. Previous starts it over.": "%1 から再開しました。「前へ」で最初から再生します。",
   "Long Songs": "長い曲",
   "Continue where you left off": "前回の続きから再生",
-  "Songs of 15 minutes or more, such as mixes and live sets, start again where they were left. Previous starts one over.": "ミックスやライブなど 15 分以上の曲は、前回止めた位置から再生します。「前へ」で最初から再生できます。"
+  "Songs of 15 minutes or more, such as mixes and live sets, start again where they were left. Previous starts one over.": "ミックスやライブなど 15 分以上の曲は、前回止めた位置から再生します。「前へ」で最初から再生できます。",
+  "ReplayGain for music files": "音楽ファイルの ReplayGain",
+  "Auto": "自動",
+  "Pre-amp for tagged files": "タグ付きファイルのプリアンプ",
+  "Files without tags": "タグのないファイル",
+  "Auto uses the album's gain while a whole album plays in order, and each track's otherwise. A pre-amp never raises a file past its peak. Changes apply from the next song.": "「自動」はアルバム全体を順番どおりに再生しているときはアルバムのゲイン、それ以外は曲ごとのゲインを使います。プリアンプでピークを超えて音量が上がることはありません。変更は次の曲から反映されます。"
 }

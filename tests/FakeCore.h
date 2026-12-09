@@ -169,6 +169,10 @@ public:
     float volume() const override { return volumeValue; }
     void setStreamQuality(int) override {}
     void setVolumeNormalization(bool) override {}
+    void setReplayGain(bool preferAlbum, float preampDb, float untaggedDb) override
+    {
+        log << QStringLiteral("replayGain %1 %2 %3").arg(preferAlbum ? u"album" : u"track").arg(preampDb).arg(untaggedDb);
+    }
     void setAudioCache(const QString &, qint64) override {}
     void setPlaybackShaping(float, float, bool) override {}
     void setPreampGain(float gain) override { preamp = gain; }

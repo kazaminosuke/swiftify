@@ -263,6 +263,8 @@ pub struct SpotifyCore {
     timeline: Arc<Mutex<PlaybackTimeline>>,
     local_playback_active: Arc<AtomicBool>,
     volume_normalization: Arc<AtomicBool>,
+    /// which replaygain value files play at, and the pre-amp and untagged adjustment
+    replay_gain_policy: Mutex<local::ReplayGainPolicy>,
     /// shared with every sink this core builds, streaming and files alike.
     output_health: OutputHealth,
     /// what `analyse_live` has gathered towards the spectrum's next run
@@ -300,6 +302,7 @@ impl SpotifyCore {
             timeline: Arc::new(Mutex::new(PlaybackTimeline::default())),
             local_playback_active: Arc::new(AtomicBool::new(false)),
             volume_normalization: Arc::new(AtomicBool::new(false)),
+            replay_gain_policy: Mutex::new(local::ReplayGainPolicy::default()),
             output_health: OutputHealth::new(),
             live_analysis: Mutex::new(live_input::LiveAnalysis::new()),
         }
@@ -1109,6 +1112,13 @@ impl SpotifyCore {
         Ok(())
     }
 
+    /// applies to the next file loaded
+    pub fn set_replay_gain_policy(&self, prefer_album: bool, preamp_db: f32, untagged_db: f32) -> Result<(), String> {
+        *self.replay_gain_policy.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            local::ReplayGainPolicy::new(prefer_album, preamp_db, untagged_db);
+        Ok(())
+    }
+
     pub fn volume_normalization(&self) -> bool {
         self.volume_normalization.load(Ordering::Relaxed)
     }
@@ -1221,7 +1231,8 @@ impl SpotifyCore {
             .map(|d| d.as_millis() as u64)
             .or_else(|| local::measure_duration_ms(&path))
             .unwrap_or(0);
-        let replay_gain = local::replay_gain(&path);
+        let policy = *self.replay_gain_policy.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let replay_gain = local::replay_gain(&path, policy);
         self.install_media(media, opened, duration_ms, replay_gain, ticket)
     }
 

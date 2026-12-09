@@ -1046,6 +1046,44 @@ private slots:
         QCOMPARE(resumed.count(), 1);
     }
 
+    void replayGainTakesTheAlbumsValueWhileAWholeAlbumPlaysInOrder()
+    {
+        Rig rig;
+        QList<Song> album = makeQueue(3);
+        for (Song &song : album) song.albumName = QStringLiteral("Record");
+        const auto lastGain = [&] {
+            for (qsizetype index = rig.core.log.size() - 1; index >= 0; --index) {
+                if (rig.core.log.at(index).startsWith(QLatin1StringView("replayGain"))) return rig.core.log.at(index);
+            }
+            return QString();
+        };
+        rig.player.play(album[0], album);
+        rig.finishLoading();
+        QCOMPARE(lastGain(), QStringLiteral("replayGain album 0 0"));
+
+        // shuffled, or with a song from elsewhere queued, each track keeps its own
+        rig.player.toggleShuffle();
+        rig.player.skipForward();
+        rig.finishLoading();
+        QCOMPARE(lastGain(), QStringLiteral("replayGain track 0 0"));
+        rig.player.toggleShuffle();
+        rig.player.playLast(makeSong(QStringLiteral("elsewhere")));
+        rig.player.skipForward();
+        rig.finishLoading();
+        QCOMPARE(lastGain(), QStringLiteral("replayGain track 0 0"));
+
+        // a chosen value holds whatever plays, with the pre-amps as set
+        rig.settings.setReplayGainMode(QStringLiteral("album"));
+        rig.settings.setReplayGainPreampDb(3.5);
+        rig.settings.setReplayGainUntaggedDb(-40);
+        QCOMPARE(rig.settings.replayGainUntaggedDb(), -15.0);
+        rig.player.play(album[1], {album[1]});
+        rig.finishLoading();
+        QCOMPARE(lastGain(), QStringLiteral("replayGain album 3.5 -15"));
+        rig.settings.setReplayGainMode(QStringLiteral("nonsense"));
+        QCOMPARE(rig.settings.replayGainMode(), QStringLiteral("auto"));
+    }
+
     void seekPreviewNamesTheLineSungThere()
     {
         Rig rig;

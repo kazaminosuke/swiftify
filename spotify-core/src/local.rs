@@ -372,11 +372,54 @@ pub fn measure_duration_ms(path: &Path) -> Option<u64> {
     Some(duration_ms(format.as_mut())).filter(|duration| *duration > 0)
 }
 
-/// the linear gain a file's replaygain tags ask for, capped at its peak so
-/// nothing clips, or 1.0 when the file says nothing
-pub fn replay_gain(path: &Path) -> f32 {
+/// which replaygain value a file plays at, and what is added to it: the
+/// track's or the album's (Quod Libet, Auxio, fooyin and foobar2000 let the
+/// listener choose), a pre-amp on top, and an adjustment for files without
+/// tags. both adjustments stay within ±15 dB.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ReplayGainPolicy {
+    pub prefer_album: bool,
+    pub preamp_db: f32,
+    pub untagged_db: f32,
+}
+
+impl ReplayGainPolicy {
+    pub fn new(prefer_album: bool, preamp_db: f32, untagged_db: f32) -> Self {
+        let bounded = |db: f32| if db.is_finite() { db.clamp(-15.0, 15.0) } else { 0.0 };
+        Self { prefer_album, preamp_db: bounded(preamp_db), untagged_db: bounded(untagged_db) }
+    }
+}
+
+/// what a file's replaygain tags say, each value as it was found
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct ReplayGainTags {
+    track_gain: Option<f32>,
+    album_gain: Option<f32>,
+    track_peak: Option<f32>,
+    album_peak: Option<f32>,
+}
+
+impl ReplayGainTags {
+    /// the linear gain `policy` asks for: the preferred value when the file
+    /// has it and the other one when not, each with its own peak, capped so
+    /// nothing clips. a file with neither takes the untagged adjustment.
+    fn gain(&self, policy: ReplayGainPolicy) -> f32 {
+        let album = self.album_gain.map(|gain| (gain, self.album_peak.or(self.track_peak)));
+        let track = self.track_gain.map(|gain| (gain, self.track_peak.or(self.album_peak)));
+        let chosen = if policy.prefer_album { album.or(track) } else { track.or(album) };
+        let Some((gain_db, peak)) = chosen else {
+            return 10f32.powf(policy.untagged_db / 20.0).clamp(0.0, 4.0);
+        };
+        let peak = peak.filter(|peak| *peak > 0.0).unwrap_or(1.0);
+        (10f32.powf((gain_db + policy.preamp_db) / 20.0)).min(1.0 / peak).clamp(0.0, 4.0)
+    }
+}
+
+/// the linear gain a file's replaygain tags ask for under `policy`, capped at
+/// its peak so nothing clips
+pub fn replay_gain(path: &Path, policy: ReplayGainPolicy) -> f32 {
     let Ok(file) = Probe::open(path).and_then(|probe| probe.read()) else {
-        return 1.0;
+        return ReplayGainTags::default().gain(policy);
     };
     let find = |key: ItemKey| {
         file.tags()
@@ -384,16 +427,13 @@ pub fn replay_gain(path: &Path) -> f32 {
             .find_map(|tag| tag.get_string(key))
             .and_then(parse_replay_gain_value)
     };
-    let Some(gain_db) = find(ItemKey::ReplayGainTrackGain)
-        .or_else(|| find(ItemKey::ReplayGainAlbumGain))
-    else {
-        return 1.0;
-    };
-    let peak = find(ItemKey::ReplayGainTrackPeak)
-        .or_else(|| find(ItemKey::ReplayGainAlbumPeak))
-        .filter(|peak| *peak > 0.0)
-        .unwrap_or(1.0);
-    (10f32.powf(gain_db / 20.0)).min(1.0 / peak).clamp(0.0, 4.0)
+    ReplayGainTags {
+        track_gain: find(ItemKey::ReplayGainTrackGain),
+        album_gain: find(ItemKey::ReplayGainAlbumGain),
+        track_peak: find(ItemKey::ReplayGainTrackPeak),
+        album_peak: find(ItemKey::ReplayGainAlbumPeak),
+    }
+    .gain(policy)
 }
 
 fn parse_replay_gain_value(text: &str) -> Option<f32> {
@@ -763,6 +803,33 @@ mod tests {
         fs::write(&path, b"this is not an mp3").unwrap();
         assert!(read_tags(&path, None).is_err());
         fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn replay_gain_follows_the_preferred_value_with_its_own_peak() {
+        let tags = ReplayGainTags {
+            track_gain: Some(-6.0),
+            album_gain: Some(-3.0),
+            track_peak: Some(0.5),
+            album_peak: Some(0.9),
+        };
+        let db = |gain: f32| 20.0 * gain.log10();
+        let track = ReplayGainPolicy::new(false, 0.0, 0.0);
+        let album = ReplayGainPolicy::new(true, 0.0, 0.0);
+        assert!((db(tags.gain(track)) + 6.0).abs() < 1e-3);
+        assert!((db(tags.gain(album)) + 3.0).abs() < 1e-3);
+        // the pre-amp adds to the tag, up to what the peak allows
+        assert!((db(tags.gain(ReplayGainPolicy::new(false, 4.0, 0.0))) + 2.0).abs() < 1e-3);
+        assert!((tags.gain(ReplayGainPolicy::new(true, 12.0, 0.0)) - 1.0 / 0.9).abs() < 1e-4);
+        // a missing preferred value falls back to the other, with the peak that goes with it
+        let track_only = ReplayGainTags { track_gain: Some(-6.0), track_peak: Some(0.5), ..Default::default() };
+        assert!((db(track_only.gain(album)) + 6.0).abs() < 1e-3);
+        // no tags: the untagged adjustment alone, kept within ±15 dB
+        let none = ReplayGainTags::default();
+        assert_eq!(none.gain(track), 1.0);
+        assert!((db(none.gain(ReplayGainPolicy::new(false, 6.0, -5.0))) + 5.0).abs() < 1e-3);
+        assert!((db(none.gain(ReplayGainPolicy::new(false, 0.0, -40.0))) + 15.0).abs() < 1e-3);
+        assert_eq!(ReplayGainPolicy::new(false, f32::NAN, f32::INFINITY), ReplayGainPolicy::default());
     }
 
     #[test]

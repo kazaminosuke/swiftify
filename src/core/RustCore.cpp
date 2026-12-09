@@ -114,6 +114,8 @@ void RustCore::open()
     if (m_normalizeVolume) {
         swiftify_string_free(swiftify_core_set_volume_normalization(m_core, true));
     }
+    swiftify_string_free(swiftify_core_set_replay_gain(m_core, m_replayGainPreferAlbum, m_replayGainPreampDb,
+                                                       m_replayGainUntaggedDb));
     if (!m_cachePath.isEmpty()) {
         swiftify_string_free(swiftify_core_set_audio_cache(m_core, m_cachePath.toUtf8().constData(),
                                                            quint64(std::max<qint64>(0, m_cacheBytes))));
@@ -350,6 +352,14 @@ void RustCore::setVolumeNormalization(bool enabled)
 {
     m_normalizeVolume = enabled;
     throwIfError(swiftify_core_set_volume_normalization(m_core, enabled));
+}
+
+void RustCore::setReplayGain(bool preferAlbum, float preampDb, float untaggedDb)
+{
+    m_replayGainPreferAlbum = preferAlbum;
+    m_replayGainPreampDb = preampDb;
+    m_replayGainUntaggedDb = untaggedDb;
+    throwIfError(swiftify_core_set_replay_gain(m_core, preferAlbum, preampDb, untaggedDb));
 }
 
 void RustCore::setAudioCache(const QString &path, qint64 limitBytes)

@@ -385,6 +385,11 @@ private:
     void rememberLongSongPosition(const Song &song, quint32 positionMs, quint32 durationMs);
     quint32 longSongResumePosition(const Song &song) const;
     void forgetLongSongPosition(const Song &song);
+    /// the whole queue is one album, playing in order: "auto" replaygain
+    /// takes the album's value then, as Auxio's "prefer album if one is playing"
+    bool playingWholeAlbum(const Song &song) const;
+    /// tells the core which replaygain value `song` plays at, before it loads
+    void applyReplayGain(const Song &song);
     bool isCurrent(const Song &song) const { return m_currentSong && m_currentSong->isSameInstance(song); }
     static QString managedLocalLyricsBase(const Song &song);
     void setCurrentSong(const std::optional<Song> &song, quint32 crossfadeMs = 0);

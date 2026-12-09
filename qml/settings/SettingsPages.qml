@@ -30,6 +30,7 @@ Item {
 
     property int page: 0
     readonly property list<string> fades: ["none", "finalSeconds", "entire"]
+    readonly property list<string> replayGainModes: ["auto", "album", "track"]
     readonly property list<int> qualities: [96, 160, 320]
     readonly property list<int> cacheSizes: [500, 1000, 2000]
     readonly property list<string> youtubeQualities: ["auto", "aac", "low"]
@@ -333,6 +334,44 @@ Item {
                     text: qsTr("Normalize volume")
                     checked: Settings.normalizeVolume
                     onToggledTo: (checked) => Settings.normalizeVolume = checked
+                }
+                ConfigSelection {
+                    objectName: "replayGainMode"
+                    text: qsTr("ReplayGain for music files")
+                    enabled: Settings.normalizeVolume
+                    stackWhenNarrow: true
+                    currentIndex: Math.max(0, root.replayGainModes.indexOf(Settings.replayGainMode))
+                    segments: [
+                        Segment { text: qsTr("Auto") },
+                        Segment { text: qsTr("Album") },
+                        Segment { text: qsTr("Track") }
+                    ]
+                    onActivated: (index) => Settings.replayGainMode = root.replayGainModes[index]
+                }
+                ConfigSlider {
+                    objectName: "replayGainPreamp"
+                    text: qsTr("Pre-amp for tagged files")
+                    enabled: Settings.normalizeVolume
+                    from: -15
+                    to: 15
+                    stepSize: 0.5
+                    value: Settings.replayGainPreampDb
+                    valueText: (Settings.replayGainPreampDb > 0 ? "+" : "") + Settings.replayGainPreampDb.toFixed(1) + qsTr(" dB")
+                    onMoved: (value) => Settings.replayGainPreampDb = value
+                }
+                ConfigSlider {
+                    objectName: "replayGainUntagged"
+                    text: qsTr("Files without tags")
+                    enabled: Settings.normalizeVolume
+                    from: -15
+                    to: 15
+                    stepSize: 0.5
+                    value: Settings.replayGainUntaggedDb
+                    valueText: (Settings.replayGainUntaggedDb > 0 ? "+" : "") + Settings.replayGainUntaggedDb.toFixed(1) + qsTr(" dB")
+                    onMoved: (value) => Settings.replayGainUntaggedDb = value
+                }
+                NoteText {
+                    text: qsTr("Auto uses the album's gain while a whole album plays in order, and each track's otherwise. A pre-amp never raises a file past its peak. Changes apply from the next song.")
                 }
                 NoteText {
                     visible: Session.enabled

@@ -64,6 +64,13 @@ class Settings : public QObject {
     Q_PROPERTY(bool saveSearchHistory READ saveSearchHistory WRITE setSaveSearchHistory NOTIFY saveSearchHistoryChanged FINAL)
     Q_PROPERTY(bool crossfadeEnabled READ crossfadeEnabled WRITE setCrossfadeEnabled NOTIFY crossfadeEnabledChanged FINAL)
     Q_PROPERTY(int crossfadeDurationSeconds READ crossfadeDurationSeconds WRITE setCrossfadeDurationSeconds NOTIFY crossfadeDurationSecondsChanged FINAL)
+    /// what a music file without replaygain tags plays at, from -15 to 15 dB
+    Q_PROPERTY(double replayGainUntaggedDb READ replayGainUntaggedDb WRITE setReplayGainUntaggedDb NOTIFY replayGainUntaggedDbChanged FINAL)
+    /// added to a file's replaygain tag, from -15 to 15 dB (never past its peak)
+    Q_PROPERTY(double replayGainPreampDb READ replayGainPreampDb WRITE setReplayGainPreampDb NOTIFY replayGainPreampDbChanged FINAL)
+    /// which replaygain value music files play at: "auto" (the album's
+    /// while a whole album plays in order, the track's otherwise), "album" or "track"
+    Q_PROPERTY(QString replayGainMode READ replayGainMode WRITE setReplayGainMode NOTIFY replayGainModeChanged FINAL)
     /// a song of 15 minutes or more played again starts where it was left
     Q_PROPERTY(bool resumeLongSongs READ resumeLongSongs WRITE setResumeLongSongs NOTIFY resumeLongSongsChanged FINAL)
     /// a desktop notification names each song as it starts, while the
@@ -199,6 +206,12 @@ public:
     void setCrossfadeEnabled(bool value);
     int crossfadeDurationSeconds() const { return m_crossfadeDurationSeconds; }
     void setCrossfadeDurationSeconds(int value);
+    double replayGainUntaggedDb() const { return m_replayGainUntaggedDb; }
+    void setReplayGainUntaggedDb(double value);
+    double replayGainPreampDb() const { return m_replayGainPreampDb; }
+    void setReplayGainPreampDb(double value);
+    QString replayGainMode() const { return m_replayGainMode; }
+    void setReplayGainMode(const QString &value);
     bool resumeLongSongs() const { return m_resumeLongSongs; }
     void setResumeLongSongs(bool value);
     bool songNotifications() const { return m_songNotifications; }
@@ -303,6 +316,9 @@ signals:
     void saveSearchHistoryChanged();
     void crossfadeEnabledChanged();
     void crossfadeDurationSecondsChanged();
+    void replayGainUntaggedDbChanged();
+    void replayGainPreampDbChanged();
+    void replayGainModeChanged();
     void resumeLongSongsChanged();
     void songNotificationsChanged();
     void lyricsGlobalOffsetMsChanged();
@@ -362,6 +378,9 @@ private:
     bool m_saveSearchHistory = true;
     bool m_crossfadeEnabled = false;
     int m_crossfadeDurationSeconds = 5;
+    double m_replayGainUntaggedDb = 0.0;
+    double m_replayGainPreampDb = 0.0;
+    QString m_replayGainMode = QStringLiteral("auto");
     bool m_resumeLongSongs = true;
     bool m_songNotifications = false;
     int m_lyricsGlobalOffsetMs = 0;

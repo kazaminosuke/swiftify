@@ -72,6 +72,7 @@ public:
     float volume() const override;
     void setStreamQuality(int kbps) override;
     void setVolumeNormalization(bool enabled) override;
+    void setReplayGain(bool preferAlbum, float preampDb, float untaggedDb) override;
     void setAudioCache(const QString &path, qint64 limitBytes) override;
     void setPlaybackShaping(float tempo, float pitchSemitones, bool preservesPitch) override;
     void setPreampGain(float gainDb) override;
@@ -113,6 +114,9 @@ private:
     /// given again to each core opened (a reset makes a fresh one)
     int m_streamKbps = 0;
     bool m_normalizeVolume = false;
+    bool m_replayGainPreferAlbum = false;
+    float m_replayGainPreampDb = 0;
+    float m_replayGainUntaggedDb = 0;
     QString m_cachePath;
     qint64 m_cacheBytes = 0;
     QString m_youtubeLocale = QStringLiteral("en");
