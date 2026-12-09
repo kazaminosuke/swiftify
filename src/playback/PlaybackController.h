@@ -110,6 +110,8 @@ class PlaybackController : public QObject {
     Q_PROPERTY(bool volumeManagedBySleepTimer READ isVolumeManagedBySleepTimer NOTIFY sleepTimerChanged FINAL)
     /// the timer runs until the song playing ends rather than for a set time
     Q_PROPERTY(bool sleepTimerAtSongEnd READ isSleepTimerAtSongEnd NOTIFY sleepTimerChanged FINAL)
+    /// how many songs end before it stops, counting the one playing; 0 for a set time
+    Q_PROPERTY(int sleepTimerSongsLeft READ sleepTimerSongsLeft NOTIFY sleepTimerChanged FINAL)
 
     /// A-B repeat: where the section starts, -1 while no mark is set
     Q_PROPERTY(int loopStartMs READ loopStartMs NOTIFY loopChanged FINAL)
@@ -195,6 +197,7 @@ public:
     QDateTime sleepTimerDeadline() const { return m_sleepTimerDeadline; }
     double sleepTimerDuration() const { return m_sleepTimerDurationSeconds; }
     bool isSleepTimerAtSongEnd() const { return m_sleepAtSongEnd; }
+    int sleepTimerSongsLeft() const { return m_sleepAtSongEnd ? m_sleepSongsLeft : 0; }
     bool isVolumeManagedBySleepTimer() const;
     int loopStartMs() const { return m_loopStartMs; }
     int loopEndMs() const { return m_loopEndMs; }
@@ -275,6 +278,9 @@ public:
     Q_INVOKABLE void startSleepTimer(int seconds, const QString &fade);
     /// stops when the song playing ends, cueing the next one paused
     Q_INVOKABLE void startSleepTimerAtSongEnd(const QString &fade);
+    /// stops when `songs` songs have ended, this one first, as Namida's
+    /// "after N tracks": a song skipped part-way does not count
+    Q_INVOKABLE void startSleepTimerAfterSongs(int songs, const QString &fade);
     Q_INVOKABLE void cancelSleepTimer();
 
     /// A-B repeat in one key, as Audacious and fooyin have it: the first press
@@ -358,6 +364,9 @@ private:
     void updateActiveLyricLine();
     void sleepTimerTick();
     void followSongEnd();
+    /// how long the `count` songs after this one run, in play order
+    qint64 songsAheadMs(int count) const;
+    void updateSleepAhead();
     void endSleepTimer(bool pausePlayback);
     void updatePlaybackWorkers();
     void rebuildShuffledQueue(const std::optional<Song> &startingWith);
@@ -490,6 +499,9 @@ private:
     // until the song ends: the deadline follows the position at the rate the
     // song is heard, so tempo, pauses and seeks move it
     bool m_sleepAtSongEnd = false;
+    int m_sleepSongsLeft = 0;
+    /// what the songs after this one that the timer waits for add to it
+    qint64 m_sleepAheadMs = 0;
     QElapsedTimer m_sleepRateClock;
     quint32 m_sleepRatePositionMs = 0;
     double m_sleepRate = 1;

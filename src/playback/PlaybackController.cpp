@@ -192,6 +192,10 @@ PlaybackController::PlaybackController(PlaybackCore *core, SpotifySession *sessi
     connect(&m_saveTimer, &QTimer::timeout, this, &PlaybackController::savePlaybackState);
     connect(this, &PlaybackController::currentSongChanged, this, &PlaybackController::schedulePlaybackSave);
     connect(this, &PlaybackController::queueChanged, this, &PlaybackController::schedulePlaybackSave);
+    // the songs a song-count timer waits for follow the queue as it changes
+    connect(this, &PlaybackController::queueChanged, this, &PlaybackController::updateSleepAhead);
+    connect(this, &PlaybackController::currentSongChanged, this, &PlaybackController::updateSleepAhead);
+    connect(this, &PlaybackController::repeatModeChanged, this, &PlaybackController::updateSleepAhead);
     connect(this, &PlaybackController::shuffleChanged, this, &PlaybackController::schedulePlaybackSave);
     connect(this, &PlaybackController::repeatModeChanged, this, &PlaybackController::schedulePlaybackSave);
     connect(this, &PlaybackController::playingChanged, this, [this] {
@@ -1848,7 +1852,20 @@ void PlaybackController::handleEndOfTrack()
         startPlayback(*m_currentSong, false, false, 0, quint32(m_loopStartMs));
         return;
     }
-    if (m_sleepAtSongEnd) {
+    if (m_sleepAtSongEnd && m_sleepSongsLeft > 1) {
+        // one of the songs the timer waits for has ended; the queue goes on
+        --m_sleepSongsLeft;
+        const auto next = m_repeatMode == RepeatMode::One ? std::optional<Song>(*m_currentSong)
+                                                          : nextQueueSong(m_repeatMode == RepeatMode::All);
+        if (next) {
+            startPlayback(*next, m_repeatMode != RepeatMode::One);
+            updateSleepAhead();
+            emit sleepTimerChanged();
+            return;
+        }
+        // the queue ran out before the count did
+        endSleepTimer(false);
+    } else if (m_sleepAtSongEnd) {
         // the sleep timer was waiting for this: the next song is cued but
         // not played, so play carries on from it. repeating one song stops.
         const auto next = m_repeatMode == RepeatMode::One ? std::nullopt
@@ -2352,15 +2369,54 @@ void PlaybackController::startSleepTimer(int seconds, const QString &fade)
 
 void PlaybackController::startSleepTimerAtSongEnd(const QString &fade)
 {
+    startSleepTimerAfterSongs(1, fade);
+}
+
+qint64 PlaybackController::songsAheadMs(int count) const
+{
+    if (count <= 0 || !m_currentSong) {
+        return 0;
+    }
+    if (m_repeatMode == RepeatMode::One) {
+        return qint64(count) * std::max(m_durationMs, quint32(std::max(0, m_currentSong->durationMs)));
+    }
+    const QList<Song> &queue = activeQueue();
+    const qsizetype size = queue.size();
+    if (size == 0) return 0;
+    const qsizetype index = currentQueueIndex();
+    qint64 total = 0;
+    for (qsizetype step = 1; step <= count; ++step) {
+        qsizetype row = index + step;
+        if (row >= size) {
+            // the queue ends first unless it repeats
+            if (m_repeatMode != RepeatMode::All) break;
+            row %= size;
+        }
+        total += std::max(0, queue.at(row).durationMs);
+    }
+    return total;
+}
+
+void PlaybackController::updateSleepAhead()
+{
+    if (!m_sleepAtSongEnd) return;
+    m_sleepAheadMs = songsAheadMs(m_sleepSongsLeft - 1);
+    followSongEnd();
+}
+
+void PlaybackController::startSleepTimerAfterSongs(int songs, const QString &fade)
+{
     cancelSleepTimer();
-    if (!m_currentSong || m_durationMs == 0) {
+    if (!m_currentSong || m_durationMs == 0 || songs <= 0) {
         return;
     }
     m_sleepAtSongEnd = true;
+    m_sleepSongsLeft = std::min(songs, 99);
+    m_sleepAheadMs = songsAheadMs(m_sleepSongsLeft - 1);
     m_sleepRate = 1;
     m_sleepRatePositionMs = m_livePositionMs;
     m_sleepRateClock.start();
-    const double remaining = std::max(0.0, double(m_durationMs) - m_livePositionMs) / 1000.0;
+    const double remaining = (std::max(0.0, double(m_durationMs) - m_livePositionMs) + double(m_sleepAheadMs)) / 1000.0;
     m_sleepTimerDeadline = QDateTime::currentDateTimeUtc().addMSecs(qint64(remaining * 1000));
     m_sleepTimerDurationSeconds = std::max(1.0, remaining);
     m_volumeBeforeSleepTimer = m_volume;
@@ -2379,7 +2435,11 @@ void PlaybackController::followSongEnd()
     if (m_playing && !m_loading && wall >= 200 && moved > 0 && moved < wall * 4) {
         m_sleepRate = 0.8 * m_sleepRate + 0.2 * std::clamp(double(moved) / wall, 0.25, 4.0);
     }
-    const double remaining = std::max(0.0, double(m_durationMs) - m_livePositionMs) / m_sleepRate / 1000.0;
+    // a song still loading has no duration from the core yet: its listed one stands in
+    const double duration = m_durationMs > 0 ? double(m_durationMs)
+                                             : (m_currentSong ? double(std::max(0, m_currentSong->durationMs)) : 0.0);
+    const double remaining =
+        (std::max(0.0, duration - m_livePositionMs) + double(m_sleepAheadMs)) / m_sleepRate / 1000.0;
     const QDateTime deadline = QDateTime::currentDateTimeUtc().addMSecs(qint64(remaining * 1000));
     // the countdown reads the deadline each second; only a jump is news
     const bool jumped = std::abs(deadline.msecsTo(m_sleepTimerDeadline)) > 750;
@@ -2418,6 +2478,8 @@ void PlaybackController::endSleepTimer(bool pausePlayback)
     m_sleepTimerDeadline = {};
     m_sleepFade = SleepFade::None;
     m_sleepAtSongEnd = false;
+    m_sleepSongsLeft = 0;
+    m_sleepAheadMs = 0;
     emit sleepTimerChanged();
 }
 
@@ -2432,6 +2494,8 @@ void PlaybackController::cancelSleepTimer()
     m_sleepTimerDeadline = {};
     m_sleepFade = SleepFade::None;
     m_sleepAtSongEnd = false;
+    m_sleepSongsLeft = 0;
+    m_sleepAheadMs = 0;
     if (wasRunning) {
         emit sleepTimerChanged();
     }

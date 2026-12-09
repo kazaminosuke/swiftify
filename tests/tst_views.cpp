@@ -238,6 +238,15 @@ private slots:
             }
             QCOMPARE(labels.size(), 3);
             QCOMPARE(labels.at(1)->property("text").toString(), QStringLiteral("За 10 с"));
+            // the song count and its button stay inside the panel, stacked if need be
+            for (const char *name : {"sleepTimerSongsStepper", "sleepTimerSongEndButton"}) {
+                auto *item = panel->findChild<QQuickItem *>(QLatin1StringView(name));
+                QVERIFY(item);
+                const QRectF box = item->mapRectToItem(panel.get(), QRectF(0, 0, item->width(), item->height()));
+                QVERIFY2(box.left() >= 0 && box.right() <= width,
+                         qPrintable(QStringLiteral("%1 at %2 wide: %3..%4").arg(QLatin1StringView(name)).arg(width)
+                                        .arg(box.left()).arg(box.right())));
+            }
             for (auto *label : labels) {
                 QVERIFY(label->width() > 0);
                 QVERIFY(label->property("contentWidth").toReal() <= label->width() + 1);

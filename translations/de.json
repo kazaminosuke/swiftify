@@ -876,5 +876,13 @@
   "Pre-amp for tagged files": "Vorverstärkung für getaggte Dateien",
   "Files without tags": "Dateien ohne Tags",
   "Auto uses the album's gain while a whole album plays in order, and each track's otherwise. A pre-amp never raises a file past its peak. Changes apply from the next song.": "Automatisch nutzt die Albumverstärkung, solange ein ganzes Album in Reihenfolge läuft, sonst die des Titels. Die Vorverstärkung hebt eine Datei nie über ihren Spitzenpegel. Änderungen gelten ab dem nächsten Song.",
-  "ends at %1": "endet um %1"
+  "ends at %1": "endet um %1",
+  "until %n songs end": [
+    "bis %n Song endet",
+    "bis %n Songs enden"
+  ],
+  "After %n Songs": [
+    "Nach %n Song",
+    "Nach %n Songs"
+  ]
 }

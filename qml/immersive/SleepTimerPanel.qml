@@ -39,6 +39,8 @@ Item {
     property int hours: 0
     property int minutes: 30
     property int seconds: 0
+    /// how many songs end before it stops, this one first (Namida's "after N tracks")
+    property int songs: 1
     readonly property int duration: hours * 3600 + minutes * 60 + (Settings.debuggingEnabled ? seconds : 0)
 
     // the countdown, refreshed each second it is on screen
@@ -74,8 +76,11 @@ Item {
         id: stepper
 
         property int value
+        property int minimum: 0
         property int maximum
         property string unit
+        property string label: value + " " + unit
+        property int labelWidth: 64
         signal stepped(int value)
 
         implicitWidth: row.implicitWidth + 8
@@ -96,15 +101,15 @@ Item {
                 iconSize: 20
                 iconColor: "white"
                 colBackgroundHover: Qt.rgba(1, 1, 1, 0.1)
-                enabled: stepper.value > 0
+                enabled: stepper.value > stepper.minimum
                 autoRepeat: true
                 onClicked: stepper.stepped(stepper.value - 1)
             }
             StyledText {
                 anchors.verticalCenter: parent.verticalCenter
-                width: 64
+                width: stepper.labelWidth
                 horizontalAlignment: Text.AlignHCenter
-                text: stepper.value + " " + stepper.unit
+                text: stepper.label
                 tabularNumbers: true
                 font.weight: Font.Medium
                 color: "white"
@@ -126,7 +131,7 @@ Item {
         WheelHandler {
             onWheel: (event) => {
                 const step = event.angleDelta.y > 0 ? 1 : (event.angleDelta.y < 0 ? -1 : 0)
-                const next = Math.min(stepper.maximum, Math.max(0, stepper.value + step))
+                const next = Math.min(stepper.maximum, Math.max(stepper.minimum, stepper.value + step))
                 if (next !== stepper.value) {
                     stepper.stepped(next)
                 }
@@ -227,7 +232,8 @@ Item {
                     }
                     StyledText {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        text: Player.sleepTimerAtSongEnd ? qsTr("until this song ends") : qsTr("until playback stops")
+                        text: Player.sleepTimerSongsLeft > 1 ? qsTr("until %n songs end", "", Player.sleepTimerSongsLeft)
+                            : Player.sleepTimerAtSongEnd ? qsTr("until this song ends") : qsTr("until playback stops")
                         color: root.secondaryText
                     }
                 }
@@ -259,41 +265,60 @@ Item {
             width: parent.width
             spacing: 8
 
-            Row {
+            TextButton {
+                objectName: "sleepTimerStartButton"
                 anchors.horizontalCenter: parent.horizontalCenter
-                spacing: 8
-
-                TextButton {
-                    objectName: "sleepTimerStartButton"
-                    scheme: root.scheme
-                    symbol: Player.sleepTimerRunning ? "close" : "bedtime"
-                    text: Player.sleepTimerRunning ? qsTr("Cancel Timer") : qsTr("Start Timer")
-                    colBackground: Qt.rgba(1, 1, 1, 0.14)
-                    colBackgroundHover: Qt.rgba(1, 1, 1, 0.2)
-                    colRipple: Qt.rgba(1, 1, 1, 0.24)
-                    labelColor: Player.sleepTimerRunning ? root.scheme.error : "white"
-                    enabled: Player.sleepTimerRunning || root.duration > 0
-                    onClicked: {
-                        if (Player.sleepTimerRunning) {
-                            Player.cancelSleepTimer()
-                        } else {
-                            Player.startSleepTimer(root.duration, Settings.sleepTimerFade)
-                        }
+                scheme: root.scheme
+                symbol: Player.sleepTimerRunning ? "close" : "bedtime"
+                text: Player.sleepTimerRunning ? qsTr("Cancel Timer") : qsTr("Start Timer")
+                colBackground: Qt.rgba(1, 1, 1, 0.14)
+                colBackgroundHover: Qt.rgba(1, 1, 1, 0.2)
+                colRipple: Qt.rgba(1, 1, 1, 0.24)
+                labelColor: Player.sleepTimerRunning ? root.scheme.error : "white"
+                enabled: Player.sleepTimerRunning || root.duration > 0
+                onClicked: {
+                    if (Player.sleepTimerRunning) {
+                        Player.cancelSleepTimer()
+                    } else {
+                        Player.startSleepTimer(root.duration, Settings.sleepTimerFade)
                     }
                 }
-                // stop when the song playing ends, whatever its length
+            }
+
+            // stop when the song playing, or a number of songs, has ended,
+            // whatever their length; stacked when the row would not fit
+            Grid {
+                id: songEnd
+                readonly property bool fits: songsStepper.implicitWidth + songEndButton.implicitWidth + spacing <= parent.width
+                anchors.horizontalCenter: parent.horizontalCenter
+                visible: !Player.sleepTimerRunning
+                columns: fits ? 2 : 1
+                spacing: 8
+                horizontalItemAlignment: Grid.AlignHCenter
+                verticalItemAlignment: Grid.AlignVCenter
+
+                Stepper {
+                    id: songsStepper
+                    objectName: "sleepTimerSongsStepper"
+                    value: root.songs
+                    minimum: 1
+                    maximum: 20
+                    label: String(value)
+                    labelWidth: 32
+                    onStepped: (value) => root.songs = value
+                }
                 TextButton {
+                    id: songEndButton
                     objectName: "sleepTimerSongEndButton"
-                    visible: !Player.sleepTimerRunning
                     scheme: root.scheme
                     symbol: "music_off"
-                    text: qsTr("End of Song")
+                    text: root.songs === 1 ? qsTr("End of Song") : qsTr("After %n Songs", "", root.songs)
                     colBackground: Qt.rgba(1, 1, 1, 0.14)
                     colBackgroundHover: Qt.rgba(1, 1, 1, 0.2)
                     colRipple: Qt.rgba(1, 1, 1, 0.24)
                     labelColor: "white"
                     enabled: Player.hasSong && Player.durationMs > 0
-                    onClicked: Player.startSleepTimerAtSongEnd(Settings.sleepTimerFade)
+                    onClicked: Player.startSleepTimerAfterSongs(root.songs, Settings.sleepTimerFade)
                 }
             }
 

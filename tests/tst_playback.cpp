@@ -1214,6 +1214,80 @@ private slots:
         QCOMPARE(load->argument, QUrl(queue[1].uri).toLocalFile());
     }
 
+    void theSongCountTimerStopsAfterThatManySongsHaveEnded()
+    {
+        Rig rig;
+        QList<Song> queue = makeQueue(5);
+        rig.player.play(queue[0], queue);
+        rig.finishLoading();
+        rig.core.duration = 200'000;
+        rig.core.position = 150'000;
+        QTRY_COMPARE_WITH_TIMEOUT(rig.player.durationMs(), 200'000, 2000);
+        rig.player.startSleepTimerAfterSongs(3, QStringLiteral("none"));
+        QVERIFY(rig.player.isSleepTimerAtSongEnd());
+        QCOMPARE(rig.player.sleepTimerSongsLeft(), 3);
+        // what is left of this one, then the two after it
+        QCOMPARE(rig.player.sleepTimerDuration(), 450.0);
+
+        // a shorter song queued in place of one moves the end with it
+        queue[2].durationMs = 60'000;
+        rig.player.removeQueuedSong(queue[1]);
+        rig.player.removeQueuedSong(queue[2]);
+        rig.player.playNext(queue[2]);
+        const qint64 left = QDateTime::currentDateTimeUtc().msecsTo(rig.player.sleepTimerDeadline());
+        QVERIFY2(left > 300'000 && left <= 310'000, qPrintable(QString::number(left)));
+
+        // each song heard to its end counts, and the queue goes on playing
+        rig.core.position = 199'800;
+        rig.core.endOfTrack = true;
+        QTRY_COMPARE_WITH_TIMEOUT(rig.player.currentSong().uri, queue[2].uri, 2000);
+        rig.finishLoading();
+        QCOMPARE(rig.player.sleepTimerSongsLeft(), 2);
+        QVERIFY(rig.player.isSleepTimerRunning());
+        QVERIFY(rig.player.isPlaying());
+        rig.core.position = 199'800;
+        rig.core.endOfTrack = true;
+        QTRY_COMPARE_WITH_TIMEOUT(rig.player.currentSong().uri, queue[3].uri, 2000);
+        rig.finishLoading();
+        QCOMPARE(rig.player.sleepTimerSongsLeft(), 1);
+        QVERIFY(rig.player.isSleepTimerAtSongEnd());
+
+        // the last one ends, and the next is cued paused as the song-end timer does
+        rig.core.position = 199'800;
+        rig.core.endOfTrack = true;
+        QTRY_VERIFY_WITH_TIMEOUT(!rig.player.isSleepTimerRunning(), 2000);
+        QVERIFY(!rig.player.isPlaying());
+        QCOMPARE(rig.player.currentSong().uri, queue[4].uri);
+        QCOMPARE(rig.player.sleepTimerSongsLeft(), 0);
+    }
+
+    void theSongCountTimerEndsWithTheQueue()
+    {
+        Rig rig;
+        const QList<Song> queue = makeQueue(2);
+        rig.player.play(queue[0], queue);
+        rig.finishLoading();
+        rig.core.duration = 200'000;
+        rig.core.position = 100'000;
+        QTRY_COMPARE_WITH_TIMEOUT(rig.player.durationMs(), 200'000, 2000);
+        rig.player.startSleepTimerAfterSongs(5, QStringLiteral("none"));
+        // only one song follows, so the wait is what the queue holds
+        QCOMPARE(rig.player.sleepTimerDuration(), 300.0);
+        rig.core.position = 199'800;
+        rig.core.endOfTrack = true;
+        QTRY_VERIFY_WITH_TIMEOUT(rig.player.currentSong().isSameInstance(queue[1]), 2000);
+        rig.finishLoading();
+        QCOMPARE(rig.player.sleepTimerSongsLeft(), 4);
+        rig.core.position = 199'800;
+        rig.core.endOfTrack = true;
+        QTRY_COMPARE_WITH_TIMEOUT(rig.session.status(), QStringLiteral("Finished"), 2000);
+        QVERIFY(!rig.player.isSleepTimerRunning());
+        QVERIFY(!rig.player.isPlaying());
+        // nothing to count, nothing to start
+        rig.player.startSleepTimerAfterSongs(0, QStringLiteral("none"));
+        QVERIFY(!rig.player.isSleepTimerRunning());
+    }
+
     void theSongEndTimerStopsARepeatedSong()
     {
         Rig rig;
