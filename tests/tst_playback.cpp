@@ -992,6 +992,60 @@ private slots:
         QCOMPARE(cleared.count(), 1);
     }
 
+    void longSongsStartWhereTheyWereLeft()
+    {
+        Rig rig;
+        QList<Song> queue = makeQueue(3);
+        queue[0].durationMs = 40 * 60 * 1000;
+        queue[2].durationMs = 40 * 60 * 1000;
+        QSignalSpy resumed(&rig.player, &PlaybackController::longSongResumed);
+        rig.player.play(queue[0], queue);
+        rig.finishLoading();
+        QCOMPARE(resumed.count(), 0);
+        rig.core.duration = 40 * 60 * 1000;
+        rig.core.position = 12 * 60 * 1000;
+        QTRY_COMPARE_WITH_TIMEOUT(rig.player.livePositionMs(), quint32(12 * 60 * 1000), 2000);
+
+        // leaving it keeps the place; a short song keeps none
+        rig.player.skipForward();
+        rig.finishLoading();
+        rig.core.duration = 200'000;
+        rig.core.position = 100'000;
+        QTRY_COMPARE_WITH_TIMEOUT(rig.player.livePositionMs(), 100'000u, 2000);
+        rig.core.log.clear();
+        rig.player.playFromQueue(queue[0]);
+        rig.settle();
+        const auto load = rig.core.take(QStringLiteral("playFile"));
+        QVERIFY(load);
+        load->succeed();
+        rig.settle();
+        QVERIFY(rig.core.log.contains(QStringLiteral("seek %1").arg(12 * 60 * 1000)));
+        QCOMPARE(resumed.count(), 1);
+        QCOMPARE(resumed.at(0).at(0).toInt(), 12 * 60 * 1000);
+        QVERIFY(rig.settings.value(QStringLiteral("longSongPositions")).toByteArray().size() > 0);
+        QVERIFY(!rig.settings.value(QStringLiteral("longSongPositions")).toByteArray().contains("file:"));
+
+        // heard to its end, it starts from the beginning next time
+        rig.core.position = 40 * 60 * 1000 - 100;
+        rig.core.endOfTrack = true;
+        QTRY_VERIFY_WITH_TIMEOUT(!rig.player.currentSong().isSameInstance(queue[0]), 2000);
+        QVERIFY(!rig.settings.contains(QStringLiteral("longSongPositions")));
+
+        // switched off, nothing is kept or resumed
+        rig.settings.setResumeLongSongs(false);
+        rig.finishLoading();
+        rig.player.playFromQueue(queue[2]);
+        rig.finishLoading();
+        rig.core.duration = 40 * 60 * 1000;
+        rig.core.position = 5 * 60 * 1000;
+        QTRY_COMPARE_WITH_TIMEOUT(rig.player.livePositionMs(), quint32(5 * 60 * 1000), 2000);
+        rig.player.skipBackward();
+        rig.player.skipToPreviousSong();
+        rig.settle();
+        QVERIFY(!rig.settings.contains(QStringLiteral("longSongPositions")));
+        QCOMPARE(resumed.count(), 1);
+    }
+
     void seekPreviewNamesTheLineSungThere()
     {
         Rig rig;

@@ -250,6 +250,21 @@ Item {
             }
 
             ContentSection {
+                title: qsTr("Long Songs")
+                symbol: "resume"
+
+                ConfigSwitch {
+                    objectName: "resumeLongSongsSwitch"
+                    text: qsTr("Continue where you left off")
+                    checked: Settings.resumeLongSongs
+                    onToggledTo: (checked) => Settings.resumeLongSongs = checked
+                }
+                NoteText {
+                    text: qsTr("Songs of 15 minutes or more, such as mixes and live sets, start again where they were left. Previous starts one over.")
+                }
+            }
+
+            ContentSection {
                 // freedesktop notifications, on the session bus
                 visible: !App.macOS && !App.windows
                 title: qsTr("Notifications")

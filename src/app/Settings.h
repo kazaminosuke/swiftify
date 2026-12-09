@@ -64,6 +64,8 @@ class Settings : public QObject {
     Q_PROPERTY(bool saveSearchHistory READ saveSearchHistory WRITE setSaveSearchHistory NOTIFY saveSearchHistoryChanged FINAL)
     Q_PROPERTY(bool crossfadeEnabled READ crossfadeEnabled WRITE setCrossfadeEnabled NOTIFY crossfadeEnabledChanged FINAL)
     Q_PROPERTY(int crossfadeDurationSeconds READ crossfadeDurationSeconds WRITE setCrossfadeDurationSeconds NOTIFY crossfadeDurationSecondsChanged FINAL)
+    /// a song of 15 minutes or more played again starts where it was left
+    Q_PROPERTY(bool resumeLongSongs READ resumeLongSongs WRITE setResumeLongSongs NOTIFY resumeLongSongsChanged FINAL)
     /// a desktop notification names each song as it starts, while the
     /// window is in the background
     Q_PROPERTY(bool songNotifications READ songNotifications WRITE setSongNotifications NOTIFY songNotificationsChanged FINAL)
@@ -197,6 +199,8 @@ public:
     void setCrossfadeEnabled(bool value);
     int crossfadeDurationSeconds() const { return m_crossfadeDurationSeconds; }
     void setCrossfadeDurationSeconds(int value);
+    bool resumeLongSongs() const { return m_resumeLongSongs; }
+    void setResumeLongSongs(bool value);
     bool songNotifications() const { return m_songNotifications; }
     void setSongNotifications(bool value);
     int lyricsGlobalOffsetMs() const { return m_lyricsGlobalOffsetMs; }
@@ -299,6 +303,7 @@ signals:
     void saveSearchHistoryChanged();
     void crossfadeEnabledChanged();
     void crossfadeDurationSecondsChanged();
+    void resumeLongSongsChanged();
     void songNotificationsChanged();
     void lyricsGlobalOffsetMsChanged();
     void songCacheMegabytesChanged();
@@ -357,6 +362,7 @@ private:
     bool m_saveSearchHistory = true;
     bool m_crossfadeEnabled = false;
     int m_crossfadeDurationSeconds = 5;
+    bool m_resumeLongSongs = true;
     bool m_songNotifications = false;
     int m_lyricsGlobalOffsetMs = 0;
     int m_songCacheMegabytes = 1000;

@@ -261,8 +261,82 @@ void PlaybackController::schedulePlaybackSave()
     if (!m_saveTimer.isActive()) m_saveTimer.start();
 }
 
+namespace {
+const QString kLongSongPositionsKey = QStringLiteral("longSongPositions");
+constexpr qint64 kLongSongMs = 15 * 60 * 1000;
+/// less than this in, and the song starts over as it would anyway
+constexpr qint64 kLongSongResumeMinMs = 30'000;
+/// this close to the end, and the song counts as heard through
+constexpr qint64 kLongSongEndMarginMs = 10'000;
+constexpr qsizetype kLongSongEntries = 100;
+
+QString longSongKey(const Song &song)
+{
+    return QString::fromLatin1(QCryptographicHash::hash(song.uri.toUtf8(), QCryptographicHash::Sha256).toHex().left(32));
+}
+} // namespace
+
+void PlaybackController::rememberLongSongPosition(const Song &song, quint32 positionMs, quint32 durationMs)
+{
+    const qint64 duration = std::max<qint64>(durationMs, song.durationMs);
+    if (!m_settings->resumeLongSongs() || duration < kLongSongMs || song.uri.isEmpty()
+        || song.uri == QLatin1StringView(kLoadingTestUri)) {
+        return;
+    }
+    if (positionMs < kLongSongResumeMinMs || qint64(positionMs) >= duration - kLongSongEndMarginMs) {
+        forgetLongSongPosition(song);
+        return;
+    }
+    QJsonObject positions = QJsonDocument::fromJson(m_settings->value(kLongSongPositionsKey).toByteArray()).object();
+    const QString key = longSongKey(song);
+    const QJsonArray previous = positions.value(key).toArray();
+    // the periodic save writes only a move worth the disk
+    if (previous.size() == 2 && std::abs(previous.at(0).toInteger() - qint64(positionMs)) < 5'000) {
+        return;
+    }
+    positions.insert(key, QJsonArray {qint64(positionMs), QDateTime::currentSecsSinceEpoch()});
+    while (positions.size() > kLongSongEntries) {
+        auto oldest = positions.begin();
+        for (auto entry = positions.begin(); entry != positions.end(); ++entry) {
+            if (entry.value().toArray().at(1).toInteger() < oldest.value().toArray().at(1).toInteger()) oldest = entry;
+        }
+        positions.erase(oldest);
+    }
+    m_settings->setValue(kLongSongPositionsKey, QJsonDocument(positions).toJson(QJsonDocument::Compact));
+}
+
+quint32 PlaybackController::longSongResumePosition(const Song &song) const
+{
+    if (!m_settings->resumeLongSongs() || song.durationMs < kLongSongMs) {
+        return 0;
+    }
+    const QJsonObject positions =
+        QJsonDocument::fromJson(m_settings->value(kLongSongPositionsKey).toByteArray()).object();
+    const qint64 position = positions.value(longSongKey(song)).toArray().at(0).toInteger();
+    if (position < kLongSongResumeMinMs || position >= qint64(song.durationMs) - kLongSongEndMarginMs) {
+        return 0;
+    }
+    return quint32(position);
+}
+
+void PlaybackController::forgetLongSongPosition(const Song &song)
+{
+    const QVariant stored = m_settings->value(kLongSongPositionsKey);
+    if (!stored.isValid()) return;
+    QJsonObject positions = QJsonDocument::fromJson(stored.toByteArray()).object();
+    positions.remove(longSongKey(song));
+    if (positions.isEmpty()) {
+        m_settings->remove(kLongSongPositionsKey);
+    } else {
+        m_settings->setValue(kLongSongPositionsKey, QJsonDocument(positions).toJson(QJsonDocument::Compact));
+    }
+}
+
 void PlaybackController::savePlaybackState()
 {
+    if (m_currentSong && !m_playbackNeedsLoad) {
+        rememberLongSongPosition(*m_currentSong, m_livePositionMs, m_durationMs);
+    }
     if (!m_currentSong) {
         if (m_settings->contains(playbackStateKey())) {
             m_settings->remove(playbackStateKey());
@@ -915,6 +989,15 @@ void PlaybackController::startPlayback(const Song &song, bool recordHistory, boo
                                        quint32 crossfadeDurationMs, quint32 initialPositionMs)
 {
     m_resumeQueueAtTail = false;
+    const bool anotherSong = !m_currentSong || !m_currentSong->isSameInstance(song);
+    if (anotherSong && m_currentSong && !m_playbackNeedsLoad) {
+        rememberLongSongPosition(*m_currentSong, m_livePositionMs, m_durationMs);
+    }
+    bool resumedLongSong = false;
+    if (anotherSong && initialPositionMs == 0 && crossfadeDurationMs == 0) {
+        initialPositionMs = longSongResumePosition(song);
+        resumedLongSong = initialPositionMs > 0;
+    }
     if (!m_currentSong || !m_currentSong->isSameInstance(song)) {
         // another song: a retry pending for the last one no longer applies
         m_networkRetryTimer.stop();
@@ -957,6 +1040,9 @@ void PlaybackController::startPlayback(const Song &song, bool recordHistory, boo
     syncMediaSession();
 
     detach(runStartPlayback(song, token, fromSearch, steppingBack, crossfadeDurationMs, initialPositionMs));
+    if (resumedLongSong) {
+        emit longSongResumed(int(initialPositionMs));
+    }
     if (crossfadeDurationMs > 0) {
         QTimer::singleShot(int(crossfadeDurationMs + 100), this, [this, crossfadeSerial] {
             if (crossfadeSerial == m_crossfadeSerial) {
@@ -1729,6 +1815,8 @@ void PlaybackController::handleEndOfTrack()
     if (!m_currentSong) {
         return;
     }
+    // heard through: played again, it starts from the beginning
+    forgetLongSongPosition(*m_currentSong);
     if (isLoopActive() && !m_sleepAtSongEnd) {
         // the section ends past where the poll could catch it: the song ran
         // out first, and loads again from the section's start

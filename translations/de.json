@@ -866,5 +866,9 @@
   "Later values make up for audio that reaches you late, such as over Bluetooth. Each song's own timing is under Lyrics Timing in the playing song's menu.": "Spätere Werte gleichen Ton aus, der verzögert ankommt, etwa über Bluetooth. Das Timing einzelner Songs findest du unter „Songtext-Timing“ im Menü des laufenden Songs.",
   "Notifications": "Benachrichtigungen",
   "Announce each song": "Jeden Song ankündigen",
-  "A desktop notification with the cover names each song as it starts, while Swiftify is in the background.": "Eine Desktop-Benachrichtigung mit Cover nennt jeden Song, sobald er beginnt, während Swiftify im Hintergrund ist."
+  "A desktop notification with the cover names each song as it starts, while Swiftify is in the background.": "Eine Desktop-Benachrichtigung mit Cover nennt jeden Song, sobald er beginnt, während Swiftify im Hintergrund ist.",
+  "Continuing from %1. Previous starts it over.": "Weiter ab %1. „Zurück“ beginnt von vorn.",
+  "Long Songs": "Lange Songs",
+  "Continue where you left off": "Dort weitermachen, wo du aufgehört hast",
+  "Songs of 15 minutes or more, such as mixes and live sets, start again where they were left. Previous starts one over.": "Songs ab 15 Minuten, etwa Mixe und Live-Sets, beginnen wieder dort, wo sie verlassen wurden. „Zurück“ beginnt einen von vorn."
 }

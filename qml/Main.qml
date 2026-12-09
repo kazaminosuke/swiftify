@@ -61,6 +61,9 @@ ApplicationWindow {
     Connections {
         target: Player
         function onPanelsChanged() { window.closeCrowdedPanels() }
+        function onLongSongResumed(positionMs: int) {
+            UiState.toastRequested(qsTr("Continuing from %1. Previous starts it over.").arg(Format.playbackTime(positionMs)))
+        }
     }
     title: "Swiftify"
     // on linux the app draws its whole frame. on macos the content runs under

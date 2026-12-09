@@ -900,5 +900,9 @@
   "Later values make up for audio that reaches you late, such as over Bluetooth. Each song's own timing is under Lyrics Timing in the playing song's menu.": "Bluetooth など音が遅れて届く場合は、遅らせる方向に調整します。曲ごとのタイミングは、再生中の曲のメニューにある「歌詞のタイミング」で調整できます。",
   "Notifications": "通知",
   "Announce each song": "曲ごとに通知する",
-  "A desktop notification with the cover names each song as it starts, while Swiftify is in the background.": "Swiftify が背面にあるとき、曲が始まるたびにジャケット付きのデスクトップ通知で曲名を表示します。"
+  "A desktop notification with the cover names each song as it starts, while Swiftify is in the background.": "Swiftify が背面にあるとき、曲が始まるたびにジャケット付きのデスクトップ通知で曲名を表示します。",
+  "Continuing from %1. Previous starts it over.": "%1 から再開しました。「前へ」で最初から再生します。",
+  "Long Songs": "長い曲",
+  "Continue where you left off": "前回の続きから再生",
+  "Songs of 15 minutes or more, such as mixes and live sets, start again where they were left. Previous starts one over.": "ミックスやライブなど 15 分以上の曲は、前回止めた位置から再生します。「前へ」で最初から再生できます。"
 }

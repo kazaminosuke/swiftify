@@ -316,6 +316,8 @@ signals:
     void panelsChanged();
     void sleepTimerChanged();
     void loopChanged();
+    /// a long song started where it was left rather than from its beginning
+    void longSongResumed(int positionMs);
     void analysisActiveChanged();
     /// a song started from search results, for the search history
     void playedFromSearch(const swiftify::Song &song);
@@ -378,6 +380,11 @@ private:
     void restoreLyricsDelay();
     void savePlaybackState();
     void schedulePlaybackSave();
+    /// where a long song was left (MusicBeatSP's LongTrackResumeStore): 15
+    /// minutes or more, kept under a hash of its uri, forgotten near its end
+    void rememberLongSongPosition(const Song &song, quint32 positionMs, quint32 durationMs);
+    quint32 longSongResumePosition(const Song &song) const;
+    void forgetLongSongPosition(const Song &song);
     bool isCurrent(const Song &song) const { return m_currentSong && m_currentSong->isSameInstance(song); }
     static QString managedLocalLyricsBase(const Song &song);
     void setCurrentSong(const std::optional<Song> &song, quint32 crossfadeMs = 0);

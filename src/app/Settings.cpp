@@ -197,6 +197,7 @@ void Settings::load()
     m_crossfadeEnabled = stored<bool>(m_store, "crossfadeEnabled", m_crossfadeEnabled);
     m_crossfadeDurationSeconds = std::clamp(
         stored<int>(m_store, "crossfadeDurationSeconds", m_crossfadeDurationSeconds), 1, 12);
+    m_resumeLongSongs = stored<bool>(m_store, "resumeLongSongs", m_resumeLongSongs);
     m_songNotifications = stored<bool>(m_store, "songNotifications", m_songNotifications);
     m_lyricsGlobalOffsetMs = std::clamp(stored<int>(m_store, "lyricsGlobalOffsetMs", m_lyricsGlobalOffsetMs), -2000, 2000);
     m_livingBackdrop = stored<bool>(m_store, "livingBackdrop", m_livingBackdrop);
@@ -623,6 +624,17 @@ void Settings::setSongNotifications(bool raw)
     m_songNotifications = value;
     m_store.setValue(QStringLiteral("songNotifications"), value);
     emit songNotificationsChanged();
+}
+
+void Settings::setResumeLongSongs(bool raw)
+{
+    const bool value = raw;
+    if (m_resumeLongSongs == value) {
+        return;
+    }
+    m_resumeLongSongs = value;
+    m_store.setValue(QStringLiteral("resumeLongSongs"), value);
+    emit resumeLongSongsChanged();
 }
 
 void Settings::setLivingBackdrop(bool value)
