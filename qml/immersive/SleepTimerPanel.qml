@@ -227,7 +227,7 @@ Item {
                     }
                     StyledText {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        text: qsTr("until playback stops")
+                        text: Player.sleepTimerAtSongEnd ? qsTr("until this song ends") : qsTr("until playback stops")
                         color: root.secondaryText
                     }
                 }
@@ -259,22 +259,41 @@ Item {
             width: parent.width
             spacing: 8
 
-            TextButton {
+            Row {
                 anchors.horizontalCenter: parent.horizontalCenter
-                scheme: root.scheme
-                symbol: Player.sleepTimerRunning ? "close" : "bedtime"
-                text: Player.sleepTimerRunning ? qsTr("Cancel Timer") : qsTr("Start Timer")
-                colBackground: Qt.rgba(1, 1, 1, 0.14)
-                colBackgroundHover: Qt.rgba(1, 1, 1, 0.2)
-                colRipple: Qt.rgba(1, 1, 1, 0.24)
-                labelColor: Player.sleepTimerRunning ? root.scheme.error : "white"
-                enabled: Player.sleepTimerRunning || root.duration > 0
-                onClicked: {
-                    if (Player.sleepTimerRunning) {
-                        Player.cancelSleepTimer()
-                    } else {
-                        Player.startSleepTimer(root.duration, Settings.sleepTimerFade)
+                spacing: 8
+
+                TextButton {
+                    objectName: "sleepTimerStartButton"
+                    scheme: root.scheme
+                    symbol: Player.sleepTimerRunning ? "close" : "bedtime"
+                    text: Player.sleepTimerRunning ? qsTr("Cancel Timer") : qsTr("Start Timer")
+                    colBackground: Qt.rgba(1, 1, 1, 0.14)
+                    colBackgroundHover: Qt.rgba(1, 1, 1, 0.2)
+                    colRipple: Qt.rgba(1, 1, 1, 0.24)
+                    labelColor: Player.sleepTimerRunning ? root.scheme.error : "white"
+                    enabled: Player.sleepTimerRunning || root.duration > 0
+                    onClicked: {
+                        if (Player.sleepTimerRunning) {
+                            Player.cancelSleepTimer()
+                        } else {
+                            Player.startSleepTimer(root.duration, Settings.sleepTimerFade)
+                        }
                     }
+                }
+                // stop when the song playing ends, whatever its length
+                TextButton {
+                    objectName: "sleepTimerSongEndButton"
+                    visible: !Player.sleepTimerRunning
+                    scheme: root.scheme
+                    symbol: "music_off"
+                    text: qsTr("End of Song")
+                    colBackground: Qt.rgba(1, 1, 1, 0.14)
+                    colBackgroundHover: Qt.rgba(1, 1, 1, 0.2)
+                    colRipple: Qt.rgba(1, 1, 1, 0.24)
+                    labelColor: "white"
+                    enabled: Player.hasSong && Player.durationMs > 0
+                    onClicked: Player.startSleepTimerAtSongEnd(Settings.sleepTimerFade)
                 }
             }
 

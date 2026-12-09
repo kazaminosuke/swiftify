@@ -924,6 +924,73 @@ private slots:
         QCOMPARE(rig.player.volume(), 0.8);
     }
 
+    void theSongEndTimerCuesTheNextSongPausedAndRestoresTheVolume()
+    {
+        Rig rig;
+        const QList<Song> queue = makeQueue(3);
+        rig.player.setVolume(0.8);
+        rig.player.play(queue[0], queue);
+        rig.finishLoading();
+        rig.core.duration = 200'000;
+        rig.core.position = 50'000;
+        QTRY_COMPARE_WITH_TIMEOUT(rig.player.durationMs(), 200'000, 2000);
+        rig.player.startSleepTimerAtSongEnd(QStringLiteral("finalSeconds"));
+        QVERIFY(rig.player.isSleepTimerRunning());
+        QVERIFY(rig.player.isSleepTimerAtSongEnd());
+        QCOMPARE(rig.player.sleepTimerDuration(), 150.0);
+        QTest::qWait(300);
+        QCOMPARE(rig.player.volume(), 0.8);
+        // the deadline follows the position to where the song ends, and the
+        // last seconds fade
+        rig.core.position = 192'000;
+        QTRY_VERIFY_WITH_TIMEOUT(QDateTime::currentDateTimeUtc().msecsTo(rig.player.sleepTimerDeadline()) <= 8'000, 2000);
+        const qint64 left = QDateTime::currentDateTimeUtc().msecsTo(rig.player.sleepTimerDeadline());
+        QVERIFY2(left > 6'000, qPrintable(QString::number(left)));
+        QTRY_VERIFY_WITH_TIMEOUT(rig.player.volume() < 0.8, 2000);
+        // a pause holds the end back rather than letting the timer run out
+        rig.player.pause();
+        QTest::qWait(1200);
+        QVERIFY(rig.player.isSleepTimerRunning());
+        QVERIFY(QDateTime::currentDateTimeUtc().msecsTo(rig.player.sleepTimerDeadline()) > 6'000);
+        rig.player.resume();
+        QTRY_VERIFY(rig.player.isPlaying());
+
+        rig.core.position = 199'800;
+        rig.core.endOfTrack = true;
+        QTRY_VERIFY_WITH_TIMEOUT(!rig.player.isSleepTimerRunning(), 2000);
+        QVERIFY(!rig.player.isPlaying());
+        QVERIFY(rig.player.currentSong().isSameInstance(queue[1]));
+        QCOMPARE(rig.player.volume(), 0.8);
+        // play starts the cued song from its beginning
+        while (rig.core.take(QStringLiteral("playFile"))) {
+        }
+        rig.player.resume();
+        const auto load = rig.core.take(QStringLiteral("playFile"));
+        QVERIFY(load);
+        QCOMPARE(load->argument, QUrl(queue[1].uri).toLocalFile());
+    }
+
+    void theSongEndTimerStopsARepeatedSong()
+    {
+        Rig rig;
+        const QList<Song> queue = makeQueue(2);
+        rig.player.play(queue[0], queue);
+        rig.finishLoading();
+        rig.player.cycleRepeatMode();
+        rig.player.cycleRepeatMode();
+        QCOMPARE(rig.player.repeatMode(), PlaybackController::RepeatMode::One);
+        rig.core.duration = 200'000;
+        rig.core.position = 199'000;
+        QTRY_COMPARE_WITH_TIMEOUT(rig.player.durationMs(), 200'000, 2000);
+        rig.player.startSleepTimerAtSongEnd(QStringLiteral("none"));
+        rig.core.position = 199'800;
+        rig.core.endOfTrack = true;
+        QTRY_COMPARE_WITH_TIMEOUT(rig.session.status(), QStringLiteral("Finished"), 2000);
+        QVERIFY(!rig.player.isSleepTimerRunning());
+        QVERIFY(!rig.player.isPlaying());
+        QVERIFY(rig.player.currentSong().isSameInstance(queue[0]));
+    }
+
     void cancellingTheSleepTimerRestoresTheVolume()
     {
         Rig rig;

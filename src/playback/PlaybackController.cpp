@@ -1591,7 +1591,7 @@ void PlaybackController::pollPlayback()
         // played on well past the point it dropped: the next drop starts over
         m_networkRetries = 0;
     }
-    if (m_playing && !m_crossfadeStarted && m_settings->crossfadeEnabled() && m_currentSong
+    if (m_playing && !m_crossfadeStarted && !m_sleepAtSongEnd && m_settings->crossfadeEnabled() && m_currentSong
         && !m_currentSong->isLocalFile() && !m_currentSong->isYoutubeMusic() && m_durationMs > 0) {
         std::optional<Song> next;
         bool recordHistory = true;
@@ -1720,11 +1720,21 @@ void PlaybackController::handleEndOfTrack()
     if (!m_currentSong) {
         return;
     }
-    if (m_repeatMode == RepeatMode::One) {
+    if (m_sleepAtSongEnd) {
+        // the sleep timer was waiting for this: the next song is cued but
+        // not played, so play carries on from it. repeating one song stops.
+        const auto next = m_repeatMode == RepeatMode::One ? std::nullopt
+                                                          : nextQueueSong(m_repeatMode == RepeatMode::All);
+        endSleepTimer(false);
+        if (next) {
+            startPlayback(*next);
+            pause();
+            return;
+        }
+    } else if (m_repeatMode == RepeatMode::One) {
         startPlayback(*m_currentSong, false);
         return;
-    }
-    if (const auto next = nextQueueSong(m_repeatMode == RepeatMode::All)) {
+    } else if (const auto next = nextQueueSong(m_repeatMode == RepeatMode::All)) {
         startPlayback(*next);
         return;
     }
@@ -2195,26 +2205,74 @@ void PlaybackController::startSleepTimer(int seconds, const QString &fade)
     emit sleepTimerChanged();
 }
 
+void PlaybackController::startSleepTimerAtSongEnd(const QString &fade)
+{
+    cancelSleepTimer();
+    if (!m_currentSong || m_durationMs == 0) {
+        return;
+    }
+    m_sleepAtSongEnd = true;
+    m_sleepRate = 1;
+    m_sleepRatePositionMs = m_livePositionMs;
+    m_sleepRateClock.start();
+    const double remaining = std::max(0.0, double(m_durationMs) - m_livePositionMs) / 1000.0;
+    m_sleepTimerDeadline = QDateTime::currentDateTimeUtc().addMSecs(qint64(remaining * 1000));
+    m_sleepTimerDurationSeconds = std::max(1.0, remaining);
+    m_volumeBeforeSleepTimer = m_volume;
+    m_sleepFade = sleepFadeFromString(fade);
+    m_sleepTimer.start();
+    emit sleepTimerChanged();
+}
+
+void PlaybackController::followSongEnd()
+{
+    // the rate the position advances against the wall clock: the tempo, as
+    // heard. a pause holds the deadline back and a seek moves it.
+    const qint64 wall = m_sleepRateClock.restart();
+    const qint64 moved = qint64(m_livePositionMs) - m_sleepRatePositionMs;
+    m_sleepRatePositionMs = m_livePositionMs;
+    if (m_playing && !m_loading && wall >= 200 && moved > 0 && moved < wall * 4) {
+        m_sleepRate = 0.8 * m_sleepRate + 0.2 * std::clamp(double(moved) / wall, 0.25, 4.0);
+    }
+    const double remaining = std::max(0.0, double(m_durationMs) - m_livePositionMs) / m_sleepRate / 1000.0;
+    const QDateTime deadline = QDateTime::currentDateTimeUtc().addMSecs(qint64(remaining * 1000));
+    // the countdown reads the deadline each second; only a jump is news
+    const bool jumped = std::abs(deadline.msecsTo(m_sleepTimerDeadline)) > 750;
+    m_sleepTimerDeadline = deadline;
+    if (jumped) emit sleepTimerChanged();
+}
+
 void PlaybackController::sleepTimerTick()
 {
+    if (m_sleepAtSongEnd) {
+        followSongEnd();
+    }
     const double remaining = QDateTime::currentDateTimeUtc().msecsTo(m_sleepTimerDeadline) / 1000.0;
     const double baseVolume = m_volumeBeforeSleepTimer;
-    if (remaining > 0) {
+    // the end of the song stops a timer that waits for it
+    if (remaining > 0 || m_sleepAtSongEnd) {
         if (m_sleepFade != SleepFade::None) {
             const bool wasManaged = isVolumeManagedBySleepTimer();
-            setVolume(baseVolume * sleepFadeLevel(m_sleepFade, remaining, m_sleepTimerDurationSeconds));
+            setVolume(baseVolume * sleepFadeLevel(m_sleepFade, std::max(remaining, 0.0), m_sleepTimerDurationSeconds));
             if (wasManaged != isVolumeManagedBySleepTimer()) {
                 emit sleepTimerChanged();
             }
         }
         return;
     }
+    endSleepTimer(true);
+}
+
+void PlaybackController::endSleepTimer(bool pausePlayback)
+{
+    const double baseVolume = m_volumeBeforeSleepTimer;
     m_sleepTimer.stop();
-    pause();
-    setVolume(baseVolume);
+    if (pausePlayback) pause();
+    if (baseVolume >= 0) setVolume(baseVolume);
     m_volumeBeforeSleepTimer = -1;
     m_sleepTimerDeadline = {};
     m_sleepFade = SleepFade::None;
+    m_sleepAtSongEnd = false;
     emit sleepTimerChanged();
 }
 
@@ -2228,6 +2286,7 @@ void PlaybackController::cancelSleepTimer()
     m_volumeBeforeSleepTimer = -1;
     m_sleepTimerDeadline = {};
     m_sleepFade = SleepFade::None;
+    m_sleepAtSongEnd = false;
     if (wasRunning) {
         emit sleepTimerChanged();
     }

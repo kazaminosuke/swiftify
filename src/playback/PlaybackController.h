@@ -106,6 +106,8 @@ class PlaybackController : public QObject {
     /// the running timer's whole length in seconds, for how much is left
     Q_PROPERTY(double sleepTimerDuration READ sleepTimerDuration NOTIFY sleepTimerChanged FINAL)
     Q_PROPERTY(bool volumeManagedBySleepTimer READ isVolumeManagedBySleepTimer NOTIFY sleepTimerChanged FINAL)
+    /// the timer runs until the song playing ends rather than for a set time
+    Q_PROPERTY(bool sleepTimerAtSongEnd READ isSleepTimerAtSongEnd NOTIFY sleepTimerChanged FINAL)
 
     /// the core is analysing audio for the visualizers
     Q_PROPERTY(bool analysisActive READ isAnalysisActive NOTIFY analysisActiveChanged FINAL)
@@ -179,6 +181,7 @@ public:
     bool isSleepTimerRunning() const { return m_sleepTimerDeadline.isValid(); }
     QDateTime sleepTimerDeadline() const { return m_sleepTimerDeadline; }
     double sleepTimerDuration() const { return m_sleepTimerDurationSeconds; }
+    bool isSleepTimerAtSongEnd() const { return m_sleepAtSongEnd; }
     bool isVolumeManagedBySleepTimer() const;
 
     bool isAnalysisActive() const { return m_analysisActive; }
@@ -254,6 +257,8 @@ public:
     /// path whose sidecars (.lrc, .ttml, .swiftify.ttml) Lyrics reads
     static QString youtubeLyricsBase(const Song &song);
     Q_INVOKABLE void startSleepTimer(int seconds, const QString &fade);
+    /// stops when the song playing ends, cueing the next one paused
+    Q_INVOKABLE void startSleepTimerAtSongEnd(const QString &fade);
     Q_INVOKABLE void cancelSleepTimer();
 
     /// the system took the audio device away. stop, and rebuild the output
@@ -326,6 +331,8 @@ private:
     void clearLyrics(bool loading = false);
     void updateActiveLyricLine();
     void sleepTimerTick();
+    void followSongEnd();
+    void endSleepTimer(bool pausePlayback);
     void updatePlaybackWorkers();
     void rebuildShuffledQueue(const std::optional<Song> &startingWith);
     /// the first playable song from row `index` of the queue in play order,
@@ -444,6 +451,12 @@ private:
     double m_sleepTimerDurationSeconds = 0;
     double m_volumeBeforeSleepTimer = -1;
     SleepFade m_sleepFade = SleepFade::None;
+    // until the song ends: the deadline follows the position at the rate the
+    // song is heard, so tempo, pauses and seeks move it
+    bool m_sleepAtSongEnd = false;
+    QElapsedTimer m_sleepRateClock;
+    quint32 m_sleepRatePositionMs = 0;
+    double m_sleepRate = 1;
 
     QCache<QString, YoutubeLyrics> m_lyricsCache;
     void invalidateLyricsCache(const QString &uri);
