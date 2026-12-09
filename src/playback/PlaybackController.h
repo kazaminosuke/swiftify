@@ -109,6 +109,13 @@ class PlaybackController : public QObject {
     /// the timer runs until the song playing ends rather than for a set time
     Q_PROPERTY(bool sleepTimerAtSongEnd READ isSleepTimerAtSongEnd NOTIFY sleepTimerChanged FINAL)
 
+    /// A-B repeat: where the section starts, -1 while no mark is set
+    Q_PROPERTY(int loopStartMs READ loopStartMs NOTIFY loopChanged FINAL)
+    /// A-B repeat: where it ends, -1 until the second mark
+    Q_PROPERTY(int loopEndMs READ loopEndMs NOTIFY loopChanged FINAL)
+    /// both marks are set and playback returns to the first at the second
+    Q_PROPERTY(bool loopActive READ isLoopActive NOTIFY loopChanged FINAL)
+
     /// the core is analysing audio for the visualizers
     Q_PROPERTY(bool analysisActive READ isAnalysisActive NOTIFY analysisActiveChanged FINAL)
     /// anything would show the loading pulse if a song were loading
@@ -169,6 +176,9 @@ public:
     int activeLyricWord() const { return m_activeLyricWord; }
     bool lyricsOriginalVersion() const { return m_lyrics && m_lyrics->originalVersion; }
     Q_INVOKABLE qreal lyricPlayheadMs() const;
+    /// the synchronized line sung at `positionMs` of the song, offsets
+    /// applied; empty between lines and for unsynchronized lyrics
+    Q_INVOKABLE QString lyricLineTextAt(int positionMs) const;
     bool canEditLyrics() const;
     int lyricsDelayMs() const { return m_lyricsDelayMs; }
     void setLyricsDelayMs(int delayMs);
@@ -183,6 +193,9 @@ public:
     double sleepTimerDuration() const { return m_sleepTimerDurationSeconds; }
     bool isSleepTimerAtSongEnd() const { return m_sleepAtSongEnd; }
     bool isVolumeManagedBySleepTimer() const;
+    int loopStartMs() const { return m_loopStartMs; }
+    int loopEndMs() const { return m_loopEndMs; }
+    bool isLoopActive() const { return m_loopStartMs >= 0 && m_loopEndMs > m_loopStartMs; }
 
     bool isAnalysisActive() const { return m_analysisActive; }
     bool isLoadingPulseVisible() const { return m_visualizersEnabled && m_presentationActive; }
@@ -261,6 +274,13 @@ public:
     Q_INVOKABLE void startSleepTimerAtSongEnd(const QString &fade);
     Q_INVOKABLE void cancelSleepTimer();
 
+    /// A-B repeat in one key, as Audacious and fooyin have it: the first press
+    /// marks where the section starts, the second where it ends (a mark too
+    /// close to the first, or before it, starts the section over), the third
+    /// clears it. the marks belong to the song playing and go with it
+    Q_INVOKABLE void markLoopPoint();
+    Q_INVOKABLE void clearLoop();
+
     /// the system took the audio device away. stop, and rebuild the output
     /// only when someone presses play again.
     void invalidateAudioOutput();
@@ -292,6 +312,7 @@ signals:
     void lyricsDelayChanged();
     void panelsChanged();
     void sleepTimerChanged();
+    void loopChanged();
     void analysisActiveChanged();
     /// a song started from search results, for the search history
     void playedFromSearch(const swiftify::Song &song);
@@ -457,6 +478,8 @@ private:
     QElapsedTimer m_sleepRateClock;
     quint32 m_sleepRatePositionMs = 0;
     double m_sleepRate = 1;
+    int m_loopStartMs = -1;
+    int m_loopEndMs = -1;
 
     QCache<QString, YoutubeLyrics> m_lyricsCache;
     void invalidateLyricsCache(const QString &uri);

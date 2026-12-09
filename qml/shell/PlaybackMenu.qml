@@ -56,6 +56,14 @@ StyledMenu {
         enabled: Player.hasSong
         onTriggered: Player.seekBy(-10000)
     }
+    StyledMenuItem {
+        objectName: "abRepeatItem"
+        text: Player.loopActive ? qsTr("Clear A-B Repeat")
+                                : (Player.loopStartMs >= 0 ? qsTr("Set A-B Repeat End") : qsTr("Set A-B Repeat Start"))
+        symbol: Player.loopActive ? "repeat_on" : "laps"
+        enabled: Player.hasSong && Player.durationMs > 0
+        onTriggered: Player.markLoopPoint()
+    }
     StyledMenuSeparator {}
     StyledMenuItem {
         text: qsTr("Increase Volume")

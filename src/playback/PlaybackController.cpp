@@ -376,6 +376,7 @@ void PlaybackController::setCurrentSong(const std::optional<Song> &song, quint32
     m_crossfadeMs = crossfadeMs;
     m_crossfadeDeadline.setRemainingTime(qint64(crossfadeMs));
     if (changed) {
+        clearLoop();
         emit currentSongChanged();
     }
     if (changed || artChanged) {
@@ -1591,7 +1592,11 @@ void PlaybackController::pollPlayback()
         // played on well past the point it dropped: the next drop starts over
         m_networkRetries = 0;
     }
-    if (m_playing && !m_crossfadeStarted && !m_sleepAtSongEnd && m_settings->crossfadeEnabled() && m_currentSong
+    if (isLoopActive() && m_playing && !m_seekRequest.isRunning() && m_livePositionMs >= quint32(m_loopEndMs)) {
+        seek(m_loopStartMs);
+        return;
+    }
+    if (m_playing && !m_crossfadeStarted && !m_sleepAtSongEnd && !isLoopActive() && m_settings->crossfadeEnabled() && m_currentSong
         && !m_currentSong->isLocalFile() && !m_currentSong->isYoutubeMusic() && m_durationMs > 0) {
         std::optional<Song> next;
         bool recordHistory = true;
@@ -1718,6 +1723,12 @@ bool PlaybackController::scheduleNetworkRetry(const QString &reason)
 void PlaybackController::handleEndOfTrack()
 {
     if (!m_currentSong) {
+        return;
+    }
+    if (isLoopActive() && !m_sleepAtSongEnd) {
+        // the section ends past where the poll could catch it: the song ran
+        // out first, and loads again from the section's start
+        startPlayback(*m_currentSong, false, false, 0, quint32(m_loopStartMs));
         return;
     }
     if (m_sleepAtSongEnd) {
@@ -1980,6 +1991,18 @@ qreal PlaybackController::lyricPlayheadMs() const
         }
     }
     return qreal(m_livePositionMs) - m_lyricsDelayMs;
+}
+
+QString PlaybackController::lyricLineTextAt(int positionMs) const
+{
+    if (!m_lyrics || !m_lyrics->synchronized) {
+        return {};
+    }
+    const int index = m_lyrics->lineIndex(qint64(positionMs) - m_lyricsDelayMs);
+    if (index < 0 || index >= m_lyrics->lines.size()) {
+        return {};
+    }
+    return m_lyrics->lines.at(index).words.simplified();
 }
 
 bool PlaybackController::canEditLyrics() const
@@ -2290,6 +2313,47 @@ void PlaybackController::cancelSleepTimer()
     if (wasRunning) {
         emit sleepTimerChanged();
     }
+}
+
+// --- A-B repeat --------------------------------------------------------------------
+
+namespace {
+/// the shortest section worth repeating; a second press sooner than this is
+/// taken as a new start rather than a section of a few frames
+constexpr int kMinLoopMs = 350;
+/// the end mark stays this far from the song's end, where the poll can still
+/// see it coming before the output runs dry
+constexpr int kLoopEndMarginMs = 200;
+}
+
+void PlaybackController::markLoopPoint()
+{
+    if (!m_currentSong || m_durationMs == 0 || m_playbackNeedsLoad) {
+        return;
+    }
+    if (isLoopActive()) {
+        clearLoop();
+        return;
+    }
+    const int position = int(std::min(m_livePositionMs, m_durationMs));
+    const int latestEnd = int(m_durationMs) - kLoopEndMarginMs;
+    if (m_loopStartMs >= 0 && position >= m_loopStartMs + kMinLoopMs && latestEnd >= m_loopStartMs + kMinLoopMs) {
+        m_loopEndMs = std::min(position, latestEnd);
+    } else {
+        m_loopStartMs = std::min(position, std::max(0, latestEnd - kMinLoopMs));
+        m_loopEndMs = -1;
+    }
+    emit loopChanged();
+}
+
+void PlaybackController::clearLoop()
+{
+    if (m_loopStartMs < 0 && m_loopEndMs < 0) {
+        return;
+    }
+    m_loopStartMs = -1;
+    m_loopEndMs = -1;
+    emit loopChanged();
 }
 
 // --- logout ------------------------------------------------------------------------

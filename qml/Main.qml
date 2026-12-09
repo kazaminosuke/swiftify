@@ -968,6 +968,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Alt+M"; enabled: !App.macOS; onActivated: Player.toggleMute() }
     Shortcut { sequence: "Ctrl+Alt+S"; enabled: !App.macOS && Player.hasSong; onActivated: Player.toggleShuffle() }
     Shortcut { sequence: "Ctrl+Alt+R"; enabled: !App.macOS && Player.hasSong; onActivated: Player.cycleRepeatMode() }
+    Shortcut { sequence: "Ctrl+Alt+L"; enabled: !App.macOS && Player.hasSong; onActivated: Player.markLoopPoint() }
     Shortcut { sequence: "Ctrl+Alt+G"; onActivated: UiState.showCatchphrase("test") }
     Shortcut { sequence: "Ctrl+,"; enabled: !App.macOS; onActivated: UiState.settingsRequested() }
 

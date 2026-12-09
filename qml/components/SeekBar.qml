@@ -33,6 +33,8 @@ Item {
     property real durationMs: Player.durationMs
     property bool playing: Player.playing
     property bool expanded: hover.hovered || scrub.editing
+    /// a tooltip over the line with the time and lyric under the pointer
+    property bool showsPreview: true
     property real restThickness: 4
     property real expandedThickness: 6
     property real positionAnchorMs: positionMs
@@ -130,9 +132,50 @@ Item {
         }
     }
 
+    // the A-B repeat section over the line: a tint between the marks, or a
+    // stronger tick for a start still waiting for its end
+    Item {
+        id: loopMarks
+        anchors.fill: parent
+        visible: root.durationMs > 0 && Player.loopStartMs >= 0
+        readonly property real startX: width * Math.min(1, Player.loopStartMs / Math.max(1, root.durationMs))
+        readonly property real endX: Player.loopEndMs >= 0
+                                     ? width * Math.min(1, Player.loopEndMs / Math.max(1, root.durationMs))
+                                     : startX
+
+        Rectangle {
+            objectName: "loopSection"
+            x: Math.round(loopMarks.startX)
+            width: Math.max(3, Math.round(loopMarks.endX - loopMarks.startX))
+            height: line.thickness + 8
+            anchors.verticalCenter: parent.verticalCenter
+            radius: height / 2
+            color: root.activeColor
+            opacity: Player.loopActive ? 0.3 : 0.7
+        }
+    }
+
     HoverHandler {
         id: hover
         cursorShape: root.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+    }
+
+    // where a press would land and the line sung there, as SPlayer shows it:
+    // a look ahead or back before seeking. it follows a drag the same way
+    StyledToolTip {
+        id: preview
+        objectName: "seekPreview"
+        readonly property real pointerX: scrub.editing && root.scrubPosition >= 0 && root.durationMs > 0
+                                         ? root.scrubPosition / root.durationMs * root.width
+                                         : hover.point.position.x
+        readonly property real atMs: Math.max(0, Math.min(1, pointerX / Math.max(1, root.width))) * root.durationMs
+        readonly property string lyric: visible && Player.lyricsSynchronized ? Player.lyricLineTextAt(Math.round(atMs)) : ""
+        visible: root.showsPreview && root.enabled && (hover.hovered || scrub.editing)
+        delay: 200
+        timeout: -1
+        width: Math.min(implicitWidth, 420)
+        x: Math.round(Math.max(0, Math.min(root.width - width, pointerX - width / 2)))
+        text: lyric.length > 0 ? Format.playbackTime(atMs) + "  ·  " + lyric : Format.playbackTime(atMs)
     }
 
     MouseArea {

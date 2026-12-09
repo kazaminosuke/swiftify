@@ -852,5 +852,8 @@
   "Could not prepare the Alignment Lab session.": "Die Alignment-Lab-Sitzung konnte nicht vorbereitet werden.",
   "Could not start Alignment Lab.": "Alignment Lab konnte nicht gestartet werden.",
   "Alignment Lab closed unexpectedly.": "Alignment Lab wurde unerwartet geschlossen.",
-  "Could not apply the Alignment Lab result.": "Das Ergebnis von Alignment Lab konnte nicht übernommen werden."
+  "Could not apply the Alignment Lab result.": "Das Ergebnis von Alignment Lab konnte nicht übernommen werden.",
+  "Set A-B Repeat Start": "A-B-Wiederholung: Start setzen",
+  "Set A-B Repeat End": "A-B-Wiederholung: Ende setzen",
+  "Clear A-B Repeat": "A-B-Wiederholung aufheben"
 }

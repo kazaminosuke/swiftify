@@ -886,5 +886,8 @@
   "Could not prepare the Alignment Lab session.": "Alignment Lab の準備ができませんでした。",
   "Could not start Alignment Lab.": "Alignment Lab を起動できませんでした。",
   "Alignment Lab closed unexpectedly.": "Alignment Lab が予期せず終了しました。",
-  "Could not apply the Alignment Lab result.": "Alignment Lab の結果を適用できませんでした。"
+  "Could not apply the Alignment Lab result.": "Alignment Lab の結果を適用できませんでした。",
+  "Set A-B Repeat Start": "A-B リピートの開始点を設定",
+  "Set A-B Repeat End": "A-B リピートの終了点を設定",
+  "Clear A-B Repeat": "A-B リピートを解除"
 }

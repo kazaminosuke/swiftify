@@ -859,5 +859,8 @@
   "Could not prepare the Alignment Lab session.": "Не удалось подготовить сеанс Alignment Lab.",
   "Could not start Alignment Lab.": "Не удалось запустить Alignment Lab.",
   "Alignment Lab closed unexpectedly.": "Alignment Lab неожиданно закрылся.",
-  "Could not apply the Alignment Lab result.": "Не удалось применить результат Alignment Lab."
+  "Could not apply the Alignment Lab result.": "Не удалось применить результат Alignment Lab.",
+  "Set A-B Repeat Start": "Повтор A-B: задать начало",
+  "Set A-B Repeat End": "Повтор A-B: задать конец",
+  "Clear A-B Repeat": "Отменить повтор A-B"
 }

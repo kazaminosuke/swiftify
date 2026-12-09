@@ -897,6 +897,83 @@ private slots:
         QVERIFY(rig.player.currentSong().isSameInstance(queue[0]));
     }
 
+    void abRepeatReturnsToItsStartAndGoesWithTheSong()
+    {
+        Rig rig;
+        const QList<Song> queue = makeQueue(2);
+        rig.player.play(queue[0], queue);
+        rig.finishLoading();
+        rig.core.duration = 200'000;
+        rig.core.position = 10'000;
+        QTRY_COMPARE_WITH_TIMEOUT(rig.player.livePositionMs(), 10'000u, 2000);
+        rig.player.markLoopPoint();
+        QCOMPARE(rig.player.loopStartMs(), 10'000);
+        QCOMPARE(rig.player.loopEndMs(), -1);
+        QVERIFY(!rig.player.isLoopActive());
+
+        // a second mark too close to the first is a new start
+        rig.core.position = 10'200;
+        QTRY_COMPARE_WITH_TIMEOUT(rig.player.livePositionMs(), 10'200u, 2000);
+        rig.player.markLoopPoint();
+        QCOMPARE(rig.player.loopStartMs(), 10'200);
+        QCOMPARE(rig.player.loopEndMs(), -1);
+
+        rig.core.position = 20'000;
+        QTRY_COMPARE_WITH_TIMEOUT(rig.player.livePositionMs(), 20'000u, 2000);
+        rig.player.markLoopPoint();
+        QCOMPARE(rig.player.loopEndMs(), 20'000);
+        QVERIFY(rig.player.isLoopActive());
+
+        // reaching the end mark goes back to the start, playing on
+        rig.core.log.clear();
+        rig.core.position = 20'040;
+        QTRY_VERIFY_WITH_TIMEOUT(rig.core.log.contains(QStringLiteral("seek 10200")), 2000);
+        QVERIFY(rig.player.isPlaying());
+        QVERIFY(rig.player.currentSong().isSameInstance(queue[0]));
+
+        // the third press clears the section, and play runs past the mark
+        rig.player.markLoopPoint();
+        QVERIFY(!rig.player.isLoopActive());
+        QCOMPARE(rig.player.loopStartMs(), -1);
+        rig.core.log.clear();
+        rig.core.position = 25'000;
+        QTRY_COMPARE_WITH_TIMEOUT(rig.player.livePositionMs(), 25'000u, 2000);
+        QVERIFY(!rig.core.log.contains(QStringLiteral("seek 10200")));
+
+        // an end mark stays clear of the song's end, and the marks go with the song
+        rig.player.markLoopPoint();
+        rig.core.position = 200'000;
+        QTRY_COMPARE_WITH_TIMEOUT(rig.player.livePositionMs(), 200'000u, 2000);
+        rig.player.markLoopPoint();
+        QCOMPARE(rig.player.loopEndMs(), 199'800);
+        QSignalSpy cleared(&rig.player, &PlaybackController::loopChanged);
+        rig.player.skipForward();
+        QVERIFY(rig.player.currentSong().isSameInstance(queue[1]));
+        QCOMPARE(rig.player.loopStartMs(), -1);
+        QCOMPARE(rig.player.loopEndMs(), -1);
+        QCOMPARE(cleared.count(), 1);
+    }
+
+    void seekPreviewNamesTheLineSungThere()
+    {
+        Rig rig;
+        Song song = makeSong(QStringLiteral("sung"));
+        song.uri = QUrl::fromLocalFile(rig.directory.filePath(QStringLiteral("sung.flac"))).toString();
+        QFile lyrics(rig.directory.filePath(QStringLiteral("sung.lrc")));
+        QVERIFY(lyrics.open(QIODevice::WriteOnly));
+        lyrics.write("[00:01.00]one  line\n[00:05.00]two\n");
+        lyrics.close();
+        rig.player.play(song, {song});
+        rig.settle();
+        QVERIFY(rig.player.lyricsSynchronized());
+        QCOMPARE(rig.player.lyricLineTextAt(500), QString());
+        QCOMPARE(rig.player.lyricLineTextAt(1'500), QStringLiteral("one line"));
+        QCOMPARE(rig.player.lyricLineTextAt(6'000), QStringLiteral("two"));
+        // the song's own offset moves the preview with the panel
+        rig.player.setLyricsDelayMs(1000);
+        QCOMPARE(rig.player.lyricLineTextAt(5'500), QStringLiteral("one line"));
+    }
+
     void muteRemembersTheVolume()
     {
         Rig rig;
