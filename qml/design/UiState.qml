@@ -142,6 +142,8 @@ QtObject {
     signal editPlaylistRequested()
     signal deletePlaylistRequested(playlist playlist)
     signal settingsRequested()
+    /// the playing song's lyrics offset and the one for every song
+    signal lyricsTimingRequested()
 
     function showCatchphrase(message: string) {
         toastRequested(message.length > 0 ? message : catchphrase)

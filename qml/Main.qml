@@ -136,6 +136,11 @@ ApplicationWindow {
     Connections {
         target: UiState
         function onToastRequested(message: string) { toast.show(message) }
+        function onLyricsTimingRequested() {
+            lyricsTimingDialog.active = true
+            const dialog = lyricsTimingDialog.item as LyricsTimingDialog
+            dialog.open()
+        }
         function onDeletePlaylistRequested(playlist: playlist) {
             deleteDialog.active = true
             // through a name: a line opening with a bracket would run on
@@ -919,6 +924,16 @@ ApplicationWindow {
 
     // dialogs seldom opened are built when asked for, and let go of once
     // they have closed
+    Loader {
+        id: lyricsTimingDialog
+        active: false
+        sourceComponent: LyricsTimingDialog {
+            onClosed: Qt.callLater(() => {
+                lyricsTimingDialog.active = false
+            })
+        }
+    }
+
     Loader {
         id: deleteDialog
         active: false

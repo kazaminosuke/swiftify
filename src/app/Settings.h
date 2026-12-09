@@ -64,6 +64,9 @@ class Settings : public QObject {
     Q_PROPERTY(bool saveSearchHistory READ saveSearchHistory WRITE setSaveSearchHistory NOTIFY saveSearchHistoryChanged FINAL)
     Q_PROPERTY(bool crossfadeEnabled READ crossfadeEnabled WRITE setCrossfadeEnabled NOTIFY crossfadeEnabledChanged FINAL)
     Q_PROPERTY(int crossfadeDurationSeconds READ crossfadeDurationSeconds WRITE setCrossfadeDurationSeconds NOTIFY crossfadeDurationSecondsChanged FINAL)
+    /// added to every song's lyrics offset, for what the output delays
+    /// (bluetooth headphones), from -2000 to 2000 ms; positive shows lyrics later
+    Q_PROPERTY(int lyricsGlobalOffsetMs READ lyricsGlobalOffsetMs WRITE setLyricsGlobalOffsetMs NOTIFY lyricsGlobalOffsetMsChanged FINAL)
     /// how much of the songs streamed is kept, so playing one again needs no
     /// download: 500, 1000 or 2000 megabytes
     Q_PROPERTY(int songCacheMegabytes READ songCacheMegabytes WRITE setSongCacheMegabytes NOTIFY songCacheMegabytesChanged FINAL)
@@ -191,6 +194,8 @@ public:
     void setCrossfadeEnabled(bool value);
     int crossfadeDurationSeconds() const { return m_crossfadeDurationSeconds; }
     void setCrossfadeDurationSeconds(int value);
+    int lyricsGlobalOffsetMs() const { return m_lyricsGlobalOffsetMs; }
+    void setLyricsGlobalOffsetMs(int value);
     /// animate the immersive background with the music
     bool livingBackdrop() const { return m_livingBackdrop; }
     void setLivingBackdrop(bool value);
@@ -289,6 +294,7 @@ signals:
     void saveSearchHistoryChanged();
     void crossfadeEnabledChanged();
     void crossfadeDurationSecondsChanged();
+    void lyricsGlobalOffsetMsChanged();
     void songCacheMegabytesChanged();
     void livingBackdropChanged();
     void backdropBlurChanged();
@@ -345,6 +351,7 @@ private:
     bool m_saveSearchHistory = true;
     bool m_crossfadeEnabled = false;
     int m_crossfadeDurationSeconds = 5;
+    int m_lyricsGlobalOffsetMs = 0;
     int m_songCacheMegabytes = 1000;
     bool m_livingBackdrop = true;
     double m_backdropBlur = 16.0;

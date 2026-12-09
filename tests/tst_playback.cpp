@@ -974,6 +974,43 @@ private slots:
         QCOMPARE(rig.player.lyricLineTextAt(5'500), QStringLiteral("one line"));
     }
 
+    void theOffsetForEverySongAddsToTheSongsOwn()
+    {
+        Rig rig;
+        Song song = makeSong(QStringLiteral("sung"));
+        song.uri = QUrl::fromLocalFile(rig.directory.filePath(QStringLiteral("sung.flac"))).toString();
+        QFile lyrics(rig.directory.filePath(QStringLiteral("sung.lrc")));
+        QVERIFY(lyrics.open(QIODevice::WriteOnly));
+        lyrics.write("[00:01.00]one\n[00:05.00]two\n");
+        lyrics.close();
+        rig.player.play(song, {song});
+        rig.finishLoading();
+        rig.core.duration = 200'000;
+        rig.core.position = 5'500;
+        QTRY_COMPARE_WITH_TIMEOUT(rig.player.activeLyricIndex(), 1, 2000);
+
+        QSignalSpy offsets(&rig.player, &PlaybackController::lyricsDelayChanged);
+        rig.settings.setLyricsGlobalOffsetMs(700);
+        QCOMPARE(offsets.count(), 1);
+        QCOMPARE(rig.player.lyricsOffsetMs(), 700);
+        QCOMPARE(rig.player.lyricsDelayMs(), 0);
+        QCOMPARE(rig.player.activeLyricIndex(), 0);
+        QCOMPARE(rig.player.lyricPlayheadMs(), 4'800.0);
+
+        // the song's own offset adds to it, and only the song's is kept with the song
+        rig.player.setLyricsDelayMs(-400);
+        QCOMPARE(rig.player.lyricsOffsetMs(), 300);
+        QCOMPARE(rig.player.activeLyricIndex(), 1);
+        rig.player.seekToLyricLine(0);
+        QCOMPARE(rig.core.position, 1'300u);
+
+        // it stays within two seconds either way and survives a restart
+        rig.settings.setLyricsGlobalOffsetMs(9'000);
+        QCOMPARE(rig.settings.lyricsGlobalOffsetMs(), 2'000);
+        Settings reread(rig.directory.filePath(QStringLiteral("swiftify.conf")));
+        QCOMPARE(reread.lyricsGlobalOffsetMs(), 2'000);
+    }
+
     void muteRemembersTheVolume()
     {
         Rig rig;

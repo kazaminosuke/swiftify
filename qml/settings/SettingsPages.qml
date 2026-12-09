@@ -401,6 +401,20 @@ Item {
                     onActivated: (index) => Settings.smoothLyrics = index === 0
                 }
 
+                ConfigSlider {
+                    objectName: "lyricsGlobalOffset"
+                    text: qsTr("Timing for every song")
+                    from: -2000
+                    to: 2000
+                    stepSize: 50
+                    value: Settings.lyricsGlobalOffsetMs
+                    valueText: (Settings.lyricsGlobalOffsetMs > 0 ? "+" : "") + (Settings.lyricsGlobalOffsetMs / 1000).toFixed(2) + qsTr(" s")
+                    onMoved: (value) => Settings.lyricsGlobalOffsetMs = Math.round(value)
+                }
+                NoteText {
+                    text: qsTr("Later values make up for audio that reaches you late, such as over Bluetooth. Each song's own timing is under Lyrics Timing in the playing song's menu.")
+                }
+
                 ConfigSwitch {
                     objectName: "externalLyricsMasterSwitch"
                     visible: Library.youtubeMusic

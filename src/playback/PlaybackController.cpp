@@ -156,6 +156,10 @@ PlaybackController::PlaybackController(PlaybackCore *core, SpotifySession *sessi
     };
     m_visualizersEnabled = m_settings->anyVisualizerEnabled();
     connect(m_settings, &Settings::crossfadeEnabledChanged, this, [this] { preloadNextTrack(); });
+    connect(m_settings, &Settings::lyricsGlobalOffsetMsChanged, this, [this] {
+        emit lyricsDelayChanged();
+        updateActiveLyricLine();
+    });
     connect(m_settings, &Settings::visualizersEnabledChanged, this, updateVisualizers);
     connect(m_settings, &Settings::playerBarVisualizerChanged, this, updateVisualizers);
     connect(m_settings, &Settings::trackListVisualizerChanged, this, updateVisualizers);
@@ -1950,6 +1954,11 @@ void PlaybackController::restoreLyricsDelay()
     }
 }
 
+int PlaybackController::lyricsOffsetMs() const
+{
+    return m_lyricsDelayMs + m_settings->lyricsGlobalOffsetMs();
+}
+
 void PlaybackController::setLyricsDelayMs(int delayMs)
 {
     const int delay = std::clamp(delayMs, -kLyricsDelayLimitMs, kLyricsDelayLimitMs);
@@ -1965,7 +1974,7 @@ void PlaybackController::setLyricsDelayMs(int delayMs)
 
 void PlaybackController::updateActiveLyricLine()
 {
-    const qint64 position = qint64(m_livePositionMs) - m_lyricsDelayMs;
+    const qint64 position = qint64(m_livePositionMs) - lyricsOffsetMs();
     const int index = m_lyrics ? m_lyrics->lineIndex(position) : -1;
     const int word = m_lyrics ? m_lyrics->wordIndex(index, position) : -1;
     const bool changedLine = index != m_activeLyricIndex;
@@ -1987,10 +1996,10 @@ qreal PlaybackController::lyricPlayheadMs() const
     if (m_playing && m_localClock && !m_loading && !m_seekRequest.isRunning()) {
         const auto clock = m_core->playbackClock();
         if (clock.local && clock.revision == m_clockRevision) {
-            return qreal(clock.positionMs) - m_lyricsDelayMs;
+            return qreal(clock.positionMs) - lyricsOffsetMs();
         }
     }
-    return qreal(m_livePositionMs) - m_lyricsDelayMs;
+    return qreal(m_livePositionMs) - lyricsOffsetMs();
 }
 
 QString PlaybackController::lyricLineTextAt(int positionMs) const
@@ -1998,7 +2007,7 @@ QString PlaybackController::lyricLineTextAt(int positionMs) const
     if (!m_lyrics || !m_lyrics->synchronized) {
         return {};
     }
-    const int index = m_lyrics->lineIndex(qint64(positionMs) - m_lyricsDelayMs);
+    const int index = m_lyrics->lineIndex(qint64(positionMs) - lyricsOffsetMs());
     if (index < 0 || index >= m_lyrics->lines.size()) {
         return {};
     }
@@ -2156,7 +2165,7 @@ void PlaybackController::seekToLyricLine(int index)
     if (!m_lyrics || !m_lyrics->synchronized || index < 0 || index >= m_lyrics->lines.size()) {
         return;
     }
-    const qint64 destination = qint64(m_lyrics->lines.at(index).startTimeMs) + m_lyricsDelayMs;
+    const qint64 destination = qint64(m_lyrics->lines.at(index).startTimeMs) + lyricsOffsetMs();
     seek(int(std::clamp<qint64>(destination, 0, std::numeric_limits<int>::max())));
 }
 

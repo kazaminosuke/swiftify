@@ -889,5 +889,13 @@
   "Could not apply the Alignment Lab result.": "Alignment Lab の結果を適用できませんでした。",
   "Set A-B Repeat Start": "A-B リピートの開始点を設定",
   "Set A-B Repeat End": "A-B リピートの終了点を設定",
-  "Clear A-B Repeat": "A-B リピートを解除"
+  "Clear A-B Repeat": "A-B リピートを解除",
+  "Lyrics Timing": "歌詞のタイミング",
+  "Lyrics Timing…": "歌詞のタイミング…",
+  "This song": "この曲",
+  "Every song": "すべての曲",
+  "For audio that reaches you late, such as over Bluetooth": "Bluetooth など、音が遅れて届く場合に",
+  "Done": "完了",
+  "Timing for every song": "全曲共通のタイミング",
+  "Later values make up for audio that reaches you late, such as over Bluetooth. Each song's own timing is under Lyrics Timing in the playing song's menu.": "Bluetooth など音が遅れて届く場合は、遅らせる方向に調整します。曲ごとのタイミングは、再生中の曲のメニューにある「歌詞のタイミング」で調整できます。"
 }

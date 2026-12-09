@@ -862,5 +862,13 @@
   "Could not apply the Alignment Lab result.": "Не удалось применить результат Alignment Lab.",
   "Set A-B Repeat Start": "Повтор A-B: задать начало",
   "Set A-B Repeat End": "Повтор A-B: задать конец",
-  "Clear A-B Repeat": "Отменить повтор A-B"
+  "Clear A-B Repeat": "Отменить повтор A-B",
+  "Lyrics Timing": "Тайминг текста",
+  "Lyrics Timing…": "Тайминг текста…",
+  "This song": "Этот трек",
+  "Every song": "Все треки",
+  "For audio that reaches you late, such as over Bluetooth": "Для звука с задержкой, например по Bluetooth",
+  "Done": "Готово",
+  "Timing for every song": "Тайминг для всех треков",
+  "Later values make up for audio that reaches you late, such as over Bluetooth. Each song's own timing is under Lyrics Timing in the playing song's menu.": "Большие значения компенсируют задержку звука, например по Bluetooth. Тайминг отдельного трека — в пункте «Тайминг текста» меню играющего трека."
 }

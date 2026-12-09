@@ -25,7 +25,7 @@ LyricTextItem {
 
     property bool inViewport: true
     readonly property bool wordHighlight: timedRow >= 0
-    readonly property real audioPosition: wordHighlight ? Player.livePositionMs - Player.lyricsDelayMs : 0
+    readonly property real audioPosition: wordHighlight ? Player.livePositionMs - Player.lyricsOffsetMs : 0
     property real sampledPosition: 0
 
     font.family: Appearance.fontFamily

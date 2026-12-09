@@ -97,6 +97,8 @@ class PlaybackController : public QObject {
     /// the current YouTube Music song shows a lyrics file kept on this computer
     Q_PROPERTY(bool hasLocalLyrics READ hasLocalLyrics NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(int lyricsDelayMs READ lyricsDelayMs WRITE setLyricsDelayMs NOTIFY lyricsDelayChanged FINAL)
+    /// what lyrics are shown with: the song's own offset and the one for every song
+    Q_PROPERTY(int lyricsOffsetMs READ lyricsOffsetMs NOTIFY lyricsDelayChanged FINAL)
 
     Q_PROPERTY(bool showingLyrics READ isShowingLyrics WRITE setShowingLyrics NOTIFY panelsChanged FINAL)
     Q_PROPERTY(bool showingQueue READ isShowingQueue WRITE setShowingQueue NOTIFY panelsChanged FINAL)
@@ -181,6 +183,7 @@ public:
     Q_INVOKABLE QString lyricLineTextAt(int positionMs) const;
     bool canEditLyrics() const;
     int lyricsDelayMs() const { return m_lyricsDelayMs; }
+    int lyricsOffsetMs() const;
     void setLyricsDelayMs(int delayMs);
 
     bool isShowingLyrics() const { return m_showingLyrics; }

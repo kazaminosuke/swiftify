@@ -152,6 +152,14 @@ StyledMenu {
         onTriggered: App.openAlignmentLab()
     }
     StyledMenuItem {
+        objectName: "lyricsTimingItem"
+        visible: Player.hasSong && root.song.uri === Player.currentSong.uri && Player.lyricsSynchronized
+        height: visible ? implicitHeight : 0
+        text: qsTr("Lyrics Timing…")
+        symbol: "timer"
+        onTriggered: UiState.lyricsTimingRequested()
+    }
+    StyledMenuItem {
         visible: Player.hasSong && root.song.uri === Player.currentSong.uri && Player.hasLocalLyrics
         height: visible ? implicitHeight : 0
         text: qsTr("Stop using this song's lyrics file")

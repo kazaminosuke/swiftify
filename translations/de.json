@@ -855,5 +855,13 @@
   "Could not apply the Alignment Lab result.": "Das Ergebnis von Alignment Lab konnte nicht übernommen werden.",
   "Set A-B Repeat Start": "A-B-Wiederholung: Start setzen",
   "Set A-B Repeat End": "A-B-Wiederholung: Ende setzen",
-  "Clear A-B Repeat": "A-B-Wiederholung aufheben"
+  "Clear A-B Repeat": "A-B-Wiederholung aufheben",
+  "Lyrics Timing": "Songtext-Timing",
+  "Lyrics Timing…": "Songtext-Timing…",
+  "This song": "Dieser Song",
+  "Every song": "Alle Songs",
+  "For audio that reaches you late, such as over Bluetooth": "Für Ton, der verzögert ankommt, etwa über Bluetooth",
+  "Done": "Fertig",
+  "Timing for every song": "Timing für alle Songs",
+  "Later values make up for audio that reaches you late, such as over Bluetooth. Each song's own timing is under Lyrics Timing in the playing song's menu.": "Spätere Werte gleichen Ton aus, der verzögert ankommt, etwa über Bluetooth. Das Timing einzelner Songs findest du unter „Songtext-Timing“ im Menü des laufenden Songs."
 }
