@@ -64,6 +64,9 @@ class Settings : public QObject {
     Q_PROPERTY(bool saveSearchHistory READ saveSearchHistory WRITE setSaveSearchHistory NOTIFY saveSearchHistoryChanged FINAL)
     Q_PROPERTY(bool crossfadeEnabled READ crossfadeEnabled WRITE setCrossfadeEnabled NOTIFY crossfadeEnabledChanged FINAL)
     Q_PROPERTY(int crossfadeDurationSeconds READ crossfadeDurationSeconds WRITE setCrossfadeDurationSeconds NOTIFY crossfadeDurationSecondsChanged FINAL)
+    /// a desktop notification names each song as it starts, while the
+    /// window is in the background
+    Q_PROPERTY(bool songNotifications READ songNotifications WRITE setSongNotifications NOTIFY songNotificationsChanged FINAL)
     /// added to every song's lyrics offset, for what the output delays
     /// (bluetooth headphones), from -2000 to 2000 ms; positive shows lyrics later
     Q_PROPERTY(int lyricsGlobalOffsetMs READ lyricsGlobalOffsetMs WRITE setLyricsGlobalOffsetMs NOTIFY lyricsGlobalOffsetMsChanged FINAL)
@@ -194,6 +197,8 @@ public:
     void setCrossfadeEnabled(bool value);
     int crossfadeDurationSeconds() const { return m_crossfadeDurationSeconds; }
     void setCrossfadeDurationSeconds(int value);
+    bool songNotifications() const { return m_songNotifications; }
+    void setSongNotifications(bool value);
     int lyricsGlobalOffsetMs() const { return m_lyricsGlobalOffsetMs; }
     void setLyricsGlobalOffsetMs(int value);
     /// animate the immersive background with the music
@@ -294,6 +299,7 @@ signals:
     void saveSearchHistoryChanged();
     void crossfadeEnabledChanged();
     void crossfadeDurationSecondsChanged();
+    void songNotificationsChanged();
     void lyricsGlobalOffsetMsChanged();
     void songCacheMegabytesChanged();
     void livingBackdropChanged();
@@ -351,6 +357,7 @@ private:
     bool m_saveSearchHistory = true;
     bool m_crossfadeEnabled = false;
     int m_crossfadeDurationSeconds = 5;
+    bool m_songNotifications = false;
     int m_lyricsGlobalOffsetMs = 0;
     int m_songCacheMegabytes = 1000;
     bool m_livingBackdrop = true;

@@ -870,5 +870,8 @@
   "For audio that reaches you late, such as over Bluetooth": "Для звука с задержкой, например по Bluetooth",
   "Done": "Готово",
   "Timing for every song": "Тайминг для всех треков",
-  "Later values make up for audio that reaches you late, such as over Bluetooth. Each song's own timing is under Lyrics Timing in the playing song's menu.": "Большие значения компенсируют задержку звука, например по Bluetooth. Тайминг отдельного трека — в пункте «Тайминг текста» меню играющего трека."
+  "Later values make up for audio that reaches you late, such as over Bluetooth. Each song's own timing is under Lyrics Timing in the playing song's menu.": "Большие значения компенсируют задержку звука, например по Bluetooth. Тайминг отдельного трека — в пункте «Тайминг текста» меню играющего трека.",
+  "Notifications": "Уведомления",
+  "Announce each song": "Сообщать о каждом треке",
+  "A desktop notification with the cover names each song as it starts, while Swiftify is in the background.": "Когда Swiftify в фоне, уведомление с обложкой сообщает название каждого начавшегося трека."
 }

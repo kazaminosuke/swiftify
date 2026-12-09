@@ -863,5 +863,8 @@
   "For audio that reaches you late, such as over Bluetooth": "Für Ton, der verzögert ankommt, etwa über Bluetooth",
   "Done": "Fertig",
   "Timing for every song": "Timing für alle Songs",
-  "Later values make up for audio that reaches you late, such as over Bluetooth. Each song's own timing is under Lyrics Timing in the playing song's menu.": "Spätere Werte gleichen Ton aus, der verzögert ankommt, etwa über Bluetooth. Das Timing einzelner Songs findest du unter „Songtext-Timing“ im Menü des laufenden Songs."
+  "Later values make up for audio that reaches you late, such as over Bluetooth. Each song's own timing is under Lyrics Timing in the playing song's menu.": "Spätere Werte gleichen Ton aus, der verzögert ankommt, etwa über Bluetooth. Das Timing einzelner Songs findest du unter „Songtext-Timing“ im Menü des laufenden Songs.",
+  "Notifications": "Benachrichtigungen",
+  "Announce each song": "Jeden Song ankündigen",
+  "A desktop notification with the cover names each song as it starts, while Swiftify is in the background.": "Eine Desktop-Benachrichtigung mit Cover nennt jeden Song, sobald er beginnt, während Swiftify im Hintergrund ist."
 }

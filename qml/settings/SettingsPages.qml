@@ -250,6 +250,23 @@ Item {
             }
 
             ContentSection {
+                // freedesktop notifications, on the session bus
+                visible: !App.macOS && !App.windows
+                title: qsTr("Notifications")
+                symbol: "notifications"
+
+                ConfigSwitch {
+                    objectName: "songNotificationsSwitch"
+                    text: qsTr("Announce each song")
+                    checked: Settings.songNotifications
+                    onToggledTo: (checked) => Settings.songNotifications = checked
+                }
+                NoteText {
+                    text: qsTr("A desktop notification with the cover names each song as it starts, while Swiftify is in the background.")
+                }
+            }
+
+            ContentSection {
                 title: qsTr("Audio Quality")
                 symbol: "high_quality"
 

@@ -46,6 +46,7 @@
 #endif
 #if defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
 #include "system/dbus/Mpris.h"
+#include "system/dbus/SongNotifier.h"
 #include "system/dbus/SleepMonitor.h"
 #endif
 #if defined(SWIFTIFY_DESKTOP_INTEGRATION) && defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
@@ -401,6 +402,7 @@ int main(int argc, char *argv[])
     QObject::connect(&mpris, &Mpris::raiseRequested, &app, &AppController::raiseRequested);
     QObject::connect(&mpris, &Mpris::quitRequested, &app, &AppController::quit);
     SleepMonitor sleepMonitor(&player);
+    SongNotifier songNotifier(&player, &settings, &artwork);
 #endif
 #ifdef Q_OS_MACOS
     // the media keys, headphone buttons and control centre's now playing

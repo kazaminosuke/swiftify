@@ -32,6 +32,11 @@
 #if defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
 #include "audio/AudioShaping.h"
 #include "system/dbus/Mpris.h"
+#include "system/dbus/SongNotifier.h"
+
+#include <QDBusArgument>
+#include <QDBusConnection>
+#include <QDBusMessage>
 #endif
 
 #include <QElapsedTimer>
@@ -41,6 +46,8 @@
 #include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QScopeGuard>
+#include <QGuiApplication>
+#include <QImage>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -96,6 +103,37 @@ QString radioPage(const QList<Song> &tracks, const QString &cursor = {})
 
 /// the player's rules, Appendix C of the plan: nothing but a person, or a queue
 /// that is already playing, may start sound.
+#if defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
+/// org.freedesktop.Notifications on the test's own session bus, keeping what
+/// each Notify call carried
+class FakeNotificationServer : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.Notifications")
+
+public:
+    struct Call {
+        QString summary;
+        QString body;
+        uint replaces = 0;
+        QVariantMap hints;
+        QString imageSignature;
+    };
+    QList<Call> calls;
+
+public slots:
+    QStringList GetCapabilities() { return {QStringLiteral("body"), QStringLiteral("actions")}; }
+    uint Notify(const QString &, uint replaces, const QString &, const QString &summary, const QString &body,
+                const QStringList &, const QVariantMap &hints, int)
+    {
+        Call call {summary, body, replaces, hints, {}};
+        const QVariant image = hints.value(QStringLiteral("image-data"));
+        if (image.canConvert<QDBusArgument>()) call.imageSignature = image.value<QDBusArgument>().currentSignature();
+        calls.append(call);
+        return 41 + uint(calls.size());
+    }
+};
+#endif
+
 class PlaybackTest : public QObject {
     Q_OBJECT
 
@@ -1922,6 +1960,112 @@ private slots:
     }
 
 #if defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
+    void songNotificationsNameTheSongAndCarryItsCover()
+    {
+        Song song = makeSong(QStringLiteral("a <b> & c"));
+        song.artists = QStringLiteral("X & Y");
+        song.albumName = QStringLiteral("Album");
+        // the summary is plain text; the body is escaped for markup servers
+        QCOMPARE(SongNotifier::summaryFor(song), QStringLiteral("a <b> & c"));
+        QCOMPARE(SongNotifier::bodyFor(song, true), QStringLiteral("X &amp; Y — Album"));
+        QCOMPARE(SongNotifier::bodyFor(song, false), QStringLiteral("X & Y — Album"));
+        song.albumName = song.name;
+        QCOMPARE(SongNotifier::bodyFor(song, true), QStringLiteral("X &amp; Y"));
+
+        const QVariantMap plain = SongNotifier::hintsFor({});
+        QVERIFY(!plain.contains(QStringLiteral("image-data")));
+        QCOMPARE(plain.value(QStringLiteral("transient")).toBool(), true);
+        QCOMPARE(plain.value(QStringLiteral("desktop-entry")).toString(), QGuiApplication::desktopFileName());
+
+        QImage cover(4, 2, QImage::Format_RGB32);
+        cover.fill(Qt::red);
+        const QVariantMap hints = SongNotifier::hintsFor(cover);
+        QVERIFY(hints.value(QStringLiteral("image-data")).canConvert<QDBusArgument>());
+    }
+
+    void songNotificationsGoToTheServerOncePerSongAndOnlyWhenWanted()
+    {
+        QDBusConnection bus = QDBusConnection::sessionBus();
+        if (!bus.isConnected()) QSKIP("no session bus");
+        FakeNotificationServer server;
+        QVERIFY(bus.registerObject(QStringLiteral("/org/freedesktop/Notifications"), &server,
+                                   QDBusConnection::ExportAllSlots));
+        if (!bus.registerService(QStringLiteral("org.freedesktop.Notifications"))) {
+            bus.unregisterObject(QStringLiteral("/org/freedesktop/Notifications"));
+            QSKIP("a notification server already runs on this bus");
+        }
+        const auto cleanup = qScopeGuard([&] {
+            bus.unregisterService(QStringLiteral("org.freedesktop.Notifications"));
+            bus.unregisterObject(QStringLiteral("/org/freedesktop/Notifications"));
+        });
+
+        Rig rig;
+        SongNotifier notifier(&rig.player, &rig.settings, nullptr);
+        QList<Song> queue = makeQueue(3);
+        queue[0].artists = QStringLiteral("Singer");
+        queue[0].albumName = QStringLiteral("Record");
+        queue[1].artists = QStringLiteral("A & B");
+        // off by default: nothing is sent
+        rig.player.play(queue[0], queue);
+        rig.finishLoading();
+        QVERIFY(rig.player.isPlaying());
+        QTest::qWait(200);
+        QCOMPARE(server.calls.size(), 0);
+
+        rig.settings.setSongNotifications(true);
+        rig.player.skipForward();
+        rig.finishLoading();
+        QTRY_COMPARE_WITH_TIMEOUT(server.calls.size(), 1, 3000);
+        QCOMPARE(server.calls[0].summary, queue[1].name);
+        QCOMPARE(server.calls[0].replaces, 0u);
+        // this server reads no markup, so the body comes as it is
+        QCOMPARE(server.calls[0].body, QStringLiteral("A & B"));
+        QCOMPARE(server.calls[0].hints.value(QStringLiteral("transient")).toBool(), true);
+
+        // a pause and play of the same song is not a new song
+        rig.player.pause();
+        rig.player.resume();
+        rig.settle();
+        QTest::qWait(200);
+        QCOMPARE(server.calls.size(), 1);
+
+        // the next song replaces the last notification
+        rig.player.skipForward();
+        rig.finishLoading();
+        QTRY_COMPARE_WITH_TIMEOUT(server.calls.size(), 2, 3000);
+        QCOMPARE(server.calls[1].summary, queue[2].name);
+        QCOMPARE(server.calls[1].replaces, 42u);
+    }
+
+    void songNotificationsMarshalTheCoverAsTheSpecificationAsks()
+    {
+        QDBusConnection bus = QDBusConnection::sessionBus();
+        if (!bus.isConnected()) QSKIP("no session bus");
+        FakeNotificationServer server;
+        QVERIFY(bus.registerObject(QStringLiteral("/org/freedesktop/Notifications"), &server,
+                                   QDBusConnection::ExportAllSlots));
+        if (!bus.registerService(QStringLiteral("org.freedesktop.Notifications"))) {
+            bus.unregisterObject(QStringLiteral("/org/freedesktop/Notifications"));
+            QSKIP("a notification server already runs on this bus");
+        }
+        const auto cleanup = qScopeGuard([&] {
+            bus.unregisterService(QStringLiteral("org.freedesktop.Notifications"));
+            bus.unregisterObject(QStringLiteral("/org/freedesktop/Notifications"));
+        });
+        QImage cover(3, 2, QImage::Format_RGB32);
+        cover.fill(Qt::blue);
+        QDBusMessage call = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.Notifications"),
+                                                           QStringLiteral("/org/freedesktop/Notifications"),
+                                                           QStringLiteral("org.freedesktop.Notifications"),
+                                                           QStringLiteral("Notify"));
+        call << QStringLiteral("Swiftify") << 0u << QString() << QStringLiteral("s") << QString() << QStringList()
+             << SongNotifier::hintsFor(cover) << 5000;
+        const QDBusMessage reply = bus.call(call, QDBus::Block, 3000);
+        QCOMPARE(reply.type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(server.calls.size(), 1);
+        QCOMPARE(server.calls[0].imageSignature, QStringLiteral("(iiibiiay)"));
+    }
+
     void mprisReflectsPlaybackStateAndControls()
     {
         Rig rig;
