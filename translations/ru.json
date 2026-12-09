@@ -882,5 +882,6 @@
   "Auto": "Авто",
   "Pre-amp for tagged files": "Предусиление для файлов с тегами",
   "Files without tags": "Файлы без тегов",
-  "Auto uses the album's gain while a whole album plays in order, and each track's otherwise. A pre-amp never raises a file past its peak. Changes apply from the next song.": "«Авто» использует усиление альбома, пока весь альбом играет по порядку, иначе — трека. Предусиление никогда не поднимает файл выше его пика. Изменения действуют со следующего трека."
+  "Auto uses the album's gain while a whole album plays in order, and each track's otherwise. A pre-amp never raises a file past its peak. Changes apply from the next song.": "«Авто» использует усиление альбома, пока весь альбом играет по порядку, иначе — трека. Предусиление никогда не поднимает файл выше его пика. Изменения действуют со следующего трека.",
+  "ends at %1": "закончится в %1"
 }

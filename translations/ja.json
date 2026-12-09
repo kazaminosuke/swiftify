@@ -909,5 +909,6 @@
   "Auto": "自動",
   "Pre-amp for tagged files": "タグ付きファイルのプリアンプ",
   "Files without tags": "タグのないファイル",
-  "Auto uses the album's gain while a whole album plays in order, and each track's otherwise. A pre-amp never raises a file past its peak. Changes apply from the next song.": "「自動」はアルバム全体を順番どおりに再生しているときはアルバムのゲイン、それ以外は曲ごとのゲインを使います。プリアンプでピークを超えて音量が上がることはありません。変更は次の曲から反映されます。"
+  "Auto uses the album's gain while a whole album plays in order, and each track's otherwise. A pre-amp never raises a file past its peak. Changes apply from the next song.": "「自動」はアルバム全体を順番どおりに再生しているときはアルバムのゲイン、それ以外は曲ごとのゲインを使います。プリアンプでピークを超えて音量が上がることはありません。変更は次の曲から反映されます。",
+  "ends at %1": "%1 に終了"
 }

@@ -27,6 +27,20 @@ Item {
     id: root
 
     property MaterialScheme scheme: Appearance.colors
+    /// what is left of the current song, then everything after it, to the minute
+    readonly property real remainingMs: Player.upNext.totalDurationMs
+        + (Player.hasSong ? Math.max(0, (Player.durationMs > 0 ? Player.durationMs : Player.currentSong.durationMs) - Player.positionMs) : 0)
+    readonly property int remainingMinutes: Math.ceil(remainingMs / 60000)
+    readonly property string queueSummary: {
+        if (Player.upNext.count === 0) return ""
+        const parts = [Format.songCount(Player.upNext.count), Format.totalDuration(remainingMinutes * 60000)]
+        // a paused queue has no end to name
+        if (Player.playing && remainingMinutes > 0) {
+            const end = new Date(Date.now() + remainingMinutes * 60000)
+            parts.push(qsTr("ends at %1").arg(end.toLocaleTimeString(Format.locale, Locale.ShortFormat)))
+        }
+        return Format.joined(parts, "  ·  ")
+    }
 
     StyledText {
         id: header
@@ -72,15 +86,36 @@ Item {
                 current: true
                 scheme: root.scheme
             }
-            StyledText {
+            Item {
+                width: parent.width
+                implicitHeight: upNextLabel.implicitHeight
                 Reveal.shown: Player.upNext.count > 0
-                leftPadding: 6
-                topPadding: 8
-                bottomPadding: 2
-                text: qsTr("Up Next")
-                font.pixelSize: Appearance.fontSize.smaller
-                font.weight: Font.Bold
-                color: root.scheme.onSurfaceVariant
+
+                StyledText {
+                    id: upNextLabel
+                    leftPadding: 6
+                    topPadding: 8
+                    bottomPadding: 2
+                    text: qsTr("Up Next")
+                    font.pixelSize: Appearance.fontSize.smaller
+                    font.weight: Font.Bold
+                    color: root.scheme.onSurfaceVariant
+                }
+                // how long the queue runs, and when it ends while playing
+                // (RiMusic's queue total time)
+                StyledText {
+                    objectName: "queueSummary"
+                    anchors.left: upNextLabel.right
+                    anchors.leftMargin: 12
+                    anchors.right: parent.right
+                    anchors.rightMargin: 6
+                    anchors.baseline: upNextLabel.baseline
+                    horizontalAlignment: Text.AlignRight
+                    elide: Text.ElideRight
+                    text: root.queueSummary
+                    font.pixelSize: Appearance.fontSize.smaller
+                    color: root.scheme.onSurfaceVariant
+                }
             }
         }
 

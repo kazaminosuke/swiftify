@@ -4462,6 +4462,12 @@ private slots:
         QVERIFY(queuePanel);
         auto *queueList = queuePanel->findChild<QQuickItem *>(QStringLiteral("queueList"));
         QVERIFY(queueList);
+        // the queue's running time: two songs after this one, all of this one left
+        auto *summary = queuePanel->findChild<QQuickItem *>(QStringLiteral("queueSummary"));
+        QVERIFY(summary);
+        QVERIFY2(summary->property("text").toString().startsWith(QStringLiteral("2 songs  ·  9 min")),
+                 qPrintable(summary->property("text").toString()));
+        QCOMPARE(summary->property("text").toString().contains(QStringLiteral("ends at")), rig.player.isPlaying());
         QQuickItem *row0 = nullptr;
         QQuickItem *row1 = nullptr;
         QTRY_VERIFY(QMetaObject::invokeMethod(queueList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row0), Q_ARG(int, 0))
