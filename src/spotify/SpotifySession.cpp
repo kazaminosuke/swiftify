@@ -665,7 +665,9 @@ QCoro::Task<QString> SpotifySession::playbackAccessToken(bool fresh)
 
     if (!fresh && !m_playbackAccessToken.isEmpty() && m_playbackAccessTokenExpiration.isValid()
         && m_playbackAccessTokenExpiration > QDateTime::currentDateTimeUtc().addSecs(60)) {
-        co_return m_playbackAccessToken;
+        // a member named here alone would be moved out: QCoro takes what it is
+        // given for its own
+        co_return QString(m_playbackAccessToken);
     }
     if (m_refreshToken.isEmpty()) {
         throw SpotifyError(SpotifyError::Kind::Session, QStringLiteral("Sign in to Spotify in Settings to play."));
