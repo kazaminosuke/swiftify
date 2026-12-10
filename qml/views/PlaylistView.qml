@@ -37,6 +37,9 @@ Item {
     }
     readonly property bool filterActive: Library.playlistFilterQuery.trim().length > 0
 
+    /// what of it scrolls
+    readonly property Flickable rows: tracks
+
     function suspendRows() { tracks.suspendRows() }
     function restoreRows() { tracks.restoreRows() }
 
@@ -143,12 +146,13 @@ Item {
                     objectName: "playlistProfileButton"
                     readonly property string collection: "playlist:" + root.playlist.id
                     visible: root.playlist.id.length > 0
-                    iconOnly: playButton.iconOnly
-                    compactSize: playButton.compactSize
-                    implicitHeight: iconOnly ? compactSize : 48
+                    iconOnly: true
+                    compactSize: playButton.iconOnly ? playButton.compactSize : 48
+                    implicitHeight: compactSize
                     variant: TextButton.Tonal
                     symbol: "tune"
                     text: qsTr("Playback Profile")
+                    tooltip: text
                     onClicked: UiState.playbackProfileRequested(collection, root.playlist.name)
                 }
             ]

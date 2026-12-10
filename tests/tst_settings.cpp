@@ -70,9 +70,14 @@ private slots:
             settings.setLyricsPanelWidth(1000);
             QCOMPARE(changed.count(), 2);
             settings.setLyricsPanelWidth(460);
+            QCOMPARE(settings.sidebarWidth(), 232);
+            settings.setSidebarWidth(1000);
+            QCOMPARE(settings.sidebarWidth(), 270);
+            settings.setSidebarWidth(0);
         }
         Settings reopened(path);
         QCOMPARE(reopened.lyricsPanelWidth(), 460);
+        QCOMPARE(reopened.sidebarWidth(), 0);
     }
 
     void discordPreferencesPersist()

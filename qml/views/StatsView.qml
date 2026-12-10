@@ -113,9 +113,9 @@ Flickable {
         width: parent ? parent.width : 0
         implicitHeight: body.y + body.implicitHeight + 20
         radius: 24
-        color: Appearance.colors.surfaceContainerLow
+        color: Appearance.colors.surfaceContainer
         border.width: 0.75
-        border.color: Qt.rgba(1, 1, 1, 0.07)
+        border.color: Qt.alpha(Appearance.colors.onSurface, 0.08)
 
         Row {
             id: heading

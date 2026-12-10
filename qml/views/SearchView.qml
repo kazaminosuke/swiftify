@@ -193,6 +193,8 @@ Flickable {
             }
 
             Flow {
+                id: genreGrid
+                readonly property int columns: Math.max(2, Math.floor((width + spacing) / (Appearance.sizes.cardSize + spacing)))
                 x: root.margin
                 width: root.width - 2 * root.margin
                 spacing: 16
@@ -202,6 +204,7 @@ Flickable {
 
                     GenreCard {
                         required property var modelData
+                        width: Math.floor((genreGrid.width - (genreGrid.columns - 1) * genreGrid.spacing) / genreGrid.columns)
                         name: modelData.name
                         symbol: modelData.symbol
                         startColor: modelData.start
@@ -275,42 +278,28 @@ Flickable {
                 }
             }
 
-            Column {
+            // one row of them, however many: the results are what is wanted
+            ListView {
+                objectName: "searchSuggestions"
                 width: parent.width
-                Reveal.shown: Library.searchSuggestions.length > 0
+                height: 36
+                Reveal.shown: count > 0
+                orientation: ListView.Horizontal
+                boundsBehavior: Flickable.StopAtBounds
+                spacing: 6
+                clip: contentWidth > width
+                model: Library.searchSuggestions.filter(
+                    (suggestion) => suggestion.toLowerCase() !== Library.searchQuery.trim().toLowerCase())
+                Accessible.role: Accessible.List
+                Accessible.name: qsTr("Search suggestions")
 
-                StyledText {
-                    text: qsTr("Search suggestions")
-                    color: Appearance.colors.onSurfaceVariant
-                }
-
-                Flow {
-                    width: parent.width
-                    spacing: 6
-
-                    Repeater {
-                        model: Library.searchSuggestions
-
-                        TextButton {
-                            id: suggestion
-                            required property string modelData
-                            text: labelMetrics.elidedText
-                            symbol: "search"
-                            variant: TextButton.Text
-                            Accessible.name: modelData
-                            onClicked: Library.useSearchSuggestion(modelData)
-
-                            TextMetrics {
-                                id: labelMetrics
-                                text: suggestion.modelData
-                                font.family: Appearance.fontFamily
-                                font.pixelSize: Appearance.fontSize.small
-                                font.weight: Font.DemiBold
-                                elide: Qt.ElideRight
-                                elideWidth: Math.max(32, root.width - 2 * root.margin - 70)
-                            }
-                        }
-                    }
+                delegate: Chip {
+                    required property string modelData
+                    y: 2
+                    maximumWidth: Math.min(320, root.width - 2 * root.margin)
+                    text: modelData
+                    symbol: "search"
+                    onClicked: Library.useSearchSuggestion(modelData)
                 }
             }
         }
@@ -380,15 +369,17 @@ Flickable {
             width: root.width
             Reveal.shown: !root.empty && !Library.searchIsCatchphrase && !Library.searching && Library.hasSearchResults
             spacing: 0
+            topPadding: 18
 
-            TitleText {
+            SectionHeader {
                 x: root.margin
+                width: Math.max(0, root.width - 2 * root.margin)
                 Reveal.shown: Library.searchSongs.count > 0
-                bottomPadding: 10
-                text: qsTr("Songs")
-                font.pixelSize: Appearance.fontSize.title
-                font.weight: Font.Bold
+                title: qsTr("Songs")
+                symbol: "music_note"
+                iconShape: "pill"
             }
+            Item { width: 1; height: 10; visible: Library.searchSongs.count > 0 }
 
             Repeater {
                 model: Library.searchSongs

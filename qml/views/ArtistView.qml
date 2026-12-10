@@ -25,6 +25,29 @@ import Swiftify
 Flickable {
     id: root
 
+    /// a section's heading, with room above and below
+    component Heading: Item {
+        id: heading
+
+        property real margin
+        property alias title: header.title
+        property alias symbol: header.symbol
+        property alias iconShape: header.iconShape
+        property alias showsSeeAll: header.showsSeeAll
+        signal seeAll()
+
+        width: parent?.width ?? 0
+        height: 24 + header.height + 10
+
+        SectionHeader {
+            id: header
+            x: heading.margin
+            y: 24
+            width: Math.max(0, heading.width - 2 * heading.margin)
+            onSeeAll: heading.seeAll()
+        }
+    }
+
     // pages run up under the top bar, which floats over them with no
     // background of its own; they start below it
     topMargin: Appearance.sizes.topBarHeight
@@ -113,13 +136,14 @@ Flickable {
             }
         }
 
-        TitleText {
-            x: root.margin
+        Heading {
+            margin: root.margin
             Reveal.shown: Library.artistTopSongs.count > 0
-            bottomPadding: 10
-            text: qsTr("Top Songs")
-            font.pixelSize: Appearance.fontSize.title
-            font.weight: Font.Bold
+            title: qsTr("Top Songs")
+            symbol: "music_note"
+            iconShape: "pill"
+            showsSeeAll: Library.currentArtistHasAllSongs
+            onSeeAll: Library.showArtistAllSongs()
         }
 
         Repeater {
@@ -132,23 +156,14 @@ Flickable {
             }
         }
 
-        TextButton {
-            x: root.margin
-            visible: Library.currentArtistHasAllSongs && Library.artistTopSongs.count > 0
-            variant: TextButton.Text
-            symbol: "playlist_play"
-            text: qsTr("All Songs")
-            onClicked: Library.showArtistAllSongs()
-        }
-
-        TitleText {
-            x: root.margin
+        Heading {
+            margin: root.margin
             Reveal.shown: root.hasVideos
-            topPadding: Library.artistTopSongs.count > 0 ? 28 : 0
-            bottomPadding: 10
-            text: qsTr("Videos")
-            font.pixelSize: Appearance.fontSize.title
-            font.weight: Font.Bold
+            title: qsTr("Videos")
+            symbol: "smart_display"
+            iconShape: "clamShell"
+            showsSeeAll: Library.currentArtistHasAllVideos
+            onSeeAll: Library.showArtistAllVideos()
         }
 
         Repeater {
@@ -161,23 +176,12 @@ Flickable {
             }
         }
 
-        TextButton {
-            x: root.margin
-            visible: root.hasVideos && Library.currentArtistHasAllVideos
-            variant: TextButton.Text
-            symbol: "playlist_play"
-            text: qsTr("All Videos")
-            onClicked: Library.showArtistAllVideos()
-        }
-
-        TitleText {
-            x: root.margin
+        Heading {
+            margin: root.margin
             Reveal.shown: !Library.loadingArtist && root.showAlbums
-            topPadding: 28
-            bottomPadding: 14
-            text: qsTr("Albums & Singles")
-            font.pixelSize: Appearance.fontSize.title
-            font.weight: Font.Bold
+            title: qsTr("Albums & Singles")
+            symbol: "album"
+            iconShape: "sunny"
         }
 
         EmptyState {

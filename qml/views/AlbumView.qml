@@ -87,12 +87,13 @@ SongListPage {
                 objectName: "albumProfileButton"
                 readonly property string collection: "album:" + root.album.id
                 visible: root.album.id.length > 0
-                iconOnly: albumPlayButton.iconOnly
-                compactSize: albumPlayButton.compactSize
-                implicitHeight: iconOnly ? compactSize : 48
+                iconOnly: true
+                compactSize: albumPlayButton.iconOnly ? albumPlayButton.compactSize : 48
+                implicitHeight: compactSize
                 variant: TextButton.Tonal
                 symbol: "tune"
                 text: qsTr("Playback Profile")
+                tooltip: text
                 onClicked: UiState.playbackProfileRequested(collection, root.album.name)
             }
         ]

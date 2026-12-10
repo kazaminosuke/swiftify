@@ -169,6 +169,7 @@ T.AbstractButton {
 
         Row {
             id: trailingSlot
+            visible: !root.compact
             anchors.right: parent.right
             anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
@@ -185,6 +186,9 @@ T.AbstractButton {
         active: root.compact && root.hovered
         sourceComponent: StyledToolTip {
             visible: true
+            // beside it, off the one above
+            x: root.width + 6
+            y: Math.round((root.height - height) / 2)
             text: root.text
         }
     }

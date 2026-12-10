@@ -111,6 +111,8 @@ class Settings : public QObject {
     Q_PROPERTY(QString matugenColorsPath READ matugenColorsPath WRITE setMatugenColorsPath NOTIFY matugenColorsPathChanged FINAL)
     Q_PROPERTY(bool showWindowControls READ showWindowControls WRITE setShowWindowControls NOTIFY showWindowControlsChanged FINAL)
     Q_PROPERTY(bool windowControlsOnRight READ windowControlsOnRight WRITE setWindowControlsOnRight NOTIFY windowControlsOnRightChanged FINAL)
+    /// the sidebar's, its icons alone at the narrowest
+    Q_PROPERTY(int sidebarWidth READ sidebarWidth WRITE setSidebarWidth NOTIFY sidebarWidthChanged FINAL)
     Q_PROPERTY(int lyricsPanelWidth READ lyricsPanelWidth WRITE setLyricsPanelWidth NOTIFY lyricsPanelWidthChanged FINAL)
     Q_PROPERTY(int minimumLyricsPanelWidth READ minimumLyricsPanelWidth CONSTANT FINAL)
     Q_PROPERTY(int maximumLyricsPanelWidth READ maximumLyricsPanelWidth CONSTANT FINAL)
@@ -296,6 +298,8 @@ public:
     bool trackListening() const { return m_trackListening; }
     void setTrackListening(bool value);
     void setWindowControlsOnRight(bool value);
+    int sidebarWidth() const { return m_sidebarWidth; }
+    void setSidebarWidth(int value);
     int lyricsPanelWidth() const { return m_lyricsPanelWidth; }
     void setLyricsPanelWidth(int value);
     constexpr int minimumLyricsPanelWidth() const { return 256; }
@@ -379,6 +383,7 @@ signals:
     void matugenColorsPathChanged();
     void showWindowControlsChanged();
     void windowControlsOnRightChanged();
+    void sidebarWidthChanged();
     void lyricsPanelWidthChanged();
     void statsSourceChanged();
     void statsFmUsernameChanged();
@@ -448,6 +453,7 @@ private:
     QString m_themeMode = QStringLiteral("system");
     QString m_matugenColorsPath = QString();
     bool m_showWindowControls = true;
+    int m_sidebarWidth = 232;
     int m_lyricsPanelWidth = 320;
     bool m_windowControlsOnRight = false;
     QString m_statsSource = QStringLiteral("local");

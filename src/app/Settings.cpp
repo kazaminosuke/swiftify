@@ -35,6 +35,8 @@ namespace swiftify {
 
 namespace {
 
+constexpr int kWidestSidebar = 270;
+
 Settings *s_instance = nullptr;
 
 QString oneOf(const QString &value, std::initializer_list<QString> allowed, const QString &fallback)
@@ -252,6 +254,7 @@ void Settings::load()
     }
     m_showWindowControls = stored<bool>(m_store, "showWindowControls", m_showWindowControls);
     m_windowControlsOnRight = stored<bool>(m_store, "windowControlsOnRight", m_windowControlsOnRight);
+    m_sidebarWidth = std::clamp(stored<int>(m_store, "sidebarWidth", m_sidebarWidth), 0, kWidestSidebar);
     m_lyricsPanelWidth = std::clamp(stored<int>(m_store, "lyricsPanelWidth", m_lyricsPanelWidth),
                                   minimumLyricsPanelWidth(), maximumLyricsPanelWidth());
     if (const QString source = stored<QString>(m_store, "statsSource", m_statsSource);
@@ -988,6 +991,15 @@ void Settings::setZoom(double raw)
     m_zoom = value;
     m_store.setValue(QStringLiteral("zoom"), value);
     emit zoomChanged();
+}
+
+void Settings::setSidebarWidth(int raw)
+{
+    const int width = std::clamp(raw, 0, kWidestSidebar);
+    if (m_sidebarWidth == width) return;
+    m_sidebarWidth = width;
+    m_store.setValue(QStringLiteral("sidebarWidth"), width);
+    emit sidebarWidthChanged();
 }
 
 void Settings::setLyricsPanelWidth(int raw)

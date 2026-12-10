@@ -27,6 +27,8 @@ import Swiftify
 Item {
     id: root
 
+    /// its icons alone, their names in tooltips
+    property bool rail: false
     property playlist menuPlaylist
     readonly property bool menuPlaylistEditable: menuPlaylist.isLocal || (Library.youtubeMusic
         ? Library.youtubeSignedIn && Library.canEditPlaylist(menuPlaylist)
@@ -55,6 +57,7 @@ Item {
 
             NavigationItem {
                 width: parent.width
+                compact: root.rail
                 visible: Session.enabled || Library.youtubeMusic
                 text: qsTr("Home")
                 iconShape: "cookie9"
@@ -64,6 +67,7 @@ Item {
             }
             NavigationItem {
                 width: parent.width
+                compact: root.rail
                 visible: Session.enabled || Library.youtubeMusic
                 text: qsTr("Search")
                 iconShape: "clover4"
@@ -74,10 +78,12 @@ Item {
 
             SectionLabel {
                 width: parent.width
+                compact: root.rail
                 text: qsTr("Library")
             }
             NavigationItem {
                 width: parent.width
+                compact: root.rail
                 visible: Session.enabled || Library.youtubeMusic
                 text: qsTr("Songs")
                 iconShape: "heart"
@@ -88,6 +94,7 @@ Item {
             }
             NavigationItem {
                 width: parent.width
+                compact: root.rail
                 visible: Library.youtubeMusic && Library.youtubeSignedIn
                 text: qsTr("Liked Songs")
                 iconShape: "heart"
@@ -97,6 +104,7 @@ Item {
             }
             NavigationItem {
                 width: parent.width
+                compact: root.rail
                 visible: Library.youtubeMusic && Library.youtubeSignedIn
                 text: qsTr("Albums")
                 iconShape: "cookie6"
@@ -106,6 +114,7 @@ Item {
             }
             NavigationItem {
                 width: parent.width
+                compact: root.rail
                 visible: Library.youtubeMusic && Library.youtubeSignedIn
                 text: qsTr("Artists")
                 iconShape: "puffy"
@@ -115,6 +124,7 @@ Item {
             }
             NavigationItem {
                 width: parent.width
+                compact: root.rail
                 visible: Library.youtubeMusic && Library.youtubeSignedIn
                 text: qsTr("History")
                 iconShape: "ghostish"
@@ -124,6 +134,7 @@ Item {
             }
             NavigationItem {
                 width: parent.width
+                compact: root.rail
                 text: qsTr("Local Files")
                 iconShape: "clamShell"
                 symbol: "folder_open"
@@ -135,6 +146,7 @@ Item {
             }
             NavigationItem {
                 width: parent.width
+                compact: root.rail
                 text: qsTr("Stats")
                 iconShape: "softBurst"
                 symbol: "insights"
@@ -144,6 +156,7 @@ Item {
 
             SectionLabel {
                 width: parent.width
+                compact: root.rail
                 text: qsTr("Playlists")
                 trailing: IconButton {
                     symbol: "add"
@@ -158,6 +171,7 @@ Item {
 
             NavigationItem {
                 width: parent.width
+                compact: root.rail
                 text: qsTr("Pinned Playlists")
                 iconShape: "flower"
                 symbol: "push_pin"
@@ -201,7 +215,7 @@ Item {
                     }
 
                     StyledText {
-                        Reveal.shown: Library.pinnedPlaylists.count === 0
+                        Reveal.shown: Library.pinnedPlaylists.count === 0 && !root.rail
                         leftPadding: 28
                         height: 28
                         text: qsTr("No playlists")
@@ -221,6 +235,7 @@ Item {
 
             NavigationItem {
                 width: parent.width
+                compact: root.rail
                 text: qsTr("All Playlists")
                 iconShape: "bun"
                 symbol: "grid_view"
@@ -240,7 +255,7 @@ Item {
             }
 
             StyledText {
-                Reveal.shown: Settings.allPlaylistsExpanded && Library.playlists.count === 0
+                Reveal.shown: Settings.allPlaylistsExpanded && Library.playlists.count === 0 && !root.rail
                 leftPadding: 28
                 height: 28
                 text: qsTr("No playlists")
@@ -318,6 +333,7 @@ Item {
         required property playlist playlist
 
         text: playlist.name
+        compact: root.rail
         showArtwork: true
         artworkUrl: playlist.artworkUrl
         fallbackKey: playlist.id.length > 0 ? playlist.id : playlist.name
@@ -378,6 +394,7 @@ Item {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 8
+        compact: root.rail
         text: qsTr("Settings")
         iconShape: "cookie12"
         symbol: "settings"

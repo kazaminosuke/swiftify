@@ -38,6 +38,13 @@ Item {
     property list<PageSlot> slots
     readonly property Item currentPage: slots.length > 0 ? slots[slots.length - 1].view : null
 
+    /// the page showing is not at its top
+    readonly property bool scrolled: {
+        const list = currentPage as PlaylistView
+        const page = list !== null ? list.rows : currentPage as Flickable
+        return page !== null && page.contentY > page.originY + 8
+    }
+
     function componentFor(page: int): Component {
         if (page === Library.Page.Home && UiState.needsSetup) {
             return setupPage

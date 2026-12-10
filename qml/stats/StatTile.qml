@@ -33,9 +33,9 @@ Rectangle {
 
     implicitHeight: 96
     radius: 20
-    color: accent ? Appearance.colors.primaryContainer : Appearance.colors.surfaceContainerLow
+    color: accent ? Appearance.colors.primaryContainer : Appearance.colors.surfaceContainer
     border.width: 0.75
-    border.color: Qt.rgba(1, 1, 1, accent ? 0 : 0.07)
+    border.color: Qt.alpha(Appearance.colors.onSurface, accent ? 0 : 0.08)
 
     ShapeIcon {
         id: icon

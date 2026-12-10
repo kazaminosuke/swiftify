@@ -33,6 +33,8 @@ Item {
     // Give the title useful space before the controls start colliding with it.
     readonly property bool compact: width < 560
     readonly property bool tiny: width < 400
+    /// the song is worth more room than what it plays after
+    readonly property bool narrow: width < 500
     readonly property real buttonSize: tiny ? 26 : (compact ? 28 : 32)
     readonly property real innerGap: tiny ? 6 : (compact ? 8 : 14)
     readonly property bool titleFits: nowPlaying.width - artwork.width - 8 >= 48
@@ -40,12 +42,6 @@ Item {
     property bool progressExpanded: seek.expanded
 
     implicitHeight: tiny ? 56 : 64
-    opacity: Window.active ? 1 : 0.82
-
-    Behavior on opacity {
-        NumberAnimation { duration: Appearance.duration(160); easing.type: Easing.OutCubic }
-    }
-
     SoftShadow {
         anchors.fill: surface
         radius: surface.radius
@@ -81,7 +77,7 @@ Item {
         spacing: root.tiny ? 0 : 4
 
         TransportButton {
-            visible: !root.tiny
+            visible: !root.narrow
             anchors.verticalCenter: parent.verticalCenter
             scheme: root.scheme
             effect: TransportButton.Bounce
@@ -141,7 +137,7 @@ Item {
             scheme: root.scheme
             effect: TransportButton.Bounce
             symbol: Player.repeatMode === Player.RepeatMode.One ? "repeat_one" : "repeat"
-            visible: !root.tiny
+            visible: !root.narrow
             toggledShape: Player.repeatMode === Player.RepeatMode.One ? "cookie4" : "cookie6"
             size: root.buttonSize
             iconSize: root.tiny ? 18 : 20
@@ -505,7 +501,7 @@ Item {
         IconButton {
             objectName: "playerBarSound"
             anchors.verticalCenter: parent.verticalCenter
-            visible: !root.tiny
+            visible: !root.narrow
             scheme: root.scheme
             symbol: "tune"
             size: root.buttonSize

@@ -27,13 +27,16 @@ import Swiftify
 ApplicationWindow {
     id: window
 
-    property real sidebarWidth: 232
     /// the window's size as its content lays out in it, smaller than the
     /// window's own when zoomed in (ctrl +) and larger when zoomed out
     readonly property real zoom: Settings.zoom
     readonly property real layoutWidth: Math.max(1, width / zoom)
     readonly property real layoutHeight: Math.max(1, height / zoom)
-    readonly property real effectiveSidebarWidth: Math.max(132, Math.min(sidebarWidth, layoutWidth * 0.28))
+    /// the sidebar shows its icons alone: made that narrow, or in a window
+    /// without the room for it, a page and a panel side by side
+    readonly property bool sidebarIsRail: Settings.sidebarWidth < 160 || layoutWidth < 924
+    readonly property real effectiveSidebarWidth: !sidebarIsRail ? Math.min(Settings.sidebarWidth, layoutWidth * 0.28)
+                                                : inAppWindowControls && !Settings.windowControlsOnRight ? 92 : 64
     readonly property bool inAppWindowControls: !App.macOS && (App.windows ? !Settings.nativeTitleBar : Settings.showWindowControls)
     /// the strip the traffic lights sit in, kept clear above the sidebar
     readonly property real titleBarInset: App.macOS ? Math.max(28, shell.SafeArea.margins.top)
@@ -312,9 +315,10 @@ ApplicationWindow {
             anchors.topMargin: 8 + window.titleBarInset
             anchors.leftMargin: 8
             width: window.effectiveSidebarWidth
+            rail: window.sidebarIsRail
         }
 
-        // drag the drawer's edge to resize it, within the mac app's 205-270
+        // drag the drawer's edge to resize it, down to its icons alone
         MouseArea {
             anchors.left: sidebar.right
             anchors.top: parent.top
@@ -325,10 +329,14 @@ ApplicationWindow {
             property real startWidth
             onPressed: (mouse) => {
                 startX = mouse.x + x
-                startWidth = window.sidebarWidth
+                startWidth = window.effectiveSidebarWidth
             }
             onPositionChanged: (mouse) => {
-                window.sidebarWidth = Math.max(132, Math.min(270, startWidth + mouse.x + x - startX))
+                if (window.layoutWidth < 924) {
+                    return
+                }
+                const wanted = startWidth + mouse.x + x - startX
+                Settings.sidebarWidth = wanted < 130 ? 0 : Math.max(160, Math.min(270, wanted))
             }
         }
 
@@ -346,8 +354,8 @@ ApplicationWindow {
             radius: Appearance.rounding.large
             color: Appearance.colors.layer1
 
-            // the pages fill the sheet: they scroll up under the top bar,
-            // which has no background, only its buttons on their shapes
+            // the pages fill the sheet: they scroll up under the top bar and
+            // down under the player, going faint before they get there
             PageHost {
                 id: pageContent
                 anchors.fill: parent
@@ -363,6 +371,26 @@ ApplicationWindow {
                 HeroFlight {
                     anchors.fill: parent
                 }
+            }
+
+            EdgeFade {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                height: topBar.height + 8
+                opacity: pageContent.scrolled ? 1 : 0
+                visible: opacity > 0
+
+                Behavior on opacity {
+                    NumberAnimation { duration: Appearance.duration(160); easing.type: Easing.OutCubic }
+                }
+            }
+            EdgeFade {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: playerBar.height + 44
+                atBottom: true
             }
 
             // the pages clip square: what reaches into a corner is cut to
@@ -395,6 +423,7 @@ ApplicationWindow {
             }
 
             PlayerBar {
+                id: playerBar
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 12

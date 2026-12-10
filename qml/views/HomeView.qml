@@ -37,6 +37,9 @@ Flickable {
     readonly property song spotlightSong: Player.hasSong ? Player.currentSong
                                           : Library.recentlyPlayed.at(Library.recentlyPlayed.count > 0 ? 0 : -1)
     readonly property bool spotlightIsCurrent: Player.hasSong && Player.currentSong.instanceId === spotlightSong.instanceId
+    /// the cover found for a song that came without one, while it plays
+    readonly property url spotlightArtwork: spotlightIsCurrent && spotlightSong.artworkUrl.toString().length === 0
+        ? Player.currentArtworkUrl : spotlightSong.artworkUrl
 
     contentHeight: column.implicitHeight + 24 + Appearance.sizes.playerBarClearance
     boundsBehavior: Flickable.StopAtBounds
@@ -141,7 +144,7 @@ Flickable {
             radius: 22
             color: Appearance.colors.surfaceContainerLow
             border.width: 0.75
-            border.color: Qt.rgba(1, 1, 1, 0.09)
+            border.color: Qt.alpha(Appearance.colors.onSurface, 0.09)
 
             TapHandler {
                 acceptedButtons: Qt.RightButton
@@ -162,7 +165,7 @@ Flickable {
                 // a plain image: ArtworkImage draws through shader effects of
                 // its own hidden images, which a hidden layer leaves blank
                 Image {
-                    readonly property string cover: root.spotlightSong.artworkUrl.toString()
+                    readonly property string cover: root.spotlightArtwork.toString()
 
                     anchors.fill: parent
                     asynchronous: true
@@ -215,13 +218,13 @@ Flickable {
 
                 ArtworkGlow {
                     anchors.fill: parent
-                    source: root.spotlightSong.artworkUrl
+                    source: root.spotlightArtwork
                     intensity: 0.22
                     glowRadius: 24
                 }
                 ArtworkImage {
                     anchors.fill: parent
-                    source: root.spotlightSong.artworkUrl
+                    source: root.spotlightArtwork
                     crossfade: true
                 }
             }

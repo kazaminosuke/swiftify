@@ -27,8 +27,10 @@ Item {
 
     property string text
     property alias trailing: trailingSlot.data
+    /// the squiggle alone
+    property bool compact: false
 
-    implicitHeight: 36
+    implicitHeight: compact ? 24 : 36
     implicitWidth: label.implicitWidth + 32
 
     StyledText {
@@ -36,6 +38,7 @@ Item {
         anchors.left: parent.left
         anchors.leftMargin: 16
         anchors.verticalCenter: parent.verticalCenter
+        visible: !root.compact
         text: root.text
         font.pixelSize: Appearance.fontSize.smaller
         font.weight: Font.DemiBold
@@ -43,16 +46,17 @@ Item {
     }
 
     WavyLine {
-        anchors.left: label.right
-        anchors.leftMargin: 10
-        anchors.right: trailingSlot.left
-        anchors.rightMargin: trailingSlot.width > 0 ? 6 : 12
+        anchors.left: root.compact ? parent.left : label.right
+        anchors.leftMargin: root.compact ? 14 : 10
+        anchors.right: root.compact ? parent.right : trailingSlot.left
+        anchors.rightMargin: root.compact ? 14 : trailingSlot.width > 0 ? 6 : 12
         anchors.verticalCenter: parent.verticalCenter
         color: Appearance.colors.outlineVariant
     }
 
     Row {
         id: trailingSlot
+        visible: !root.compact
         anchors.right: parent.right
         anchors.rightMargin: 4
         anchors.verticalCenter: parent.verticalCenter
