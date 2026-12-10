@@ -965,5 +965,9 @@
   "Resume History": "Verlauf fortsetzen",
   "Add songs I play to my YouTube Music history": "Gespielte Songs zum YouTube-Music-Verlauf hinzufügen",
   "Pause History for an Hour": "Verlauf eine Stunde pausieren",
-  "Words in any order, kana and accents aside. artist:, album: or title: look in one place, -word leaves out, \"two words\" go together, time>3:00 by length.": "Wörter in beliebiger Reihenfolge, Akzente egal. artist:, album: oder title: suchen an einer Stelle, -Wort schließt aus, \"zwei Wörter\" gehören zusammen, time>3:00 nach Länge."
+  "Words in any order, kana and accents aside. artist:, album: or title: look in one place, -word leaves out, \"two words\" go together, time>3:00 by length.": "Wörter in beliebiger Reihenfolge, Akzente egal. artist:, album: oder title: suchen an einer Stelle, -Wort schließt aus, \"zwei Wörter\" gehören zusammen, time>3:00 nach Länge.",
+  "This song: %1 BPM, %2 at this speed": "Dieser Song: %1 BPM, %2 bei dieser Geschwindigkeit",
+  "This song: %1 BPM": "Dieser Song: %1 BPM",
+  "Waveform and tempo": "Wellenform und Tempo",
+  "The immersive player shows the song's waveform above the progress line, and the sound panel its tempo. Files are read through as they start; YouTube Music songs fill in as they play and are kept once heard to the end.": "Der immersive Player zeigt die Wellenform des Songs über der Fortschrittslinie, das Klang-Panel sein Tempo. Dateien werden beim Start ganz gelesen; YouTube-Music-Songs füllen sich beim Abspielen und werden gespeichert, sobald sie bis zum Ende gehört wurden."
 }

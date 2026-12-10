@@ -116,6 +116,12 @@ public:
     /// silences over two seconds in files and YouTube Music songs are cut to
     /// half a second at either side; the position skips what is left out
     virtual void setSkipSilence(bool) {}
+    /// whether files and YouTube Music songs are analysed for their waveform
+    /// and tempo, from the next song on
+    virtual void setAnalysis(bool) {}
+    /// the song playing's waveform and tempo as JSON (see swiftify_core.h);
+    /// empty where nothing analyses songs
+    virtual QString analysisJson() { return {}; }
     /// which replaygain value the next music file plays at (the album's when
     /// it has one), with a pre-amp and an adjustment for untagged files
     virtual void setReplayGain(bool /*preferAlbum*/, float /*preampDb*/, float /*untaggedDb*/) {}

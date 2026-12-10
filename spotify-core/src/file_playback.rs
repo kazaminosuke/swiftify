@@ -36,6 +36,7 @@ use swiftify_native_audio::{
     render::{PcmFrame, RenderQueue},
 };
 
+use crate::analysis::AnalysisTap;
 use crate::dsp::{DspProcessor, SharedDsp};
 use crate::silence::SilenceTrimmer;
 use crate::spectrum::{AnalysisWindow, RateConverter, SAMPLE_RATE, SharedSpectrum};
@@ -50,6 +51,8 @@ pub(crate) struct LocalPlayback {
     pub(crate) revision: u64,
     /// whether this song feeds the visualizers; off once it fades out
     pub(crate) analysed: Arc<AtomicBool>,
+    /// which song the waveform and tempo analysis is of
+    pub(crate) analysis_generation: u64,
 }
 
 /// One recording with a reopenable input for seeks and device recovery.
@@ -132,6 +135,8 @@ pub(crate) struct LocalTrackSource {
     taken_frames: u64,
     /// where the trimmer left frames out: after which queued frame, how many
     gaps: VecDeque<(u64, u64)>,
+    /// the waveform and tempo of a stream, followed as it decodes
+    analysis_tap: Option<AnalysisTap>,
 }
 
 impl LocalTrackSource {
@@ -146,6 +151,7 @@ impl LocalTrackSource {
         normalise: Arc<AtomicBool>,
         analysed: Arc<AtomicBool>,
         skip_silence: Arc<AtomicBool>,
+        analysis_tap: Option<AnalysisTap>,
     ) -> Self {
         Self {
             inner: UniformSourceIterator::new(decoder, 2, sample_rate),
@@ -171,6 +177,7 @@ impl LocalTrackSource {
             queued_frames: 0,
             taken_frames: 0,
             gaps: VecDeque::new(),
+            analysis_tap,
         }
     }
 
@@ -209,6 +216,9 @@ impl LocalTrackSource {
             block.truncate(block.len() / 2 * 2);
             if block.is_empty() {
                 self.drained = true;
+                if let Some(mut tap) = self.analysis_tap.take() {
+                    tap.finish(true);
+                }
                 // what the stretcher still holds
                 let outstanding = ((self.decoded_frames as f64 - self.shaped_media)
                     / self.block_tempo)
@@ -219,6 +229,12 @@ impl LocalTrackSource {
                 return;
             }
             self.decoded_frames += (block.len() / 2) as u64;
+            // the recording as it is, before gain, speed or the equalizer
+            if let Some(tap) = &mut self.analysis_tap
+                && !tap.push(&block)
+            {
+                self.analysis_tap = None;
+            }
             if self.normalise.load(Ordering::Relaxed) && (self.replay_gain - 1.0).abs() > 1e-4 {
                 for sample in &mut block {
                     *sample *= self.replay_gain;
@@ -311,7 +327,7 @@ mod tests {
         let opened = PlaybackMedia::File(path.to_owned()).open(MediaCancellation::default()).unwrap();
         let mut source = LocalTrackSource::new(
             opened.decoder, SharedSpectrum::new(), RATE, Duration::ZERO, SharedDsp::new(), 1.0,
-            Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(skip)),
+            Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(skip)), None,
         );
         let mut frames = Vec::new();
         let mut block = vec![PcmFrame::default(); 1_024];

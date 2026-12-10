@@ -244,6 +244,15 @@ Item {
                 NoteText {
                     text: qsTr("Silences over two seconds, before, inside and after a song, are cut to half a second at either side. Albums and playlists can choose otherwise in their playback profile.")
                 }
+                ConfigSwitch {
+                    objectName: "songAnalysisSwitch"
+                    text: qsTr("Waveform and tempo")
+                    checked: Settings.songAnalysis
+                    onToggledTo: (checked) => Settings.songAnalysis = checked
+                }
+                NoteText {
+                    text: qsTr("The immersive player shows the song's waveform above the progress line, and the sound panel its tempo. Files are read through as they start; YouTube Music songs fill in as they play and are kept once heard to the end.")
+                }
             }
 
             ContentSection {

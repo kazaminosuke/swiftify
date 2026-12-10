@@ -117,6 +117,9 @@ void RustCore::open()
     if (m_skipSilence) {
         swiftify_string_free(swiftify_core_set_skip_silence(m_core, true));
     }
+    if (m_analysis) {
+        swiftify_string_free(swiftify_core_set_analysis(m_core, true));
+    }
     swiftify_string_free(swiftify_core_set_replay_gain(m_core, m_replayGainPreferAlbum, m_replayGainPreampDb,
                                                        m_replayGainUntaggedDb));
     if (!m_cachePath.isEmpty()) {
@@ -378,6 +381,21 @@ void RustCore::setSkipSilence(bool enabled)
 {
     m_skipSilence = enabled;
     throwIfError(swiftify_core_set_skip_silence(m_core, enabled));
+}
+
+void RustCore::setAnalysis(bool enabled)
+{
+    m_analysis = enabled;
+    throwIfError(swiftify_core_set_analysis(m_core, enabled));
+}
+
+QString RustCore::analysisJson()
+{
+    char *json = swiftify_core_analysis(m_core);
+    if (!json) return {};
+    const QString out = QString::fromUtf8(json);
+    swiftify_string_free(json);
+    return out;
 }
 
 void RustCore::setReplayGain(bool preferAlbum, float preampDb, float untaggedDb)

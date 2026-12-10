@@ -39,6 +39,7 @@ Swiftify 本体のライセンスは GPL-3.0-or-later。再利用の方針は [A
 | アーティストを分散するシャッフル（アーティストごとに等間隔へ配置） | 2026-12-10 | Martin Fiedler「The art of shuffling music」（2009）の balanced shuffle の考え方。コードは独自 |
 | 履歴の一時停止（ローカル統計・YouTube Music の履歴・検索を同時に止める） | 2026-12-10 | Metrolist の `pauseListenHistory`・`pauseSearchHistory`、RiMusic、OuterTune（発想のみ。期限付きの停止、停止中に始まった曲の扱いは独自） |
 | 一覧の絞り込み構文（`artist:` などのキー、除外、引用符、長さの比較）と、かな・幅・アクセントを区別しない照合 | 2026-12-10 | Quod Libet の検索構文、Strawberry・Tauon の絞り込み（発想のみ。構文は簡略化し、かなの扱いは独自） |
+| 波形シークバーとテンポ推定（スペクトル流束の自己相関、120 BPM を中心とする対数正規の重み） | 2026-12-10 | librosa の `onset_strength`・`tempo`（ISC、考え方のみ）、Namida・SoundCloud 型の波形シークバー（表示の発想のみ）。コードは独自 |
 
 ## 参照プロジェクトのライセンス
 

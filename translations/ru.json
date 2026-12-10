@@ -976,5 +976,9 @@
   "Resume History": "Возобновить историю",
   "Add songs I play to my YouTube Music history": "Добавлять прослушанное в историю YouTube Music",
   "Pause History for an Hour": "Приостановить историю на час",
-  "Words in any order, kana and accents aside. artist:, album: or title: look in one place, -word leaves out, \"two words\" go together, time>3:00 by length.": "Слова в любом порядке, без учёта диакритики. artist:, album: или title: ищут в одном поле, -слово исключает, \"два слова\" ищутся вместе, time>3:00 — по длительности."
+  "Words in any order, kana and accents aside. artist:, album: or title: look in one place, -word leaves out, \"two words\" go together, time>3:00 by length.": "Слова в любом порядке, без учёта диакритики. artist:, album: или title: ищут в одном поле, -слово исключает, \"два слова\" ищутся вместе, time>3:00 — по длительности.",
+  "This song: %1 BPM, %2 at this speed": "Этот трек: %1 BPM, %2 на этой скорости",
+  "This song: %1 BPM": "Этот трек: %1 BPM",
+  "Waveform and tempo": "Форма волны и темп",
+  "The immersive player shows the song's waveform above the progress line, and the sound panel its tempo. Files are read through as they start; YouTube Music songs fill in as they play and are kept once heard to the end.": "Иммерсивный плеер показывает форму волны трека над полосой прогресса, а звуковая панель — его темп. Файлы анализируются целиком при запуске; треки YouTube Music заполняются по мере воспроизведения и сохраняются, когда дослушаны до конца."
 }

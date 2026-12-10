@@ -331,13 +331,71 @@ Item {
                 id: progress
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: Math.min(details.width, root.compactHorizontal ? details.width : Math.max(320, root.artworkSize + 80))
-                height: 18
+                height: seekLine.height + waveform.height
 
+                // the song's waveform over the line, filling in with what
+                // is heard; played, it takes the line's colour. a click seeks
+                Item {
+                    id: waveform
+                    objectName: "immersiveWaveform"
+                    readonly property bool shown: Settings.songAnalysis && Analysis.available && Player.hasSong
+                                                  && seek.durationMs > 0
+                    x: seek.x
+                    width: seek.width
+                    height: shown ? 44 : 0
+                    opacity: shown ? 1 : 0
+                    visible: opacity > 0
+
+                    Behavior on height {
+                        enabled: !Appearance.reduceMotion
+                        ElementMoveFast {}
+                    }
+                    Behavior on opacity {
+                        NumberAnimation { duration: Appearance.duration(200) }
+                    }
+
+                    WaveformView {
+                        id: waveformRest
+                        y: 4
+                        width: parent.width
+                        height: 32
+                        peaks: Analysis.peaks
+                        bucketMs: Analysis.bucketMs
+                        durationMs: seek.durationMs
+                        color: Qt.rgba(1, 1, 1, 0.22)
+                    }
+                    Item {
+                        y: waveformRest.y
+                        width: Math.round(parent.width * seek.fraction)
+                        height: waveformRest.height
+                        clip: true
+
+                        WaveformView {
+                            width: waveformRest.width
+                            height: waveformRest.height
+                            peaks: Analysis.peaks
+                            bucketMs: Analysis.bucketMs
+                            durationMs: seek.durationMs
+                            color: PlayerStyle.primary
+                        }
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: (mouse) => Player.seek(Math.round(Math.max(0, Math.min(1, mouse.x / width)) * seek.durationMs))
+                    }
+                }
+                Item {
+                    id: seekLine
+                    anchors.bottom: parent.bottom
+                    width: parent.width
+                    height: 18
+                }
 
                 Time {
                     id: elapsed
                     anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.verticalCenter: seekLine.verticalCenter
                     width: 42
                     horizontalAlignment: Text.AlignRight
                     text: Format.playbackTime(seek.displayPositionMs)
@@ -349,7 +407,7 @@ Item {
                     anchors.leftMargin: 12
                     anchors.right: remainingTime.left
                     anchors.rightMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.verticalCenter: seekLine.verticalCenter
                     height: 18
                     scheme: root.scheme
                     followsCrossfade: true
@@ -359,7 +417,7 @@ Item {
                 Time {
                     id: remainingTime
                     anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.verticalCenter: seekLine.verticalCenter
                     width: 48
                     text: "−" + Format.playbackTime(Math.max(seek.durationMs - seek.displayPositionMs, 0))
                 }

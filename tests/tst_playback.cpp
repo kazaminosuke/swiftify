@@ -34,6 +34,8 @@
 #include "playback/PlaybackProfiles.h"
 #include "playback/Shuffle.h"
 #include "stats/HistoryPause.h"
+#include "playback/SongAnalysis.h"
+#include "playback/WaveformItem.h"
 #include "system/dbus/Mpris.h"
 #include "system/dbus/SongNotifier.h"
 
@@ -2729,6 +2731,81 @@ private slots:
         rig.player.resume();
         QTest::qWait(40);
         QCOMPARE(historyRecorded.count(), 1);
+    }
+
+    // the waveform and tempo follow the song playing, not the one before;
+    // a YouTube Music song heard whole is kept and shows whole next time
+    void theWaveformFollowsTheSongAndIsKeptOnceWhole()
+    {
+        RadioRig rig;
+        const auto reply = [&rig](qint64 generation, const QByteArray &peaks, double bpm, bool complete) {
+            rig.core.analysisReply = QString::fromUtf8(QJsonDocument(QJsonObject {
+                {QStringLiteral("generation"), generation},
+                {QStringLiteral("bucketMs"), 50},
+                {QStringLiteral("peaks"), QString::fromLatin1(peaks.toBase64())},
+                {QStringLiteral("bpm"), bpm > 0 ? QJsonValue(bpm) : QJsonValue()},
+                {QStringLiteral("complete"), complete},
+            }).toJson(QJsonDocument::Compact));
+        };
+        // the song before, still in the core
+        reply(5, QByteArray(40, char(200)), 90, true);
+        SongAnalysis analysis(&rig.player, &rig.core, &rig.settings, rig.directory.filePath(QStringLiteral("waveforms")));
+        QVERIFY(rig.core.analysis);
+        Song song = youtubeSong(1);
+        song.durationMs = 10'000;
+        rig.player.play(song, {song});
+        analysis.poll();
+        QVERIFY(!analysis.isAvailable());
+
+        // the core begins this one: the first two seconds heard
+        QByteArray peaks(200, 0);
+        for (int at = 0; at < 40; ++at) peaks[at] = char(100 + at);
+        reply(6, peaks, 0, false);
+        analysis.poll();
+        QVERIFY(analysis.isAvailable());
+        QVERIFY(!analysis.isComplete());
+        QCOMPARE(analysis.bpm(), 0.0);
+        // a waveform that cannot be this song's is passed over
+        reply(7, QByteArray(400, char(9)), 0, false);
+        analysis.poll();
+        QCOMPARE(analysis.peaks(), peaks);
+
+        peaks.fill(char(180));
+        reply(6, peaks, 128.4, true);
+        analysis.poll();
+        QVERIFY(analysis.isComplete());
+        QCOMPARE(analysis.bpm(), 128.4);
+
+        // another song, then this one again: whole from the start
+        Song other = youtubeSong(2);
+        other.durationMs = 5'000;
+        rig.player.play(other, {other});
+        QVERIFY(!analysis.isAvailable());
+        rig.player.play(song, {song});
+        QVERIFY(analysis.isComplete());
+        QCOMPARE(analysis.peaks(), peaks);
+        QVERIFY(std::abs(analysis.bpm() - 128.4) < 0.01);
+
+        // turned off, nothing is shown and the core stops analysing
+        rig.settings.setSongAnalysis(false);
+        QVERIFY(!rig.core.analysis);
+        QVERIFY(!analysis.isAvailable());
+    }
+
+    void waveformBarsTakeTheLoudestStepUnderThem()
+    {
+        QByteArray peaks;
+        peaks.append(char(0)).append(char(0)).append(char(255)).append(char(1)).append(char(128)).append(char(0));
+        // three bars over six steps of 50 ms
+        const QList<double> bars = WaveformItem::bars(peaks, 50, 0, 3);
+        QCOMPARE(bars.size(), 3);
+        QCOMPARE(bars[0], -1.0);
+        QCOMPARE(bars[1], 1.0);
+        QVERIFY(std::abs(bars[2] - std::pow(127 / 254.0, 2)) < 1e-9);
+        // a song longer than what is known leaves the rest unheard
+        const QList<double> longer = WaveformItem::bars(peaks, 50, 600, 4);
+        QCOMPARE(longer.last(), -1.0);
+        QVERIFY(WaveformItem::bars({}, 50, 0, 3).isEmpty());
     }
 
     // nothing heard while history is paused, or with it turned off, goes

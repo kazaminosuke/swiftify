@@ -74,6 +74,8 @@ public:
     void setStreamQuality(int kbps) override;
     void setVolumeNormalization(bool enabled) override;
     void setSkipSilence(bool enabled) override;
+    void setAnalysis(bool enabled) override;
+    QString analysisJson() override;
     void setReplayGain(bool preferAlbum, float preampDb, float untaggedDb) override;
     void setAudioCache(const QString &path, qint64 limitBytes) override;
     void setPlaybackShaping(float tempo, float pitchSemitones, bool preservesPitch) override;
@@ -119,6 +121,7 @@ private:
     int m_streamKbps = 0;
     bool m_normalizeVolume = false;
     bool m_skipSilence = false;
+    bool m_analysis = false;
     bool m_replayGainPreferAlbum = false;
     float m_replayGainPreampDb = 0;
     float m_replayGainUntaggedDb = 0;

@@ -29,6 +29,7 @@
 #include "playback/PlaybackProfiles.h"
 #include "library/ArtistInfo.h"
 #include "stats/HistoryPause.h"
+#include "playback/SongAnalysis.h"
 #include "core/RustCore.h"
 #include "library/LibraryStore.h"
 #include "library/LocalLibrary.h"
@@ -406,6 +407,7 @@ int main(int argc, char *argv[])
     PlayHistory listeningHistory(PlayHistory::defaultPath());
     PlayTracker listeningTracker(&player, &listeningHistory);
     HistoryPause historyPause(&settings);
+    SongAnalysis songAnalysis(&player, &core, &settings, paths::cacheDirectory() + QStringLiteral("/waveforms"));
     // the Favourites shuffle leans on what was heard most, and lately
     player.setPlayCounts([&listeningHistory] { return listeningHistory.songPlays(); });
     StatsStore stats(&settings, &session, &network, &listeningHistory, &listeningTracker);

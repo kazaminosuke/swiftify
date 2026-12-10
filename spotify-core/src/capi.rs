@@ -906,6 +906,37 @@ fallible_call!(swiftify_core_set_skip_silence(enabled: bool) => |core| {
     core.set_skip_silence(enabled);
     Ok::<(), String>(())
 });
+fallible_call!(swiftify_core_set_analysis(enabled: bool) => |core| {
+    core.set_analysis(enabled);
+    Ok::<(), String>(())
+});
+
+/// the waveform and tempo of the song playing, as JSON: `generation` (which
+/// song), `bucketMs`, `peaks` (base64, a byte a bar: 0 not heard yet, else
+/// 1–255 from -48 dBFS to full scale), `bpm` (or null) and `complete`.
+/// returns a string to free, or null without a core.
+///
+/// # Safety
+/// `core` is null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_analysis(core: *const SwiftifyCore) -> *mut c_char {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    // SAFETY: forwarded from the caller.
+    let Some(handle) = (unsafe { handle(core) }) else {
+        return std::ptr::null_mut();
+    };
+    let snapshot = handle.core.analysis();
+    into_raw(
+        serde_json::json!({
+            "generation": snapshot.generation,
+            "bucketMs": crate::analysis::BUCKET_MS,
+            "peaks": STANDARD.encode(&snapshot.peaks),
+            "bpm": snapshot.bpm,
+            "complete": snapshot.complete,
+        })
+        .to_string(),
+    )
+}
 fallible_call!(swiftify_core_set_channel_mix(balance: f32, mono: bool, swap: bool, crossfeed: u32)
     => |core| core.set_channel_mix(balance, mono, swap, crossfeed.min(255) as u8));
 

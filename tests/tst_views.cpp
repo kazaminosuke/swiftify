@@ -523,6 +523,44 @@ private slots:
         QVERIFY(!rig.frame.isNull());
     }
 
+    void theImmersivePlayerShowsTheWaveform()
+    {
+        Rig rig;
+        rig.playSomething();
+        // the core knows the song's length once it plays
+        rig.core.duration = 200'000;
+        QTRY_COMPARE(rig.player.durationMs(), 200'000);
+        // 200 s of bars, quiet verses and loud choruses, the last minute not heard yet
+        QByteArray peaks(4000, 0);
+        for (int at = 0; at < 2800; ++at) {
+            peaks[at] = char(120 + int(100 * std::abs(std::sin(at / 400.0))) + (at % 7) * 4);
+        }
+        rig.core.analysisReply = QString::fromUtf8(QJsonDocument(QJsonObject {
+            {QStringLiteral("generation"), 1},
+            {QStringLiteral("bucketMs"), 50},
+            {QStringLiteral("peaks"), QString::fromLatin1(peaks.toBase64())},
+            {QStringLiteral("bpm"), 121.6},
+            {QStringLiteral("complete"), false},
+        }).toJson(QJsonDocument::Compact));
+        rig.songAnalysis.poll();
+        QVERIFY(rig.songAnalysis.isAvailable());
+        rig.settings.setImmersivePlayerPanel(QStringLiteral("artwork"));
+        const auto player = rig.show(QStringLiteral("ImmersivePlayer"));
+        QVERIFY(player);
+        auto *waveform = player->findChild<QQuickItem *>(QStringLiteral("immersiveWaveform"));
+        auto *seek = player->findChild<QQuickItem *>(QStringLiteral("immersiveSeek"));
+        QVERIFY(waveform && seek);
+        QTRY_COMPARE(waveform->height(), 44.0);
+        QVERIFY(waveform->isVisible());
+        QCOMPARE(waveform->width(), seek->width());
+        // it sits over the line, not on it
+        QVERIFY(waveform->mapToScene(QPointF(0, waveform->height())).y() <= seek->mapToScene(QPointF()).y() + 1);
+        if (qEnvironmentVariableIsSet("SWIFTIFY_DUMP_FRAME")) rig.render().save(qEnvironmentVariable("SWIFTIFY_DUMP_FRAME"));
+        // turned off, it goes
+        rig.settings.setSongAnalysis(false);
+        QTRY_VERIFY(!waveform->isVisible());
+    }
+
     void immersivePlayerFitsShortWindows_data()
     {
         QTest::addColumn<int>("windowControlsTopInset");

@@ -176,6 +176,10 @@ public:
     void setVolumeNormalization(bool) override {}
     void setSkipSilence(bool enabled) override { skipSilence = enabled; }
     bool skipSilence = false;
+    void setAnalysis(bool enabled) override { analysis = enabled; }
+    QString analysisJson() override { return analysisReply; }
+    bool analysis = false;
+    QString analysisReply;
     void setReplayGain(bool preferAlbum, float preampDb, float untaggedDb) override
     {
         log << QStringLiteral("replayGain %1 %2 %3").arg(preferAlbum ? u"album" : u"track").arg(preampDb).arg(untaggedDb);

@@ -45,6 +45,7 @@ use tokio::sync::watch;
 #[cfg(feature = "spotify")]
 use tokio::time::timeout;
 
+mod analysis;
 #[cfg(feature = "spotify")]
 mod artist;
 mod dsp;
@@ -269,6 +270,7 @@ pub struct SpotifyCore {
     volume_normalization: Arc<AtomicBool>,
     /// shortens long silences in files and YouTube Music songs
     skip_silence: Arc<AtomicBool>,
+    analysis: analysis::SharedAnalysis,
     /// which replaygain value files play at, and the pre-amp and untagged adjustment
     replay_gain_policy: Mutex<local::ReplayGainPolicy>,
     /// shared with every sink this core builds, streaming and files alike.
@@ -309,6 +311,7 @@ impl SpotifyCore {
             local_playback_active: Arc::new(AtomicBool::new(false)),
             volume_normalization: Arc::new(AtomicBool::new(false)),
             skip_silence: Arc::new(AtomicBool::new(false)),
+            analysis: analysis::SharedAnalysis::default(),
             replay_gain_policy: Mutex::new(local::ReplayGainPolicy::default()),
             output_health: OutputHealth::new(),
             live_analysis: Mutex::new(live_input::LiveAnalysis::new()),
@@ -1159,6 +1162,17 @@ impl SpotifyCore {
         Ok(())
     }
 
+    /// whether songs are analysed for their waveform and tempo, from the
+    /// next song on
+    pub fn set_analysis(&self, enabled: bool) {
+        self.analysis.set_enabled(enabled);
+    }
+
+    /// the waveform and tempo of the song playing, as far as known
+    pub(crate) fn analysis(&self) -> analysis::AnalysisSnapshot {
+        self.analysis.snapshot()
+    }
+
     /// silences over two seconds, before, inside and after a song, are cut
     /// to half a second at either side. takes effect at once
     pub fn set_skip_silence(&self, enabled: bool) {
@@ -1316,9 +1330,18 @@ impl SpotifyCore {
         let sink = self.resolve_live_sink()?;
         let fade = self.crossfade_length(fade);
         let analysed = Arc::new(AtomicBool::new(true));
+        // a file is read through on its own; a stream is followed as it plays
+        let analysis_generation = self.analysis.begin(duration_ms);
+        let tap = (self.analysis.is_enabled() && !media.is_local())
+            .then(|| self.analysis.tap(analysis_generation, sink.rate(), Duration::ZERO));
         let source = self.prepare_local(
-            &sink, opened, Duration::ZERO, replay_gain, media.is_local(), Arc::clone(&analysed),
+            &sink, opened, Duration::ZERO, replay_gain, media.is_local(), Arc::clone(&analysed), tap,
         )?;
+        if self.analysis.is_enabled()
+            && let PlaybackMedia::File(path) = &media
+        {
+            self.analysis.analyse_file(analysis_generation, path.clone());
+        }
         if !self.is_latest_request(ticket) {
             return Err(SUPERSEDED.to_owned());
         }
@@ -1349,6 +1372,7 @@ impl SpotifyCore {
                 replay_gain,
                 revision: self.next_clock_revision(),
                 analysed,
+                analysis_generation,
             });
             match (fade, outgoing) {
                 (Some(length), Some(outgoing)) => {
@@ -1377,11 +1401,12 @@ impl SpotifyCore {
         replay_gain: f32,
         local: bool,
         analysed: Arc<AtomicBool>,
+        analysis_tap: Option<analysis::AnalysisTap>,
     ) -> Result<output::OutputSource, String> {
         let rate = sink.rate();
         let mut source = file_playback::LocalTrackSource::new(
             opened.decoder, self.spectrum.clone(), rate, offset, self.dsp.clone(), replay_gain,
-            Arc::clone(&self.volume_normalization), analysed, Arc::clone(&self.skip_silence),
+            Arc::clone(&self.volume_normalization), analysed, Arc::clone(&self.skip_silence), analysis_tap,
         );
         sink.prepare_media(
             offset, rate as usize / if local { 16 } else { 2 },
@@ -1711,8 +1736,10 @@ impl SpotifyCore {
             return Err(SUPERSEDED.to_owned());
         }
         let sink = self.resolve_live_sink()?;
+        let tap = (self.analysis.is_enabled() && !local)
+            .then(|| self.analysis.tap(playback.analysis_generation, sink.rate(), offset));
         let source = self.prepare_local(
-            &sink, opened, offset, playback.replay_gain, local, Arc::clone(&playback.analysed),
+            &sink, opened, offset, playback.replay_gain, local, Arc::clone(&playback.analysed), tap,
         )?;
         let mut state = self.lock_state()?;
         if !self.current_seek(ticket) || state.local_playback.as_ref()
