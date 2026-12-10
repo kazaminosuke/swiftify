@@ -40,8 +40,15 @@ T.AbstractButton {
     property bool rippleEnabled: true
     property bool pointingHandCursor: true
     property alias backgroundItem: backgroundRectangle
+    /// the ripple's rounding, where the background's corners are not all alike
+    property alias rippleTopRadius: ripple.topRadius
+    property alias rippleBottomRadius: ripple.bottomRadius
     /// shown on hover; created only while it is
     property string tooltip
+    /// pressed, the button has said what it does; its tooltip would only lie
+    /// over the menu or panel it opened
+    property bool tooltipSpent: false
+    onHoveredChanged: if (!hovered) tooltipSpent = false
     /// a press squishes the button and the release springs it back. wide
     /// rows barely move; a small button gives a proper squash.
     property bool bounce: true
@@ -51,6 +58,8 @@ T.AbstractButton {
 
     hoverEnabled: true
     focusPolicy: Qt.TabFocus
+    // an icon alone is read out by what its tooltip says
+    Accessible.name: text.length > 0 ? text : tooltip
     opacity: enabled ? 1 : 0.38
     scale: bounce && down ? 1 - Math.min(0.1, 5 / Math.max(width, 1)) : 1
 
@@ -93,6 +102,7 @@ T.AbstractButton {
     }
 
     onPressed: {
+        tooltipSpent = true
         if (rippleEnabled) {
             ripple.start(pressX - leftInset, pressY - topInset)
         }
@@ -103,7 +113,7 @@ T.AbstractButton {
     // as big as the button, so the tooltip places itself by the button
     Loader {
         anchors.fill: parent
-        active: root.tooltip.length > 0 && root.hovered
+        active: root.tooltip.length > 0 && root.hovered && !root.tooltipSpent
         sourceComponent: StyledToolTip {
             visible: true
             text: root.tooltip

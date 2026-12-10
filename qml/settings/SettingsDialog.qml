@@ -22,24 +22,39 @@ import QtQuick.Controls.Basic
 import QtQuick.Templates as T
 import Swiftify
 
-// settings, as a sheet over the window rather than a window of its own, laid
-// out like end4's settings app: a navigation rail on the left, and the chosen
-// page of settings beside it. escape, a click outside, or its close button
-// put it away.
+// settings, as a sheet over the window rather than a window of its own: the
+// pages down the left, the chosen one beside them, and a search through them
+// all. in a narrow window the pages shrink to their symbols. escape, a click
+// outside, or the close button put it away.
 T.Popup {
     id: root
 
-    property int page: 0
-    readonly property list<string> titles: [qsTr("Visualizer"), qsTr("Background"), qsTr("Playback"), qsTr("Files"), qsTr("Appearance"), qsTr("Performance"),
-                                            qsTr("Account"), qsTr("About")]
-    readonly property list<string> symbols: ["graphic_eq", "wallpaper", "play_circle", "folder", "palette", "speed",
-                                             "account_circle", "info"]
-    readonly property list<string> shapes: ["sunny", "flower", "cookie9", "softBoom", "clover4", "gem", "cookie12", "heart"]
+    property string page: UiState.settingsPage
+    readonly property bool narrow: width < 700
+    readonly property string query: search.text.trim()
+    property var results: []
+
+    /// a page, and a row on it, pointed out
+    function reveal(name: string, row: Item) {
+        page = name
+        search.text = ""
+        Qt.callLater(() => {
+            if (!row || !row.visible) {
+                return
+            }
+            const top = row.mapToItem(pages, 0, 0).y
+            scroller.contentY = Math.max(0, Math.min(scroller.contentHeight - scroller.height, top - scroller.height * 0.3))
+            const found = row as SettingRow
+            if (found) {
+                found.flash()
+            }
+        })
+    }
 
     parent: T.Overlay.overlay
     anchors.centerIn: parent
-    width: Math.min(860, parent ? parent.width - 48 : 860)
-    height: Math.min(640, parent ? parent.height - 48 : 640)
+    width: Math.min(960, parent ? parent.width - 48 : 960)
+    height: Math.min(720, parent ? parent.height - 48 : 720)
     modal: true
     focus: true
     closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside
@@ -47,6 +62,16 @@ T.Popup {
     // drawn in the window: no window, render thread or buffers of its own
     popupType: T.Popup.Item
 
+    onPageChanged: UiState.settingsPage = page
+    onQueryChanged: {
+        results = pages.find(query)
+        scroller.contentY = 0
+    }
+
+    Connections {
+        target: UiState
+        function onPanelRequested(panel: string) { root.close() }
+    }
 
     enter: Transition {
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Appearance.duration(150) }
@@ -62,7 +87,7 @@ T.Popup {
     }
 
     background: Rectangle {
-        radius: Appearance.rounding.large + 8
+        radius: Appearance.rounding.veryLarge
         color: Appearance.colors.layer0
         border.width: 1
         border.color: Appearance.colors.layer0Border
@@ -75,15 +100,21 @@ T.Popup {
             enabled: root.opened
             onActivated: root.close()
         }
+        Shortcut {
+            sequences: [StandardKey.Find]
+            enabled: root.opened
+            onActivated: search.focusField()
+        }
 
-        // a short window can't fit every destination, so the rail scrolls
+        // a short window can't fit every page, so the list scrolls
         Flickable {
             id: railScroller
             objectName: "settingsRail"
-            x: 12
-            width: 104
-            height: parent.height
-            contentHeight: rail.implicitHeight + 32
+            x: 16
+            y: 16
+            width: root.narrow ? 56 : 216
+            height: parent.height - 32
+            contentHeight: rail.implicitHeight
             boundsBehavior: Flickable.StopAtBounds
             interactive: contentHeight > height
             clip: true
@@ -92,143 +123,167 @@ T.Popup {
 
             Column {
                 id: rail
-                y: 16
                 width: railScroller.width
                 spacing: 4
 
+                TitleText {
+                    width: parent.width
+                    height: 44
+                    visible: !root.narrow
+                    leftPadding: 16
+                    text: qsTr("Settings")
+                    level: "title"
+                }
+
                 Repeater {
-                    model: root.titles.length
+                    model: pages.pages
 
-                    delegate: RippleButton {
-                        id: destination
+                    delegate: NavigationItem {
+                        required property var modelData
 
-                        required property int index
-                        readonly property bool selected: root.page === index
-
-                        visible: destination.index !== 6 || Session.enabled || Library.youtubeMusic
+                        objectName: "settingsPage_" + modelData.name
                         width: rail.width
-                        implicitHeight: 64
-                        padding: 0
-                        colBackground: "transparent"
-                        colBackgroundHover: "transparent"
-                        rippleEnabled: false
-                        onClicked: root.page = index
-
-                        contentItem: Column {
-                            spacing: 4
-
-                            // the selection is a pill behind the icon, which grows in
-                            Rectangle {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                width: 56
-                                height: 32
-                                radius: height / 2
-                                color: Qt.alpha(Appearance.colors.layer1Hover, !destination.selected && destination.hovered ? 1 : 0)
-
-                                Behavior on color {
-                                    ElementMoveFastColor {}
-                                }
-
-                                MaterialSymbol {
-                                    anchors.centerIn: parent
-                                    Reveal.shown: !destination.selected
-                                    text: root.symbols[destination.index]
-                                    iconSize: 22
-                                    color: Appearance.colors.onSurfaceVariant
-                                }
-                                ShapeIcon {
-                                    anchors.centerIn: parent
-                                    Reveal.shown: destination.selected
-                                    Reveal.overshoot: 2.4
-                                    size: 38
-                                    iconSize: 20
-                                    shape: root.shapes[destination.index]
-                                    symbol: root.symbols[destination.index]
-                                    hovered: destination.hovered
-                                }
-                            }
-                            StyledText {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                width: rail.width
-                                horizontalAlignment: Text.AlignHCenter
-                                elide: Text.ElideRight
-                                text: root.titles[destination.index]
-                                font.pixelSize: Appearance.fontSize.smaller
-                                font.weight: destination.selected ? Font.DemiBold : Font.Normal
-                                color: destination.selected ? Appearance.colors.onSurface : Appearance.colors.onSurfaceVariant
-                            }
+                        implicitHeight: 48
+                        compact: root.narrow
+                        text: modelData.title
+                        symbol: modelData.symbol
+                        iconShape: modelData.shape
+                        selected: root.query.length === 0 && root.page === modelData.name
+                        onClicked: {
+                            search.text = ""
+                            root.page = modelData.name
                         }
                     }
                 }
             }
         }
 
-        Rectangle {
+        // what page this is, and the search through all of them
+        Item {
+            id: header
             anchors.left: railScroller.right
-            anchors.leftMargin: 12
+            anchors.leftMargin: 24
             anchors.right: parent.right
-            anchors.rightMargin: 8
-            anchors.top: parent.top
-            anchors.topMargin: 8
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 8
-            radius: Appearance.rounding.large
-            color: Appearance.colors.layer1
+            anchors.rightMargin: 16
+            y: 16
+            height: 44
 
-            // each page's own scatter of faint shapes, kept inside the card
-            // and its rounding
-            Stickers {
-                anchors.fill: parent
-                anchors.margins: 6
-                key: root.titles[root.page]
-                count: 4
-                minimumSize: 90
-                maximumSize: 220
-                clipRadius: Appearance.rounding.large - 6
+            TitleText {
+                anchors.left: parent.left
+                anchors.right: search.left
+                anchors.rightMargin: 12
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.query.length > 0 ? qsTr("Search Results") : pages.current.title
+                elide: Text.ElideRight
             }
-
-            Flickable {
-                id: scroller
-                anchors.fill: parent
-                anchors.margins: 20
-                contentHeight: pages.implicitHeight
-                boundsBehavior: Flickable.StopAtBounds
-                clip: true
-
-                SettingsPages {
-                    id: pages
-                    width: scroller.width
-                    page: root.page
-
-                    // a page arrives from a little below, as end4's pages do
-                    onPageChanged: {
-                        scroller.contentY = 0
-                        if (!Appearance.performanceMode) {
-                            arrive.restart()
-                        }
-                    }
-
-                    ParallelAnimation {
-                        id: arrive
-                        NumberAnimation { target: pages; property: "opacity"; from: 0; to: 1; duration: 220; easing.type: Easing.OutCubic }
-                        NumberAnimation { target: pages; property: "y"; from: 16; to: 0; duration: Appearance.motion(380); easing.type: Easing.BezierSpline; easing.bezierCurve: Appearance.curves.emphasizedDecel }
+            SearchField {
+                id: search
+                objectName: "settingsSearch"
+                anchors.right: close.left
+                anchors.rightMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(260, header.width * 0.5)
+                placeholder: qsTr("Search settings")
+                onAccepted: {
+                    if (root.results.length > 0) {
+                        root.reveal(root.results[0].page, root.results[0].item)
                     }
                 }
-
-                ScrollBar.vertical: StyledScrollBar {}
+            }
+            IconButton {
+                id: close
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                symbol: "close"
+                tooltip: qsTr("Close")
+                onClicked: root.close()
             }
         }
 
-        ToolbarButton {
-            anchors.top: parent.top
-            anchors.topMargin: 18
+        Flickable {
+            id: scroller
+            objectName: "settingsScroller"
+            anchors.left: header.left
             anchors.right: parent.right
-            anchors.rightMargin: 18
-            z: 2
-            shape: "cookie6"
-            symbol: "close"
-            onClicked: root.close()
-            tooltip: qsTr("Close")
+            anchors.top: header.bottom
+            anchors.topMargin: 12
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 1
+            contentHeight: (root.query.length > 0 ? found.implicitHeight : pages.implicitHeight) + 32
+            boundsBehavior: Flickable.StopAtBounds
+            clip: true
+
+            ScrollBar.vertical: StyledScrollBar {}
+
+            SettingsPages {
+                id: pages
+                width: scroller.width - 24
+                visible: root.query.length === 0
+                page: root.page
+
+                // a page arrives from a little below, as end4's pages do
+                onPageChanged: {
+                    scroller.contentY = 0
+                    if (!Appearance.performanceMode) {
+                        arrive.restart()
+                    }
+                }
+
+                ParallelAnimation {
+                    id: arrive
+                    NumberAnimation { target: pages; property: "opacity"; from: 0; to: 1; duration: 220; easing.type: Easing.OutCubic }
+                    NumberAnimation { target: pages; property: "y"; from: 16; to: 0; duration: Appearance.motion(380); easing.type: Easing.BezierSpline; easing.bezierCurve: Appearance.curves.emphasizedDecel }
+                }
+            }
+
+            Column {
+                id: found
+                objectName: "settingsResults"
+                width: scroller.width - 24
+                visible: root.query.length > 0
+                spacing: 8
+
+                SettingsGroup {
+                    width: parent.width
+
+                    Repeater {
+                        model: root.results
+
+                        delegate: SettingRow {
+                            required property var modelData
+
+                            text: modelData.title
+                            note: modelData.place
+                            symbol: modelData.symbol
+                            interactive: true
+                            onClicked: root.reveal(modelData.page, modelData.item)
+                        }
+                    }
+                }
+                StyledText {
+                    width: parent.width
+                    visible: root.results.length === 0
+                    topPadding: 32
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    text: qsTr("No settings match “%1”.").arg(root.query)
+                    color: Appearance.colors.onSurfaceVariant
+                }
+            }
+        }
+
+        // the page slides under the header and the sheet's foot
+        Rectangle {
+            anchors.left: scroller.left
+            anchors.right: scroller.right
+            anchors.rightMargin: 16
+            anchors.top: scroller.top
+            height: 16
+            visible: scroller.contentY > 0
+            gradient: Gradient {
+                GradientStop { position: 0; color: Appearance.colors.layer0 }
+                GradientStop { position: 1; color: Qt.alpha(Appearance.colors.layer0, 0) }
+            }
         }
     }
 }

@@ -39,6 +39,8 @@ T.AbstractButton {
     property bool keepsShape: false
     property alias trailing: trailingSlot.data
     property int indent: 0
+    /// its symbol alone, in the middle
+    property bool compact: false
 
     implicitHeight: 40
     hoverEnabled: true
@@ -108,8 +110,8 @@ T.AbstractButton {
     contentItem: Item {
         Row {
             anchors.left: parent.left
-            anchors.leftMargin: 16 + root.indent
-            anchors.right: trailingSlot.left
+            anchors.leftMargin: root.compact ? (root.width - 24) / 2 : 16 + root.indent
+            anchors.right: root.compact ? undefined : trailingSlot.left
             anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
             spacing: 12
@@ -156,6 +158,7 @@ T.AbstractButton {
             StyledText {
                 anchors.verticalCenter: parent.verticalCenter
                 width: parent.width - 36
+                visible: !root.compact
                 text: root.text
                 elide: Text.ElideRight
                 font.pixelSize: Appearance.fontSize.small
@@ -175,5 +178,14 @@ T.AbstractButton {
 
     HoverHandler {
         cursorShape: Qt.PointingHandCursor
+    }
+
+    Loader {
+        anchors.fill: parent
+        active: root.compact && root.hovered
+        sourceComponent: StyledToolTip {
+            visible: true
+            text: root.text
+        }
     }
 }

@@ -28,8 +28,8 @@ layout(std140, binding = 0) uniform buf {
     float qt_Opacity;
     vec2 itemSize;
     vec2 center;
+    vec2 cornerRadii;
     float radius;
-    float cornerRadius;
     vec4 color;
 };
 
@@ -42,7 +42,7 @@ float roundedBox(vec2 point, vec2 halfSize, float corner)
 void main()
 {
     vec2 point = qt_TexCoord0 * itemSize;
-    float corner = min(cornerRadius, 0.5 * min(itemSize.x, itemSize.y));
+    float corner = min(point.y < 0.5 * itemSize.y ? cornerRadii.x : cornerRadii.y, 0.5 * min(itemSize.x, itemSize.y));
     float inside = clamp(0.5 - roundedBox(point - 0.5 * itemSize, 0.5 * itemSize, corner), 0.0, 1.0);
     // solid through 60% of the radius, then a soft edge, like end4's gradient ripple.
     float distanceFromCenter = length(point - center);

@@ -293,14 +293,14 @@ private slots:
         connect(&translations, &Translations::languageChanged, &rig.engine, &QQmlEngine::retranslate);
         const auto pages = rig.show(QStringLiteral("SettingsPages"));
         QVERIFY(pages);
-        pages->setProperty("page", 4);
+        pages->setProperty("page", QStringLiteral("appearance"));
         auto *selection = pages->findChild<QObject *>(QStringLiteral("languageSelection"));
         QVERIFY(selection);
         QCOMPARE(selection->property("text").toString(), QStringLiteral("Interface language"));
         QVERIFY(QMetaObject::invokeMethod(selection, "activated", Q_ARG(int, 2)));
         QCOMPARE(rig.settings.language(), QStringLiteral("ru"));
         QCOMPARE(selection->property("text").toString(), QStringLiteral("Язык интерфейса"));
-        for (int page = 0; page < 8; ++page) {
+        for (const QString &page : settingsPages()) {
             pages->setProperty("page", page);
             Rig::settle();
             QVERIFY(!rig.render().isNull());
@@ -321,13 +321,13 @@ private slots:
         connect(&translations, &Translations::languageChanged, &rig.engine, &QQmlEngine::retranslate);
         const auto pages = rig.show(QStringLiteral("SettingsPages"));
         QVERIFY(pages);
-        pages->setProperty("page", 4);
+        pages->setProperty("page", QStringLiteral("appearance"));
         auto *selection = pages->findChild<QObject *>(QStringLiteral("languageSelection"));
         QVERIFY(selection);
         QVERIFY(QMetaObject::invokeMethod(selection, "activated", Q_ARG(int, 3)));
         QCOMPARE(rig.settings.language(), QStringLiteral("de"));
         QCOMPARE(selection->property("text").toString(), QStringLiteral("Sprache der Oberfläche"));
-        for (int page = 0; page < 8; ++page) {
+        for (const QString &page : settingsPages()) {
             pages->setProperty("page", page);
             Rig::settle();
             QVERIFY(!rig.render().isNull());
@@ -345,7 +345,7 @@ private slots:
         connect(&translations, &Translations::languageChanged, &rig.engine, &QQmlEngine::retranslate);
         const auto pages = rig.show(QStringLiteral("SettingsPages"));
         QVERIFY(pages);
-        pages->setProperty("page", 4);
+        pages->setProperty("page", QStringLiteral("appearance"));
         pages->setWidth(302);
 
         auto *selection = pages->findChild<QQuickItem *>(QStringLiteral("languageSelection"));
@@ -356,7 +356,7 @@ private slots:
         Rig::settle();
         QVERIFY(!rig.render().isNull());
 
-        auto *title = selection->findChild<QQuickItem *>(QStringLiteral("selectionLabel"));
+        auto *title = selection->findChild<QQuickItem *>(QStringLiteral("settingLabel"));
         QVERIFY(title);
         QVERIFY(title->property("contentWidth").toReal() <= title->width() + 1);
         QList<QQuickItem *> labels;
@@ -388,7 +388,7 @@ private slots:
         connect(&translations, &Translations::languageChanged, &rig.engine, &QQmlEngine::retranslate);
         const auto pages = rig.show(QStringLiteral("SettingsPages"));
         QVERIFY(pages);
-        pages->setProperty("page", 4);
+        pages->setProperty("page", QStringLiteral("appearance"));
         Rig::settle();
 
         Translations::setLanguageEnabled(QStringLiteral("de"), false);
@@ -422,7 +422,7 @@ private slots:
         connect(&translations, &Translations::languageChanged, &rig.engine, &QQmlEngine::retranslate);
         const auto pages = rig.show(QStringLiteral("SettingsPages"));
         QVERIFY(pages);
-        pages->setProperty("page", 4);
+        pages->setProperty("page", QStringLiteral("appearance"));
         Rig::settle();
 
         Translations::setLanguageEnabled(QStringLiteral("ru"), false);
@@ -847,8 +847,8 @@ private slots:
         rig.render();
         // About, the last destination, sits just above the rail's bottom edge
         QTest::mouseClick(rig.window.get(), Qt::LeftButton, Qt::NoModifier,
-                          rail->mapToScene(QPointF(rail->width() / 2, rail->height() - 48)).toPoint());
-        QTRY_COMPARE(dialog->property("page").toInt(), 7);
+                          rail->mapToScene(QPointF(rail->width() / 2, rail->height() - 24)).toPoint());
+        QTRY_COMPARE(dialog->property("page").toString(), QStringLiteral("about"));
     }
 
     void longSongTitlesScrollInImmersivePlayer()
@@ -1290,6 +1290,13 @@ private slots:
         QCOMPARE(focusItem->property("text").toString(), QStringLiteral("Save"));
     }
 
+    static QStringList settingsPages()
+    {
+        return {QStringLiteral("account"), QStringLiteral("playback"), QStringLiteral("sound"), QStringLiteral("lyrics"),
+                QStringLiteral("player"), QStringLiteral("appearance"), QStringLiteral("library"),
+                QStringLiteral("privacy"), QStringLiteral("about")};
+    }
+
     void everySettingsPageDraws_data()
     {
         QTest::addColumn<bool>("spotifyEnabled");
@@ -1306,20 +1313,15 @@ private slots:
         QCOMPARE(rig.session.isEnabled(), spotifyEnabled);
         const auto pages = rig.show(QStringLiteral("SettingsPages"));
         QVERIFY(pages);
-        // visualizer to performance, account, about
-        for (int page = 0; page < 8; ++page) {
+        for (const QString &page : settingsPages()) {
             pages->setProperty("page", page);
             Rig::settle();
             rig.render();
-            if (page == 6 && !spotifyEnabled) {
-                QCOMPARE(pages->implicitHeight(), 0.0);
-            } else {
-                QVERIFY2(pages->implicitHeight() > 100, qPrintable(QString::number(page)));
-            }
+            QVERIFY2(pages->implicitHeight() > 60, qPrintable(page));
         }
 
         // the account's page holds what the sidebar's card did
-        pages->setProperty("page", 6);
+        pages->setProperty("page", QStringLiteral("account"));
         Rig::settle();
         const std::function<QQuickItem *(QQuickItem *, const QString &)> shown = [&](QQuickItem *item,
                                                                                    const QString &text) -> QQuickItem * {
@@ -3535,16 +3537,16 @@ private slots:
         QCOMPARE(window->minimumHeight(), 410);
         window->setWidth(1000);
         QTRY_COMPARE(window->width(), 1000);
-        QTRY_VERIFY(window->property("lyricsPanelFits").toBool());
-        QTRY_VERIFY(window->property("queuePanelFits").toBool());
+        QTRY_VERIFY(window->property("sidePanelFits").toBool());
         rig.player.setShowingQueue(true);
         QVERIFY(rig.player.isShowingQueue());
-        // At this width the fixed queue needs more room than the resizable lyrics.
+        // every panel needs as much room as the others
         window->setWidth(980);
         QTRY_COMPARE(window->width(), 980);
-        QTRY_VERIFY(!rig.player.isShowingQueue());
+        QVERIFY(rig.player.isShowingQueue());
         rig.player.setShowingLyrics(true);
         QVERIFY(rig.player.isShowingLyrics());
+        QVERIFY(!rig.player.isShowingQueue());
         window->setWidth(526);
         QTRY_COMPARE(window->width(), 526);
         QTRY_VERIFY(!rig.player.isShowingLyrics());
@@ -3552,8 +3554,7 @@ private slots:
         QTRY_VERIFY(!rig.player.isShowingQueue());
         window->setWidth(1000);
         QTRY_COMPARE(window->width(), 1000);
-        QTRY_VERIFY(window->property("lyricsPanelFits").toBool());
-        QTRY_VERIFY(window->property("queuePanelFits").toBool());
+        QTRY_VERIFY(window->property("sidePanelFits").toBool());
         QVERIFY(!rig.player.isShowingLyrics());
         QVERIFY(!rig.player.isShowingQueue());
     }
@@ -3671,7 +3672,7 @@ private slots:
         }
     }
 
-    void lyricsDividerResizesOnlyTheSideLyricsPanel()
+    void theDividerResizesTheSidePanel()
     {
         Rig rig;
         rig.settings.setPerformanceMode(true);
@@ -3723,9 +3724,13 @@ private slots:
 
         window->setWidth(1400);
         QTRY_COMPARE(inspector->width(), 540.0);
-        rig.player.setShowingQueue(true);
-        QCOMPARE(inspector->width(), 320.0);
-        QVERIFY(!divider->isVisible());
+        // one width for every panel, so that changing tabs moves nothing
+        for (const QString &panel : {QStringLiteral("queue"), QStringLiteral("sound"), QStringLiteral("sleep")}) {
+            rig.player.setSidePanel(panel);
+            Rig::settle();
+            QCOMPARE(inspector->width(), 540.0);
+            QVERIFY(divider->isVisible());
+        }
 
         rig.player.setShowingLyrics(true);
         window->setWidth(800);
@@ -3830,7 +3835,7 @@ private slots:
         QQmlComponent settingsComponent(&rig.engine, QUrl(QStringLiteral("qrc:/qt/qml/Swiftify/qml/settings/SettingsPages.qml")));
         std::unique_ptr<QObject> settingsObject(settingsComponent.create());
         QVERIFY2(settingsObject, qPrintable(settingsComponent.errorString()));
-        settingsObject->setProperty("page", 4);
+        settingsObject->setProperty("page", QStringLiteral("appearance"));
         Rig::settle();
         auto *switchItem = settingsObject->findChild<QQuickItem *>(QStringLiteral("windowControlsOnRightSwitch"));
         QVERIFY(switchItem);
@@ -4158,17 +4163,57 @@ private slots:
         if (qEnvironmentVariableIsSet("SWIFTIFY_DUMP_FRAME")) rig.render().save(qEnvironmentVariable("SWIFTIFY_DUMP_FRAME"));
     }
 
+    /// the settings' search finds a setting by its name, what it does or the
+    /// page it is on, whichever kana it is typed in, and goes to it
+    void theSettingsAreSearched()
+    {
+        Rig rig;
+        QQmlComponent component(&rig.engine);
+        component.setData("import QtQuick\nimport Swiftify\nItem { id: host; width: 1280; height: 780\n"
+                          "    property alias dialog: settings\n"
+                          "    SettingsDialog { id: settings; parent: host } }",
+                          QUrl());
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        qobject_cast<QQuickItem *>(object.get())->setParentItem(rig.window->contentItem());
+        auto *dialog = object->property("dialog").value<QObject *>();
+        QVERIFY(dialog);
+        QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        auto *search = object->findChild<QQuickItem *>(QStringLiteral("settingsSearch"));
+        QVERIFY(search);
+        const auto results = [&](const QString &query) {
+            search->setProperty("text", query);
+            Rig::settle();
+            QStringList titles;
+            for (const QVariant &found : dialog->property("results").toList()) {
+                titles << found.toMap().value(QStringLiteral("title")).toString();
+            }
+            return titles;
+        };
+        QCOMPARE(results(QStringLiteral("NORMALIZE volume")).value(0), QStringLiteral("Normalize volume"));
+        QVERIFY(results(QStringLiteral("no such setting")).isEmpty());
+        // what is put away with the switch above it is not offered
+        rig.settings.setCrossfadeEnabled(false);
+        QVERIFY(!results(QStringLiteral("crossfade duration")).contains(QStringLiteral("Crossfade duration")));
+        rig.settings.setCrossfadeEnabled(true);
+        Rig::settle();
+        QCOMPARE(results(QStringLiteral("duration crossfade")).value(0), QStringLiteral("Crossfade duration"));
+        rig.render();
+        QVERIFY(QMetaObject::invokeMethod(search, "accepted"));
+        Rig::settle();
+        QCOMPARE(dialog->property("page").toString(), QStringLiteral("playback"));
+        QVERIFY(search->property("text").toString().isEmpty());
+    }
+
     void historyIsPausedFromTheSettings()
     {
         Rig rig;
         const auto pages = rig.show(QStringLiteral("SettingsPages"));
         QVERIFY(pages);
-        QQuickItem *state = nullptr;
-        for (int page = 0; page < 8 && !(state && state->isVisible()); ++page) {
-            pages->setProperty("page", page);
-            Rig::settle();
-            state = pages->findChild<QQuickItem *>(QStringLiteral("historyPauseState"));
-        }
+        pages->setProperty("page", QStringLiteral("privacy"));
+        Rig::settle();
+        auto *state = pages->findChild<QQuickItem *>(QStringLiteral("historyPauseState"));
         QVERIFY(state && state->isVisible());
         auto *hour = pages->findChild<QQuickItem *>(QStringLiteral("pauseHistoryHourButton"));
         auto *resume = pages->findChild<QQuickItem *>(QStringLiteral("resumeHistoryButton"));
@@ -4181,7 +4226,7 @@ private slots:
         QVERIFY(!hour->isVisible());
         QVERIFY(resume->isVisible());
         const QString until = QLocale().toString(rig.historyPause.until().time(), QLocale::ShortFormat);
-        QVERIFY2(state->property("text").toString().contains(until), qPrintable(state->property("text").toString()));
+        QVERIFY2(state->property("note").toString().contains(until), qPrintable(state->property("note").toString()));
         rig.render();
         if (qEnvironmentVariableIsSet("SWIFTIFY_DUMP_FRAME")) {
             // the page is taller than the window: lift it to the section

@@ -16,18 +16,17 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-pragma ComponentBehavior: Bound
 import QtQuick
 import Swiftify
 
 // the small print under a group of settings.
 StyledText {
     width: parent ? parent.width : 0
-    leftPadding: 12
-    rightPadding: 12
-    topPadding: 4
-    bottomPadding: 8
+    leftPadding: 16
+    rightPadding: 16
+    topPadding: 6
     wrapMode: Text.Wrap
     font.pixelSize: Appearance.fontSize.smaller
+    lineHeight: 1.15
     color: Appearance.colors.onSurfaceVariant
 }

@@ -332,7 +332,6 @@ iconShape: "bun"
         visible: root.youtubePlaylist
         enabled: !root.saving
         text: qsTr("Visibility")
-        stackWhenNarrow: true
         onActivated: (index) => visibilitySelector.currentIndex = index
         segments: [
             Segment { text: qsTr("Private") },

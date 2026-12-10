@@ -40,6 +40,15 @@ Item {
     /// 0 sizes each segment to its content
     property real segmentWidth: 0
     readonly property real inset: 4
+    readonly property alias count: repeater.count
+    /// as wide as its labels would like, whatever segmentWidth makes of them
+    readonly property real naturalWidth: {
+        let total = 2 * inset
+        for (let index = 0; index < repeater.count; ++index) {
+            total += repeater.itemAt(index)?.implicitWidth ?? 0
+        }
+        return total
+    }
 
     /// a segment was chosen; the owner decides whether currentIndex follows
     signal activated(int index)
@@ -196,6 +205,10 @@ Item {
                 colBackgroundHover: "transparent"
                 rippleEnabled: false
                 tooltip: modelData.tooltip
+                Accessible.role: Accessible.RadioButton
+                Accessible.name: modelData.text.length > 0 ? modelData.text : modelData.tooltip
+                Accessible.checkable: true
+                Accessible.checked: selected
                 onClicked: root.activated(index)
 
                 contentItem: Item {

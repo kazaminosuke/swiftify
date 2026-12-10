@@ -16,41 +16,31 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-pragma ComponentBehavior: Bound
 import QtQuick
 import Swiftify
 
-// a setting that is on or off: the whole row toggles it (end4's ConfigSwitch).
-RippleButton {
+// a setting that is on or off: the whole row toggles it.
+SettingRow {
     id: root
 
-    // text and checked are the button's own; checked follows its binding,
-    // since the button is not checkable and never flips it itself
+    /// follows its binding: the row never flips it itself
+    property bool checked: false
     signal toggledTo(bool checked)
 
-    width: parent ? parent.width : 0
-    implicitHeight: 52
-    leftPadding: 12
-    rightPadding: 12
-    buttonRadius: Appearance.rounding.small
+    interactive: true
+    button.Accessible.role: Accessible.CheckBox
+    button.Accessible.checkable: true
+    button.Accessible.checked: checked
     onClicked: toggledTo(!checked)
 
-    contentItem: Item {
-        StyledText {
-            anchors.left: parent.left
-            anchors.right: toggle.left
-            anchors.rightMargin: 12
-            anchors.verticalCenter: parent.verticalCenter
-            text: root.text
-            elide: Text.ElideRight
-        }
-        StyledSwitch {
-            id: toggle
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            checked: root.checked
-            enabled: root.enabled
-            onToggled: root.toggledTo(checked)
-        }
+    control: StyledSwitch {
+        id: toggle
+        // the row is what the keyboard reaches
+        focusPolicy: Qt.NoFocus
+        Accessible.ignored: true
+        checked: root.checked
+        enabled: root.enabled
+        opacity: 1
+        onToggled: root.toggledTo(checked)
     }
 }

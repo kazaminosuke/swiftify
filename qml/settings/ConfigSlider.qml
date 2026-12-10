@@ -16,16 +16,14 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Templates as T
 import Swiftify
 
-// a setting with a range: its name and current value above, the slider below.
-Column {
+// a setting with a range: its name and value, and the slider under them.
+SettingRow {
     id: root
 
-    property string text
     property real value
     property real from: 0
     property real to: 1
@@ -33,41 +31,23 @@ Column {
     property string valueText: String(Math.round(value))
     signal moved(real value)
 
-    width: parent ? parent.width : 0
-    topPadding: 8
-    bottomPadding: 8
-    spacing: 4
-    opacity: enabled ? 1 : 0.38
-
-    Item {
-        width: parent.width
-        height: 24
-
-        StyledText {
-            x: 12
-            anchors.verticalCenter: parent.verticalCenter
-            text: root.text
-        }
-        StyledText {
-            anchors.right: parent.right
-            anchors.rightMargin: 12
-            anchors.verticalCenter: parent.verticalCenter
-            text: root.valueText
-            tabularNumbers: true
-            font.pixelSize: Appearance.fontSize.smallie
-            color: Appearance.colors.onSurfaceVariant
-        }
+    control: StyledText {
+        text: root.valueText
+        tabularNumbers: true
+        font.pixelSize: Appearance.fontSize.smallie
+        font.weight: Font.Medium
+        color: Appearance.colors.primary
     }
 
     StyledSlider {
-        x: 12
-        width: parent.width - 24
+        width: parent.width
         from: root.from
         to: root.to
         stepSize: root.stepSize
         snapMode: T.Slider.SnapAlways
         value: root.value
         trackThickness: 12
+        Accessible.name: root.text
         onMoved: root.moved(value)
     }
 }

@@ -26,6 +26,9 @@ ShaderEffect {
     id: root
 
     property real cornerRadius: 0
+    property real topRadius: cornerRadius
+    property real bottomRadius: cornerRadius
+    readonly property point cornerRadii: Qt.point(topRadius, bottomRadius)
     property color color: "transparent"
     property point center: Qt.point(0, 0)
     property real radius: 0

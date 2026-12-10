@@ -16,67 +16,47 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-pragma ComponentBehavior: Bound
 import QtQuick
 import Swiftify
 
-// a titled group of settings on a tonal card, as end4's settings app lays
-// them out.
+// a titled group of settings: its name in the accent colour over its rows.
 Column {
     id: root
 
     property string title
     property string symbol
-    readonly property list<string> shapes: ["cookie9", "clover4", "sunny", "flower", "bun", "heart", "puffy", "gem"]
-    /// the section's own shape, from its title
-    property string iconShape: {
-        let hash = 0
-        for (let index = 0; index < title.length; ++index) {
-            hash = (hash * 31 + title.charCodeAt(index)) >>> 0
-        }
-        return shapes[hash % shapes.length]
-    }
+    property bool available: true
+    readonly property bool settingSection: true
     default property alias content: rows.data
 
+    visible: available
     width: parent ? parent.width : 0
-    spacing: 8
+    spacing: 10
 
     Row {
-        spacing: 10
-        leftPadding: 2
+        visible: root.title.length > 0
+        leftPadding: 4
+        spacing: 8
 
-        HoverHandler {
-            id: headerHover
-        }
-
-        ShapeIcon {
+        MaterialSymbol {
             anchors.verticalCenter: parent.verticalCenter
             visible: root.symbol.length > 0
-            size: 34
+            text: root.symbol
             iconSize: 18
-            shape: root.iconShape
-            symbol: root.symbol
-            hovered: headerHover.hovered
+            fill: 1
+            color: Appearance.colors.primary
         }
-        TitleText {
+        StyledText {
             anchors.verticalCenter: parent.verticalCenter
             text: root.title
-            font.pixelSize: Appearance.fontSize.larger
+            font.pixelSize: Appearance.fontSize.smallie
+            font.weight: Font.DemiBold
+            color: Appearance.colors.primary
         }
     }
 
-    Rectangle {
+    SettingsGroup {
+        id: rows
         width: parent.width
-        implicitHeight: rows.implicitHeight + 16
-        radius: Appearance.rounding.normal
-        color: Appearance.colors.layer1
-
-        Column {
-            id: rows
-            x: 8
-            y: 8
-            width: parent.width - 16
-            spacing: 2
-        }
     }
 }

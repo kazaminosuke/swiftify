@@ -16,45 +16,27 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-pragma ComponentBehavior: Bound
 import QtQuick
 import Swiftify
 
-// a setting that is one of a few choices: its name, then the choices as
-// segmented buttons (end4's ConfigSelectionArray).
-Item {
+// a setting that is one of a few choices, as segmented buttons. where the
+// row is too narrow they go under the name and share its width.
+SettingRow {
     id: root
 
-    property string text
     property alias segments: choices.segments
     property alias currentIndex: choices.currentIndex
     property alias segmentPadding: choices.horizontalPadding
-    property bool stackWhenNarrow: false
-    readonly property bool stacked: stackWhenNarrow && width < label.implicitWidth + choices.implicitWidth + 30
     signal activated(int index)
 
-    width: parent ? parent.width : 0
-    implicitHeight: Math.max(52, choices.implicitHeight + 12 + (stacked ? label.implicitHeight + 6 : 0))
-    opacity: enabled ? 1 : 0.38
+    controlWidth: choices.naturalWidth
 
-    StyledText {
-        id: label
-        objectName: "selectionLabel"
-        x: 12
-        anchors.right: root.stacked ? parent.right : choices.left
-        anchors.rightMargin: 12
-        y: root.stacked ? 6 : (root.height - height) / 2
-        text: root.text
-        elide: Text.ElideRight
-    }
-
-    SegmentedControl {
+    control: SegmentedControl {
         id: choices
-        anchors.right: parent.right
-        anchors.rightMargin: 6
-        y: root.stacked ? label.y + label.height + 6 : (root.height - height) / 2
         segmentHeight: 32
         enabled: root.enabled
+        // too many to fit: an even share each
+        segmentWidth: root.stacked && naturalWidth > root.room && count > 0 ? Math.floor((root.room - 2 * inset) / count) : 0
         onActivated: (index) => root.activated(index)
     }
 }

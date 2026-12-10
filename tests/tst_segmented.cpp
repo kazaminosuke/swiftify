@@ -56,9 +56,9 @@ private slots:
         for (bool circular : {false, true}) {
             rig.settings.setCircularVisualizer(circular);
             for (int cycle = 0; cycle < 2; ++cycle) {
-                pages->setProperty("page", 1);
+                pages->setProperty("page", QStringLiteral("sound"));
                 testing::ViewRig::settle();
-                pages->setProperty("page", 0);
+                pages->setProperty("page", QStringLiteral("player"));
                 testing::ViewRig::settle();
                 rig.render();
                 for (const QString &label : {QStringLiteral("Style"), QStringLiteral("Shape")}) {
