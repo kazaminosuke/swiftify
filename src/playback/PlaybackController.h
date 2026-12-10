@@ -102,6 +102,8 @@ class PlaybackController : public QObject {
     /// what lyrics are shown with: the song's own offset and the one for every song
     Q_PROPERTY(int lyricsOffsetMs READ lyricsOffsetMs NOTIFY lyricsDelayChanged FINAL)
 
+    /// the panel beside the music: "lyrics", "queue", "sleep", "sound" or none
+    Q_PROPERTY(QString sidePanel READ sidePanel WRITE setSidePanel NOTIFY panelsChanged FINAL)
     Q_PROPERTY(bool showingLyrics READ isShowingLyrics WRITE setShowingLyrics NOTIFY panelsChanged FINAL)
     Q_PROPERTY(bool showingQueue READ isShowingQueue WRITE setShowingQueue NOTIFY panelsChanged FINAL)
 
@@ -194,8 +196,10 @@ public:
     int lyricsOffsetMs() const;
     void setLyricsDelayMs(int delayMs);
 
-    bool isShowingLyrics() const { return m_showingLyrics; }
-    bool isShowingQueue() const { return m_showingQueue; }
+    QString sidePanel() const { return m_sidePanel; }
+    void setSidePanel(const QString &panel);
+    bool isShowingLyrics() const { return m_sidePanel == QLatin1StringView("lyrics"); }
+    bool isShowingQueue() const { return m_sidePanel == QLatin1StringView("queue"); }
     void setShowingLyrics(bool showing);
     void setShowingQueue(bool showing);
 
@@ -275,6 +279,8 @@ public:
     Q_INVOKABLE void cycleRepeatMode();
     Q_INVOKABLE void toggleLyricsPanel();
     Q_INVOKABLE void toggleQueuePanel();
+    /// shows a side panel, or puts it away if it is the one shown
+    Q_INVOKABLE void toggleSidePanel(const QString &panel);
     Q_INVOKABLE void seekToLyricLine(int index);
     Q_INVOKABLE QVariantMap lyricLineForEditing(int index) const;
     Q_INVOKABLE bool saveLyricLine(int index, QString timeMs, QString text);
@@ -512,8 +518,7 @@ private:
     int m_activeLyricIndex = -1;
     int m_activeLyricWord = -1;
     int m_lyricsDelayMs = 0;
-    bool m_showingLyrics = true;
-    bool m_showingQueue = false;
+    QString m_sidePanel = QStringLiteral("lyrics");
     bool m_lyricsFromExternal = false;
     bool m_lyricsAwaitingDuration = false;
 

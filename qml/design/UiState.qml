@@ -142,6 +142,27 @@ QtObject {
     signal editPlaylistRequested()
     signal deletePlaylistRequested(playlist playlist)
     signal settingsRequested()
+    /// the page the settings open at, and were last left at
+    property string settingsPage: "playback"
+
+    /// the settings, at one of their pages (SettingsPages.pages)
+    function openSettings(page: string) {
+        settingsPage = page
+        settingsRequested()
+    }
+
+    /// a panel beside the music: "lyrics", "queue", "sound" or "sleep"
+    signal panelRequested(string panel)
+
+    /// the immersive player, at one of those panels
+    function openImmersive(panel: string) {
+        Settings.immersivePlayerPanel = panel === "sound" ? "audio" : panel
+        immersiveOpen = true
+    }
+
+    function openPanel(panel: string) {
+        panelRequested(panel)
+    }
     /// the playing song's lyrics offset and the one for every song
     signal lyricsTimingRequested()
     /// the playback profile of an album ("album:<id>") or a playlist
@@ -155,7 +176,7 @@ QtObject {
     /// login has to be upgraded before it may create anything.
     function beginCreatePlaylist() {
         if (Library.youtubeMusic && !Library.youtubeSignedIn) {
-            settingsRequested()
+            openSettings("account")
         } else if (Session.libraryNeedsAuthorizationUpgrade) {
             Session.beginLibraryLogin()
         } else {

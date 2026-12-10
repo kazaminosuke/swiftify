@@ -44,20 +44,32 @@ ApplicationWindow {
     minimumWidth: Math.ceil(526 * zoom)
     minimumHeight: Math.ceil(410 * zoom)
     readonly property int availableInspectorWidth: Math.max(0, Math.floor(layoutWidth - effectiveSidebarWidth - 32 - 404))
-    readonly property bool lyricsPanelFits: availableInspectorWidth >= Settings.minimumLyricsPanelWidth
-    readonly property bool queuePanelFits: availableInspectorWidth >= Appearance.sizes.sideSheetWidth
+    readonly property bool sidePanelFits: availableInspectorWidth >= Settings.minimumLyricsPanelWidth
     readonly property int effectiveLyricsPanelWidth: Math.min(Settings.lyricsPanelWidth, availableInspectorWidth)
 
+    /// a window too narrow for a panel beside its pages shows it in the
+    /// immersive player instead
     function closeCrowdedPanels() {
-        if (!lyricsPanelFits && Player.showingLyrics) {
-            Player.showingLyrics = false
+        const panel = Player.sidePanel
+        if (sidePanelFits || panel.length === 0) {
+            return
         }
-        if (!queuePanelFits && Player.showingQueue) {
-            Player.showingQueue = false
+        Player.sidePanel = ""
+        if (built && Player.hasSong && !UiState.immersiveOpen) {
+            UiState.openImmersive(panel)
         }
     }
-    onLyricsPanelFitsChanged: closeCrowdedPanels()
-    onQueuePanelFitsChanged: closeCrowdedPanels()
+    property bool built: false
+    onSidePanelFitsChanged: if (!sidePanelFits) Player.sidePanel = ""
+    Connections {
+        target: UiState
+        // the immersive player, where it is open, has the panels too
+        function onPanelRequested(panel: string) {
+            if (!UiState.immersiveOpen) {
+                Player.sidePanel = panel
+            }
+        }
+    }
     Connections {
         target: Player
         function onPanelsChanged() { window.closeCrowdedPanels() }
@@ -84,6 +96,7 @@ ApplicationWindow {
     visible: true
 
     Component.onCompleted: {
+        built = true
         if (App.windows) App.setNativeTitleBar(window, Settings.nativeTitleBar)
     }
 
@@ -395,12 +408,10 @@ ApplicationWindow {
         Item {
             id: inspector
             objectName: "mainInspector"
-            property bool lyricsWasSelected: true
-            readonly property bool requested: Player.showingLyrics || Player.showingQueue
-            readonly property bool lyricsSize: Player.showingLyrics || (!Player.showingQueue && lyricsWasSelected)
-            readonly property bool fits: lyricsSize ? window.lyricsPanelFits : window.queuePanelFits
+            readonly property bool requested: Player.sidePanel.length > 0
+            readonly property bool fits: window.sidePanelFits
             readonly property bool shown: !UiState.immersiveOpen && requested && fits
-            readonly property int panelWidth: lyricsSize ? window.effectiveLyricsPanelWidth : Appearance.sizes.sideSheetWidth
+            readonly property int panelWidth: window.effectiveLyricsPanelWidth
             // Animate the amount revealed. Its width always comes from this
             // window size, even during the same frame as a panel transition.
             property real reveal: requested ? 1 : 0
@@ -417,36 +428,14 @@ ApplicationWindow {
             // in it went on following the song, unseen
             visible: width > 0.5
 
-            Connections {
-                target: Player
-                function onPanelsChanged() {
-                    if (inspector.requested) {
-                        inspector.lyricsWasSelected = Player.showingLyrics
-                    }
-                }
-            }
-
             Behavior on reveal {
                 enabled: !Appearance.performanceMode && inspector.fits
                 SpringAnimation { spring: 4; damping: 0.32; epsilon: 0.001 }
             }
 
-            Rectangle {
+            SidePanel {
                 width: Math.max(inspector.width, inspector.panelWidth)
                 height: parent.height
-                radius: Appearance.rounding.large
-                color: Appearance.colors.layer1
-
-                LyricsPanel {
-                    objectName: "mainLyricsPanel"
-                    anchors.fill: parent
-                    Reveal.shown: Player.showingLyrics
-                    suspended: UiState.immersiveOpen
-                }
-                QueuePanel {
-                    anchors.fill: parent
-                    Reveal.shown: Player.showingQueue
-                }
             }
         }
 
@@ -457,7 +446,7 @@ ApplicationWindow {
             anchors.top: inspector.top
             anchors.bottom: inspector.bottom
             width: 8
-            visible: inspector.shown && Player.showingLyrics
+            visible: inspector.shown
             enabled: maximumValue > minimumValue
             activeFocusOnTab: true
 
@@ -468,7 +457,7 @@ ApplicationWindow {
             property int value: 0
 
             Accessible.role: Accessible.Slider
-            Accessible.name: qsTr("Lyrics panel width")
+            Accessible.name: qsTr("Side panel width")
             Accessible.focusable: true
 
             // Qt's accessibility value interface writes the value property.

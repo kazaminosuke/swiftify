@@ -44,6 +44,10 @@ Column {
     }
     property string title
     property string description
+    /// a button that does something about it; none without a name
+    property string actionText
+    property string actionSymbol
+    signal actionTriggered()
     property MaterialScheme scheme: Appearance.colors
 
     spacing: 10
@@ -104,5 +108,21 @@ Column {
         text: root.description
         color: root.scheme.onSurfaceVariant
         wrapMode: Text.Wrap
+    }
+
+    Item {
+        width: parent.width
+        height: 48
+        visible: root.actionText.length > 0
+
+        TextButton {
+            objectName: "emptyStateAction"
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            scheme: root.scheme
+            symbol: root.actionSymbol
+            text: root.actionText
+            onClicked: root.actionTriggered()
+        }
     }
 }

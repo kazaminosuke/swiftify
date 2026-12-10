@@ -103,7 +103,6 @@ Flickable {
                 StyledText {
                     anchors.verticalCenter: parent.verticalCenter
                     text: [qsTr("Good morning"), qsTr("Good afternoon"), qsTr("Good evening"), qsTr("Up late...")][greeting.part]
-                          + "."
                     color: Appearance.colors.onSurfaceVariant
                 }
 
@@ -341,24 +340,26 @@ Flickable {
             readonly property bool sideBySide: width >= 520
 
             HomeShortcut {
+                readonly property bool signedOut: Library.youtubeMusic && !Library.youtubeSignedIn
                 width: parent.sideBySide ? (parent.width - 12) / 2 : parent.width
-                title: Library.youtubeMusic ? qsTr("Library Songs") : qsTr("Favourite Songs")
+                title: signedOut ? qsTr("Connect YouTube Music") : Library.youtubeMusic ? qsTr("Library Songs") : qsTr("Favourite Songs")
                 // spotify's count, until the list itself has loaded
-                subtitle: Library.youtubeMusic
+                subtitle: signedOut ? qsTr("Your library, playlists and mixes") : Library.youtubeMusic
                     ? (Library.savedSongTotal >= 0 ? qsTr("Saved: %1").arg(Library.savedSongTotal) : qsTr("Saved to your library"))
                     : (Library.savedSongTotal >= 0 ? qsTr("Favourited: %1").arg(Library.savedSongTotal) : qsTr("Made for repeat"))
-                symbol: "star"
+                symbol: signedOut ? "login" : "star"
                 iconShape: "heart"
                 keepsShape: true
-                onClicked: Library.showSavedSongs()
+                onClicked: signedOut ? UiState.openSettings("account") : Library.showSavedSongs()
             }
             HomeShortcut {
+                readonly property bool signedOut: Library.youtubeMusic && !Library.youtubeSignedIn
                 width: parent.sideBySide ? (parent.width - 12) / 2 : parent.width
-                title: qsTr("Your Playlists")
-                subtitle: qsTr("Collections to explore: %1").arg(Library.playlists.count)
-                symbol: "library_music"
+                title: signedOut ? qsTr("Local Files") : qsTr("Your Playlists")
+                subtitle: signedOut ? qsTr("Music on this computer") : qsTr("Collections to explore: %1").arg(Library.playlists.count)
+                symbol: signedOut ? "folder_open" : "library_music"
                 iconShape: "bun"
-                onClicked: Library.showPlaylists()
+                onClicked: signedOut ? Library.showLocalFiles() : Library.showPlaylists()
             }
         }
 

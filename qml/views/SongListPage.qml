@@ -38,6 +38,9 @@ ListView {
     property string emptySymbol: "music_note"
     property string emptyTitle
     property string emptyDescription
+    property string emptyAction
+    property string emptyActionSymbol
+    signal emptyActionTriggered()
     property bool allowsPlaylistRemoval: false
     property bool reorderable: false
     /// more rows are on their way below the ones shown (a long playlist)
@@ -128,16 +131,21 @@ ListView {
 
         Item {
             width: root.width
-            height: 280
+            height: Math.max(280, emptyState.height + 48)
             Reveal.shown: !root.loading && root.showsEmpty
 
             Loader {
+                id: emptyState
                 anchors.centerIn: parent
+                width: Math.min(420, parent.width - 2 * root.margin)
                 active: parent.visible
                 sourceComponent: EmptyState {
                     symbol: root.emptySymbol
                     title: root.emptyTitle
                     description: root.emptyDescription
+                    actionText: root.emptyAction
+                    actionSymbol: root.emptyActionSymbol
+                    onActionTriggered: root.emptyActionTriggered()
                 }
             }
         }

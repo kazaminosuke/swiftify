@@ -30,9 +30,15 @@ SongListPage {
     songs: Library.displayedSavedSongs
     loading: Library.loadingSavedSongs && root.collection.count === 0
     showsEmpty: root.songs.count === 0
-    emptySymbol: root.collection.count === 0 ? "star" : "search_off"
-    emptyTitle: root.collection.count === 0 ? qsTr("No Saved Songs") : qsTr("No Results for “%1”").arg(Library.savedSongsFilterQuery.trim())
-    emptyDescription: root.collection.count === 0 ? qsTr("Save tracks from Search or a playlist.") : qsTr("Check the spelling or try a new search.")
+    readonly property bool signedOut: Library.youtubeMusic && !Library.youtubeSignedIn
+    emptySymbol: root.signedOut ? "account_circle" : root.collection.count === 0 ? "star" : "search_off"
+    emptyTitle: root.signedOut ? qsTr("Connect YouTube Music")
+        : root.collection.count === 0 ? qsTr("No Saved Songs") : qsTr("No Results for “%1”").arg(Library.savedSongsFilterQuery.trim())
+    emptyDescription: root.signedOut ? qsTr("Your saved and liked songs, albums, artists and playlists appear here once your account is connected.")
+        : root.collection.count === 0 ? qsTr("Save tracks from Search or a playlist.") : qsTr("Check the spelling or try a new search.")
+    emptyAction: root.signedOut ? qsTr("Connect Account") : ""
+    emptyActionSymbol: "login"
+    onEmptyActionTriggered: UiState.openSettings("account")
 
     hero: CollectionHero {
         kind: "PLAYLIST"

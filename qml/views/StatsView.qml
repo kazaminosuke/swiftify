@@ -212,6 +212,8 @@ Flickable {
             spacing: 12
 
             SegmentedControl {
+                // stats.fm counts what spotify played
+                visible: Session.enabled || root.usesStatsFm
                 currentIndex: root.usesStatsFm ? 0 : 1
                 segments: [
                     Segment { text: "stats.fm"; symbol: "query_stats" },

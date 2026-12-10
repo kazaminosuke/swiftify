@@ -47,6 +47,7 @@
 #include <QCoroTimer>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <iterator>
@@ -2383,38 +2384,45 @@ void PlaybackController::seekToLyricLine(int index)
     seek(int(std::clamp<qint64>(destination, 0, std::numeric_limits<int>::max())));
 }
 
-void PlaybackController::setShowingLyrics(bool showing)
+void PlaybackController::setSidePanel(const QString &panel)
 {
-    if (m_showingLyrics == showing) {
+    static constexpr std::array panels {QLatin1StringView("lyrics"), QLatin1StringView("queue"),
+                                        QLatin1StringView("sleep"), QLatin1StringView("sound")};
+    const QString next = std::ranges::find(panels, panel) != panels.end() ? panel : QString();
+    if (m_sidePanel == next) {
         return;
     }
-    m_showingLyrics = showing;
-    if (showing) {
-        m_showingQueue = false;
-    }
+    m_sidePanel = next;
     emit panelsChanged();
+}
+
+void PlaybackController::setShowingLyrics(bool showing)
+{
+    if (isShowingLyrics() != showing) {
+        setSidePanel(showing ? QStringLiteral("lyrics") : QString());
+    }
 }
 
 void PlaybackController::setShowingQueue(bool showing)
 {
-    if (m_showingQueue == showing) {
-        return;
+    if (isShowingQueue() != showing) {
+        setSidePanel(showing ? QStringLiteral("queue") : QString());
     }
-    m_showingQueue = showing;
-    if (showing) {
-        m_showingLyrics = false;
-    }
-    emit panelsChanged();
 }
 
 void PlaybackController::toggleLyricsPanel()
 {
-    setShowingLyrics(!m_showingLyrics);
+    toggleSidePanel(QStringLiteral("lyrics"));
 }
 
 void PlaybackController::toggleQueuePanel()
 {
-    setShowingQueue(!m_showingQueue);
+    toggleSidePanel(QStringLiteral("queue"));
+}
+
+void PlaybackController::toggleSidePanel(const QString &panel)
+{
+    setSidePanel(m_sidePanel == panel ? QString() : panel);
 }
 
 // --- sleep timer --------------------------------------------------------------------
@@ -2807,8 +2815,7 @@ void PlaybackController::reset()
         m_repeatMode = RepeatMode::Off;
         emit repeatModeChanged();
     }
-    m_showingLyrics = true;
-    m_showingQueue = false;
+    m_sidePanel = QStringLiteral("lyrics");
     emit panelsChanged();
     // the new core starts at its own default volume
     try {

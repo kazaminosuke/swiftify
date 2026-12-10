@@ -489,6 +489,31 @@ Item {
             tooltip: qsTr("Playing Next")
             onClicked: Player.toggleQueuePanel()
         }
+        // while one runs, what is left of it is a click away
+        IconButton {
+            objectName: "playerBarSleep"
+            anchors.verticalCenter: parent.verticalCenter
+            visible: !root.tiny && (Player.sleepTimerRunning || Player.sidePanel === "sleep")
+            scheme: root.scheme
+            symbol: "bedtime"
+            size: root.buttonSize
+            iconSize: 20
+            toggled: true
+            tooltip: qsTr("Sleep Timer")
+            onClicked: Player.toggleSidePanel("sleep")
+        }
+        IconButton {
+            objectName: "playerBarSound"
+            anchors.verticalCenter: parent.verticalCenter
+            visible: !root.tiny
+            scheme: root.scheme
+            symbol: "tune"
+            size: root.buttonSize
+            iconSize: 20
+            toggled: Player.sidePanel === "sound"
+            tooltip: qsTr("Sound")
+            onClicked: Player.toggleSidePanel("sound")
+        }
         VolumeControl {
             anchors.verticalCenter: parent.verticalCenter
             scheme: root.scheme

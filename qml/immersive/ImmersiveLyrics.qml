@@ -74,7 +74,7 @@ Item {
         layer.smooth: true
         layer.effect: ShaderEffect {
             property variant source
-            property real edge: 0.08
+            property point edges: Qt.point(0.08, 0.08)
             fragmentShader: "qrc:/shaders/edge_fade.frag.qsb"
         }
 

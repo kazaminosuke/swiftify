@@ -166,7 +166,7 @@ FocusScope {
     readonly property real appliedProgress: roomForSplit ? panelProgress : 0
     readonly property real nowPlayingWidth: soloPlayingWidth + appliedProgress * (splitPlayingWidth - soloPlayingWidth)
     readonly property real rowWidth: nowPlayingWidth + appliedProgress * (gap + splitPanelWidth)
-    readonly property real panelHeight: Math.min(520, immersiveLayout.contentHeight)
+    readonly property real panelHeight: Math.min(620, immersiveLayout.contentHeight)
     // where the panel stands when shown, worked out from the panel layout
     // whether or not it is in use, so a panel sliding away keeps its track
     readonly property real panelX: roomForSplit ? (width + splitPlayingWidth + gap - splitPanelWidth) / 2
@@ -279,6 +279,13 @@ FocusScope {
             swapPanel("", false)
         } else if (lyricsAvailable && panel.length === 0 && Settings.immersivePlayerPanel === "lyrics") {
             swapPanel("lyrics", false)
+        }
+    }
+
+    Connections {
+        target: UiState
+        function onPanelRequested(panel: string) {
+            root.swapPanel(root.resolvedPanel(panel === "sound" ? "audio" : panel), true)
         }
     }
 
@@ -556,18 +563,24 @@ FocusScope {
     }
     Component {
         id: sleep
-        SleepTimerPanel {
-            scheme: root.scheme
+        FadingFlickable {
+            id: sleepScroll
+            contentHeight: sleepPanel.implicitHeight + 24
+
+            SleepTimerPanel {
+                id: sleepPanel
+                y: 4
+                width: sleepScroll.width
+                scheme: root.scheme
+            }
         }
     }
     Component {
         id: sound
         // Sound is taller than the panel on short windows, so it scrolls
-        Flickable {
+        FadingFlickable {
             id: soundScroll
             contentHeight: soundPanel.implicitHeight + 24
-            boundsBehavior: Flickable.StopAtBounds
-            clip: true
 
             SoundPanel {
                 id: soundPanel

@@ -2065,12 +2065,8 @@ void LibraryStore::refreshYoutubeCollection()
 
 QCoro::Task<> LibraryStore::loadYoutubeCollection(bool liked)
 {
-    if (!m_youtubeSignedIn) {
-        m_errors->show(liked ? tr("Sign in to YouTube Music to view liked songs.")
-                             : tr("Sign in to YouTube Music to view saved songs."));
-        co_return;
-    }
-    if (m_loadingSavedSongs) co_return;
+    // signed out, the page itself says so and how to connect
+    if (!m_youtubeSignedIn || m_loadingSavedSongs) co_return;
     setLoading(m_loadingSavedSongs, true);
     const QPointer<LibraryStore> owner(this);
     const quint64 generation = m_youtubeGeneration;

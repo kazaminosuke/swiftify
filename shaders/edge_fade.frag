@@ -26,8 +26,9 @@ layout(location = 0) out vec4 fragColor;
 layout(std140, binding = 0) uniform buf {
     mat4 qt_Matrix;
     float qt_Opacity;
-    // how far in from each edge the fade reaches, as a fraction of the height
-    float edge;
+    // how far in from the top and the bottom edge the fade reaches, as
+    // fractions of the height
+    vec2 edges;
 };
 
 layout(binding = 1) uniform sampler2D source;
@@ -35,6 +36,7 @@ layout(binding = 1) uniform sampler2D source;
 void main()
 {
     float y = qt_TexCoord0.y;
-    float fade = clamp(y / edge, 0.0, 1.0) * clamp((1.0 - y) / edge, 0.0, 1.0);
+    vec2 reach = max(edges, vec2(0.0001));
+    float fade = clamp(y / reach.x, 0.0, 1.0) * clamp((1.0 - y) / reach.y, 0.0, 1.0);
     fragColor = texture(source, qt_TexCoord0) * (fade * qt_Opacity);
 }

@@ -22,34 +22,25 @@ import QtQuick.Dialogs
 import QtQuick.Templates as T
 import Swiftify
 
-// the immersive player's Sound panel (AudioShapingPanel): the equalizer, with
+// the Sound panel (AudioShapingPanel), the immersive player's and the window's: the equalizer, with
 // the live spectrum behind its curve, and tempo and pitch.
 Item {
     id: root
 
     property MaterialScheme scheme: PlayerStyle.darkScheme
+    /// in the immersive player, over its backdrop; else in the window's panel
+    property bool immersive: true
+    /// what is written and drawn on the cards, and faintly the cards themselves
+    readonly property color ink: scheme.onSurface
     readonly property color accent: scheme.primary
-    readonly property color secondaryText: Qt.rgba(1, 1, 1, 0.6)
+    readonly property color secondaryText: Qt.alpha(root.ink, 0.6)
     readonly property bool tempoModified: Math.abs(Sound.tempo - 1) > 0.001
     readonly property bool pitchModified: Math.abs(Sound.pitch) > 0.001
 
     implicitHeight: column.implicitHeight
 
-    component Card: Rectangle {
-        default property alias content: cardColumn.data
-
-        width: column.width
-        implicitHeight: cardColumn.implicitHeight + 30
-        radius: 20
-        color: Qt.rgba(1, 1, 1, 0.07)
-
-        Column {
-            id: cardColumn
-            x: 16
-            y: 15
-            width: parent.width - 32
-            spacing: 14
-        }
+    component Card: PanelCard {
+        scheme: root.scheme
     }
 
     component ValuePill: Rectangle {
@@ -61,7 +52,7 @@ Item {
         implicitWidth: Math.max(42, label.implicitWidth) + 16
         implicitHeight: label.implicitHeight + 8
         radius: height / 2
-        color: Qt.rgba(1, 1, 1, modified ? 0.16 : 0.08)
+        color: Qt.alpha(root.ink, modified ? 0.16 : 0.08)
 
         StyledText {
             id: label
@@ -70,7 +61,7 @@ Item {
             tabularNumbers: true
             font.pixelSize: Appearance.fontSize.smaller
             font.weight: Font.DemiBold
-            color: "white"
+            color: root.ink
         }
     }
 
@@ -149,7 +140,7 @@ Item {
                         elide: Text.ElideRight
                         font.pixelSize: Appearance.fontSize.small
                         font.weight: Font.DemiBold
-                        color: "white"
+                        color: root.ink
                     }
                     StyledText {
                         width: parent.width
@@ -169,188 +160,17 @@ Item {
                     leftPadding: 14
                     rightPadding: 14
                     buttonRadius: height / 2
-                    colBackground: Qt.rgba(1, 1, 1, 0.12)
-                    colBackgroundHover: Qt.rgba(1, 1, 1, 0.18)
+                    colBackground: Qt.alpha(root.ink, 0.12)
+                    colBackgroundHover: Qt.alpha(root.ink, 0.18)
                     contentItem: StyledText {
                         text: qsTr("Edit")
                         verticalAlignment: Text.AlignVCenter
                         font.pixelSize: Appearance.fontSize.smaller
                         font.weight: Font.DemiBold
-                        color: "white"
+                        color: root.ink
                     }
                     onClicked: UiState.playbackProfileRequested(Player.playingCollection, Player.playingCollectionName)
                 }
-            }
-        }
-
-        // the format the service actually delivers for this song
-        Card {
-            visible: Player.streamFormat.length > 0 || Player.reconnecting
-            StyledText {
-                width: parent.width
-                text: Player.reconnecting ? qsTr("Reconnecting to YouTube Music…")
-                                          : qsTr("Streaming %1").arg(Player.streamFormat)
-                wrapMode: Text.Wrap
-                font.pixelSize: Appearance.fontSize.small
-                font.weight: Font.DemiBold
-                color: "white"
-            }
-        }
-
-        Card {
-            Item {
-                width: parent.width
-                height: 40
-                StyledText {
-                    anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - visualizerSwitch.width - 12
-                    text: qsTr("Full-screen player visualizer")
-                    wrapMode: Text.Wrap
-                    font.pixelSize: Appearance.fontSize.small
-                    font.weight: Font.DemiBold
-                    color: "white"
-                }
-                StyledSwitch {
-                    id: visualizerSwitch
-                    objectName: "immersiveVisualizerQuickSwitch"
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    scheme: root.scheme
-                    enabled: Settings.visualizersEnabled
-                    checked: Settings.immersiveVisualizer
-                    onToggled: Settings.immersiveVisualizer = checked
-                }
-            }
-            StyledText {
-                width: parent.width
-                visible: !Settings.visualizersEnabled
-                text: qsTr("Audio visualizers are disabled in Settings.")
-                wrapMode: Text.Wrap
-                font.pixelSize: Appearance.fontSize.smaller
-                color: root.secondaryText
-            }
-        }
-
-        Card {
-            Item {
-                width: parent.width
-                height: 32
-
-                StyledText {
-                    anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: qsTr("Crossfade")
-                    font.pixelSize: Appearance.fontSize.small
-                    font.weight: Font.DemiBold
-                    color: "white"
-                }
-                StyledSwitch {
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    scheme: root.scheme
-                    checked: Profiles.crossfadeFromProfile ? Profiles.crossfades : Settings.crossfadeEnabled
-                    enabled: !Profiles.crossfadeFromProfile
-                    opacity: enabled ? 1 : 0.5
-                    onToggled: Settings.crossfadeEnabled = checked
-                }
-            }
-
-            Row {
-                width: parent.width
-                height: 26
-                spacing: 8
-
-                StyledText {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: qsTr("Duration")
-                    font.pixelSize: Appearance.fontSize.smaller
-                    color: root.secondaryText
-                }
-                Item { width: Math.max(0, parent.width - durationSlider.width - durationValue.width - parent.spacing * 2); height: 1 }
-                StyledText {
-                    id: durationValue
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: Settings.crossfadeDurationSeconds + qsTr(" s")
-                    tabularNumbers: true
-                    font.pixelSize: Appearance.fontSize.smaller
-                    font.weight: Font.DemiBold
-                    color: "white"
-                }
-            }
-            StyledSlider {
-                id: durationSlider
-                width: parent.width
-                scheme: root.scheme
-                from: 1
-                to: 12
-                stepSize: 1
-                value: Settings.crossfadeDurationSeconds
-                enabled: Settings.crossfadeEnabled
-                opacity: enabled ? 1 : 0.4
-                trackThickness: 10
-                snapMode: T.Slider.SnapAlways
-                onMoved: Settings.crossfadeDurationSeconds = Math.round(value)
-            }
-        }
-
-        Card {
-            Item {
-                width: parent.width
-                height: 32
-
-                StyledText {
-                    anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: qsTr("Normalize volume")
-                    font.pixelSize: Appearance.fontSize.small
-                    font.weight: Font.DemiBold
-                    color: "white"
-                }
-                StyledSwitch {
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    scheme: root.scheme
-                    checked: Settings.normalizeVolume
-                    onToggled: Settings.normalizeVolume = checked
-                }
-            }
-        }
-
-        Card {
-            objectName: "soundSkipSilenceCard"
-            Item {
-                width: parent.width
-                height: 32
-                StyledText {
-                    anchors.left: parent.left
-                    anchors.right: skipSilenceSwitch.left
-                    anchors.rightMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: qsTr("Skip silence")
-                    elide: Text.ElideRight
-                    font.pixelSize: Appearance.fontSize.small
-                    font.weight: Font.DemiBold
-                    color: "white"
-                }
-                StyledSwitch {
-                    id: skipSilenceSwitch
-                    objectName: "soundSkipSilence"
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    scheme: root.scheme
-                    checked: Profiles.skipsSilence
-                    enabled: !Profiles.skipSilenceFromProfile
-                    opacity: enabled ? 1 : 0.5
-                    onToggled: Settings.skipSilence = checked
-                }
-            }
-            StyledText {
-                width: parent.width
-                text: qsTr("Silences over two seconds, before, inside and after a song, are cut to half a second at either side.")
-                wrapMode: Text.Wrap
-                font.pixelSize: Appearance.fontSize.smaller
-                color: root.secondaryText
             }
         }
 
@@ -365,7 +185,7 @@ Item {
                     text: qsTr("Equalizer")
                     font.pixelSize: Appearance.fontSize.small
                     font.weight: Font.DemiBold
-                    color: "white"
+                    color: root.ink
                 }
 
                 Row {
@@ -384,8 +204,8 @@ Item {
                         topPadding: 0
                         bottomPadding: 0
                         buttonRadius: height / 2
-                        colBackground: Qt.rgba(1, 1, 1, 0.12)
-                        colBackgroundHover: Qt.rgba(1, 1, 1, 0.18)
+                        colBackground: Qt.alpha(root.ink, 0.12)
+                        colBackgroundHover: Qt.alpha(root.ink, 0.18)
                         onClicked: presetMenu.popup(presetButton, 0, presetButton.height + 4)
 
                         contentItem: Row {
@@ -398,14 +218,14 @@ Item {
                                     : qsTranslate("Presets", Sound.activePresetName)
                                 font.pixelSize: Appearance.fontSize.smaller
                                 font.weight: Font.DemiBold
-                                color: "white"
+                                color: root.ink
                             }
                             MaterialSymbol {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "unfold_more"
                                 iconSize: 14
                                 weight: 700
-                                color: "white"
+                                color: root.ink
                             }
                         }
                     }
@@ -438,7 +258,7 @@ Item {
                     tabularNumbers: true
                     font.pixelSize: Appearance.fontSize.smaller
                     font.weight: Font.DemiBold
-                    color: Math.abs(Sound.preampGain) > 0.01 ? root.accent : "white"
+                    color: Math.abs(Sound.preampGain) > 0.01 ? root.accent : root.ink
                 }
             }
             StyledSlider {
@@ -478,6 +298,7 @@ Item {
                     maximumGain: 12
                     active: Sound.equalizerEnabled
                     tint: root.accent
+                    neutral: Qt.alpha(root.ink, 0.55)
                 }
             }
 
@@ -510,6 +331,8 @@ Item {
                             stepSize: 0.5
                             glowing: Sound.equalizerEnabled
                             accent: root.accent
+                            trackColor: Qt.alpha(root.ink, 0.12)
+                            capColor: root.scheme.dark ? root.ink : root.scheme.surfaceBright
                             onMoved: (value) => Sound.setGain(band.index, value)
                         }
                         StyledText {
@@ -536,7 +359,7 @@ Item {
                     text: qsTr("Tempo & Pitch")
                     font.pixelSize: Appearance.fontSize.small
                     font.weight: Font.DemiBold
-                    color: "white"
+                    color: root.ink
                 }
                 TextButton {
                     anchors.right: parent.right
@@ -590,7 +413,7 @@ Item {
                     anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("Keep Original Pitch")
-                    color: "white"
+                    color: root.ink
                 }
                 StyledSwitch {
                     anchors.right: parent.right
@@ -629,91 +452,6 @@ Item {
                 onMoved: (value) => Sound.pitch = value
             }
         }
-        component SwitchLine: Item {
-            id: switchLine
-            property string text
-            property alias checked: lineSwitch.checked
-            signal toggled(bool checked)
-            width: parent ? parent.width : 0
-            height: 32
-            StyledText {
-                anchors.left: parent.left
-                anchors.right: lineSwitch.left
-                anchors.rightMargin: 12
-                anchors.verticalCenter: parent.verticalCenter
-                text: switchLine.text
-                elide: Text.ElideRight
-                font.pixelSize: Appearance.fontSize.smaller
-                color: "white"
-            }
-            StyledSwitch {
-                id: lineSwitch
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                scheme: root.scheme
-                onToggled: switchLine.toggled(checked)
-            }
-        }
-
-        Card {
-            objectName: "soundChannelsCard"
-            StyledText {
-                text: qsTr("Channels")
-                font.pixelSize: Appearance.fontSize.small
-                font.weight: Font.DemiBold
-                color: "white"
-            }
-            ControlRow {
-                objectName: "soundBalance"
-                symbol: "balance"
-                from: -1
-                to: 1
-                stepSize: 0.05
-                value: Sound.balance
-                modified: Math.abs(Sound.balance) > 0.001
-                valueText: Math.abs(Sound.balance) < 0.001 ? qsTr("Centre")
-                    : Sound.balance < 0 ? qsTr("L %1").arg(Math.round(-Sound.balance * 100))
-                    : qsTr("R %1").arg(Math.round(Sound.balance * 100))
-                onMoved: (value) => Sound.balance = value
-            }
-            SwitchLine {
-                text: qsTr("Mono")
-                checked: Sound.mono
-                onToggled: (checked) => Sound.mono = checked
-            }
-            SwitchLine {
-                text: qsTr("Swap left and right")
-                checked: Sound.swapChannels
-                onToggled: (checked) => Sound.swapChannels = checked
-            }
-            StyledText {
-                text: qsTr("Headphone crossfeed")
-                font.pixelSize: Appearance.fontSize.smaller
-                color: root.secondaryText
-            }
-            SegmentedControl {
-                objectName: "soundCrossfeed"
-                width: parent.width
-                segmentWidth: (width - 2 * inset) / 4
-                segmentHeight: 30
-                horizontalPadding: 6
-                scheme: root.scheme
-                trackColor: Qt.rgba(1, 1, 1, 0.08)
-                indicatorColor: Qt.rgba(1, 1, 1, 0.92)
-                contentColor: Qt.rgba(1, 1, 1, 0.8)
-                selectedContentColor: "#141414"
-                currentIndex: Sound.crossfeed
-                enabled: !Sound.mono
-                opacity: enabled ? 1 : 0.38
-                segments: [
-                    Segment { text: qsTr("Off") },
-                    Segment { text: qsTr("Natural") },
-                    Segment { text: qsTr("Moy") },
-                    Segment { text: qsTr("Meier") }
-                ]
-                onActivated: (index) => Sound.crossfeed = index
-            }
-        }
 
         Card {
             objectName: "soundParametricCard"
@@ -729,7 +467,7 @@ Item {
                     elide: Text.ElideRight
                     font.pixelSize: Appearance.fontSize.small
                     font.weight: Font.DemiBold
-                    color: "white"
+                    color: root.ink
                 }
                 StyledSwitch {
                     id: parametricSwitch
@@ -766,8 +504,8 @@ Item {
                     scheme: root.scheme
                     implicitHeight: 30
                     buttonRadius: height / 2
-                    colBackground: Qt.rgba(1, 1, 1, 0.12)
-                    colBackgroundHover: Qt.rgba(1, 1, 1, 0.18)
+                    colBackground: Qt.alpha(root.ink, 0.12)
+                    colBackgroundHover: Qt.alpha(root.ink, 0.18)
                     leftPadding: 14
                     rightPadding: 14
                     contentItem: StyledText {
@@ -775,7 +513,7 @@ Item {
                         verticalAlignment: Text.AlignVCenter
                         font.pixelSize: Appearance.fontSize.smaller
                         font.weight: Font.DemiBold
-                        color: "white"
+                        color: root.ink
                     }
                     onClicked: parametricPicker.open()
                 }
@@ -784,8 +522,8 @@ Item {
                     visible: Sound.parametricFilterCount > 0
                     implicitHeight: 30
                     buttonRadius: height / 2
-                    colBackground: Qt.rgba(1, 1, 1, 0.08)
-                    colBackgroundHover: Qt.rgba(1, 1, 1, 0.14)
+                    colBackground: Qt.alpha(root.ink, 0.08)
+                    colBackgroundHover: Qt.alpha(root.ink, 0.14)
                     leftPadding: 14
                     rightPadding: 14
                     contentItem: StyledText {
@@ -793,7 +531,7 @@ Item {
                         verticalAlignment: Text.AlignVCenter
                         font.pixelSize: Appearance.fontSize.smaller
                         font.weight: Font.DemiBold
-                        color: "white"
+                        color: root.ink
                     }
                     onClicked: {
                         parametricProblem.text = ""
@@ -806,6 +544,182 @@ Item {
                 title: qsTr("Import Equalizer Profile")
                 nameFilters: [qsTr("Equalizer profiles (*.txt)"), qsTr("All files (*)")]
                 onAccepted: parametricProblem.text = Sound.importParametricEq(selectedFile)
+            }
+        }
+
+        component SwitchLine: Item {
+            id: switchLine
+            property string text
+            property alias checked: lineSwitch.checked
+            signal toggled(bool checked)
+            width: parent ? parent.width : 0
+            height: 32
+            StyledText {
+                anchors.left: parent.left
+                anchors.right: lineSwitch.left
+                anchors.rightMargin: 12
+                anchors.verticalCenter: parent.verticalCenter
+                text: switchLine.text
+                elide: Text.ElideRight
+                font.pixelSize: Appearance.fontSize.smaller
+                color: root.ink
+            }
+            StyledSwitch {
+                id: lineSwitch
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                scheme: root.scheme
+                onToggled: switchLine.toggled(checked)
+            }
+        }
+
+        Card {
+            objectName: "soundChannelsCard"
+            StyledText {
+                text: qsTr("Channels")
+                font.pixelSize: Appearance.fontSize.small
+                font.weight: Font.DemiBold
+                color: root.ink
+            }
+            ControlRow {
+                objectName: "soundBalance"
+                symbol: "balance"
+                from: -1
+                to: 1
+                stepSize: 0.05
+                value: Sound.balance
+                modified: Math.abs(Sound.balance) > 0.001
+                valueText: Math.abs(Sound.balance) < 0.001 ? qsTr("Centre")
+                    : Sound.balance < 0 ? qsTr("L %1").arg(Math.round(-Sound.balance * 100))
+                    : qsTr("R %1").arg(Math.round(Sound.balance * 100))
+                onMoved: (value) => Sound.balance = value
+            }
+            SwitchLine {
+                text: qsTr("Mono")
+                checked: Sound.mono
+                onToggled: (checked) => Sound.mono = checked
+            }
+            SwitchLine {
+                text: qsTr("Swap left and right")
+                checked: Sound.swapChannels
+                onToggled: (checked) => Sound.swapChannels = checked
+            }
+            StyledText {
+                text: qsTr("Headphone crossfeed")
+                font.pixelSize: Appearance.fontSize.smaller
+                color: root.secondaryText
+            }
+            SegmentedControl {
+                objectName: "soundCrossfeed"
+                width: parent.width
+                segmentWidth: (width - 2 * inset) / 4
+                segmentHeight: 30
+                horizontalPadding: 6
+                scheme: root.scheme
+                trackColor: Qt.alpha(root.ink, 0.08)
+                indicatorColor: Qt.alpha(root.ink, 0.92)
+                contentColor: Qt.alpha(root.ink, 0.8)
+                selectedContentColor: root.scheme.surface
+                currentIndex: Sound.crossfeed
+                enabled: !Sound.mono
+                opacity: enabled ? 1 : 0.38
+                segments: [
+                    Segment { text: qsTr("Off") },
+                    Segment { text: qsTr("Natural") },
+                    Segment { text: qsTr("Moy") },
+                    Segment { text: qsTr("Meier") }
+                ]
+                onActivated: (index) => Sound.crossfeed = index
+            }
+        }
+
+        // how songs follow each other, and how loud each is
+        Card {
+            objectName: "soundPlaybackCard"
+
+            StyledText {
+                text: qsTr("Playback")
+                font.pixelSize: Appearance.fontSize.small
+                font.weight: Font.DemiBold
+                color: root.ink
+            }
+            SwitchLine {
+                text: qsTr("Crossfade")
+                checked: Profiles.crossfadeFromProfile ? Profiles.crossfades : Settings.crossfadeEnabled
+                enabled: !Profiles.crossfadeFromProfile
+                onToggled: (checked) => Settings.crossfadeEnabled = checked
+            }
+            ControlRow {
+                visible: Settings.crossfadeEnabled && !Profiles.crossfadeFromProfile
+                symbol: "timer"
+                valueText: Settings.crossfadeDurationSeconds + qsTr(" s")
+                from: 1
+                to: 12
+                stepSize: 1
+                value: Settings.crossfadeDurationSeconds
+                onMoved: (value) => Settings.crossfadeDurationSeconds = Math.round(value)
+            }
+            SwitchLine {
+                text: qsTr("Normalize volume")
+                checked: Settings.normalizeVolume
+                onToggled: (checked) => Settings.normalizeVolume = checked
+            }
+            SwitchLine {
+                objectName: "soundSkipSilence"
+                text: qsTr("Skip silence")
+                checked: Profiles.skipsSilence
+                enabled: !Profiles.skipSilenceFromProfile
+                onToggled: (checked) => Settings.skipSilence = checked
+            }
+        }
+
+        Card {
+            visible: root.immersive
+            Item {
+                width: parent.width
+                height: 40
+                StyledText {
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width - visualizerSwitch.width - 12
+                    text: qsTr("Full-screen player visualizer")
+                    wrapMode: Text.Wrap
+                    font.pixelSize: Appearance.fontSize.small
+                    font.weight: Font.DemiBold
+                    color: root.ink
+                }
+                StyledSwitch {
+                    id: visualizerSwitch
+                    objectName: "immersiveVisualizerQuickSwitch"
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    scheme: root.scheme
+                    enabled: Settings.visualizersEnabled
+                    checked: Settings.immersiveVisualizer
+                    onToggled: Settings.immersiveVisualizer = checked
+                }
+            }
+            StyledText {
+                width: parent.width
+                visible: !Settings.visualizersEnabled
+                text: qsTr("Audio visualizers are disabled in Settings.")
+                wrapMode: Text.Wrap
+                font.pixelSize: Appearance.fontSize.smaller
+                color: root.secondaryText
+            }
+        }
+
+        // the format the service actually delivers for this song
+        Card {
+            visible: Player.streamFormat.length > 0 || Player.reconnecting
+            StyledText {
+                width: parent.width
+                text: Player.reconnecting ? qsTr("Reconnecting to YouTube Music…")
+                                          : qsTr("Streaming %1").arg(Player.streamFormat)
+                wrapMode: Text.Wrap
+                font.pixelSize: Appearance.fontSize.small
+                font.weight: Font.DemiBold
+                color: root.ink
             }
         }
     }

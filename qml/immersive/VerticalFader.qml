@@ -33,6 +33,7 @@ Item {
     property real stepSize: 0.5
     property bool glowing: true
     property color accent: "white"
+    property color capColor: "white"
     property color trackColor: Qt.rgba(1, 1, 1, 0.12)
 
     /// the user moved it; the owner stores the value
@@ -114,7 +115,7 @@ Item {
         Rectangle {
             anchors.fill: parent
             radius: height / 2
-            color: "white"
+            color: root.capColor
             border.width: root.activeFocus ? 2 : 0
             border.color: root.accent
 
@@ -150,8 +151,10 @@ Item {
                 root.moved(next)
             }
         }
+        // the wheel scrolls the panel past a fader that isn't in hand
         onWheel: (wheel) => {
-            if (wheel.angleDelta.y !== 0) {
+            wheel.accepted = root.activeFocus
+            if (root.activeFocus && wheel.angleDelta.y !== 0) {
                 root.step(wheel.angleDelta.y > 0 ? 1 : -1)
             }
         }

@@ -27,7 +27,9 @@ Item {
     id: root
 
     property MaterialScheme scheme: PlayerStyle.darkScheme
-    readonly property color secondaryText: Qt.rgba(1, 1, 1, 0.6)
+    /// what is written, and faintly what it is written on
+    readonly property color ink: scheme.onSurface
+    readonly property color secondaryText: Qt.alpha(root.ink, 0.6)
     readonly property list<string> fades: ["none", "finalSeconds", "entire"]
     readonly property list<string> explanations: [
         qsTr("track just stops when the timer runs out"),
@@ -58,7 +60,7 @@ Item {
         return h + ":" + String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0")
     }
 
-    implicitHeight: column.implicitHeight + 44
+    implicitHeight: column.implicitHeight + 16
 
     Timer {
         interval: 1000
@@ -86,7 +88,7 @@ Item {
         implicitWidth: row.implicitWidth + 8
         implicitHeight: 44
         radius: height / 2
-        color: Qt.rgba(1, 1, 1, 0.08)
+        color: Qt.alpha(root.ink, 0.08)
 
         Row {
             id: row
@@ -99,8 +101,8 @@ Item {
                 symbol: "remove"
                 size: 36
                 iconSize: 20
-                iconColor: "white"
-                colBackgroundHover: Qt.rgba(1, 1, 1, 0.1)
+                iconColor: root.ink
+                colBackgroundHover: Qt.alpha(root.ink, 0.1)
                 enabled: stepper.value > stepper.minimum
                 autoRepeat: true
                 onClicked: stepper.stepped(stepper.value - 1)
@@ -112,7 +114,7 @@ Item {
                 text: stepper.label
                 tabularNumbers: true
                 font.weight: Font.Medium
-                color: "white"
+                color: root.ink
             }
             IconButton {
                 anchors.verticalCenter: parent.verticalCenter
@@ -120,8 +122,8 @@ Item {
                 symbol: "add"
                 size: 36
                 iconSize: 20
-                iconColor: "white"
-                colBackgroundHover: Qt.rgba(1, 1, 1, 0.1)
+                iconColor: root.ink
+                colBackgroundHover: Qt.alpha(root.ink, 0.1)
                 enabled: stepper.value < stepper.maximum
                 autoRepeat: true
                 onClicked: stepper.stepped(stepper.value + 1)
@@ -139,74 +141,37 @@ Item {
         }
     }
 
+    component Choice: TextButton {
+        scheme: root.scheme
+        colBackground: Qt.alpha(root.ink, 0.14)
+        colBackgroundHover: Qt.alpha(root.ink, 0.2)
+        colRipple: Qt.alpha(root.ink, 0.24)
+        labelColor: root.ink
+    }
+
     Column {
         id: column
-        y: 44
         anchors.horizontalCenter: parent.horizontalCenter
-        width: Math.min(parent.width, 380)
-        spacing: 18
+        y: 8
+        width: Math.min(parent.width, 460)
+        spacing: 14
 
-        // the picker and the countdown share a place and cross-fade; the
-        // place grows with a spring to hold the countdown's ring
-        Item {
-            width: parent.width
-            height: Player.sleepTimerRunning ? countdown.implicitHeight : pickers.implicitHeight
+        // what is left, in figures and as a wavy ring that drains
+        PanelCard {
+            scheme: root.scheme
+            visible: Player.sleepTimerRunning
 
-            Behavior on height {
-                ElementMove {}
-            }
-
-            Row {
-                id: pickers
-                anchors.centerIn: parent
-                spacing: 12
-                opacity: Player.sleepTimerRunning ? 0 : 1
-                visible: opacity > 0
-
-                Behavior on opacity {
-                    NumberAnimation { duration: Appearance.duration(240); easing.type: Easing.InOutQuad }
-                }
-
-                Stepper {
-                    value: root.hours
-                    maximum: 12
-                    unit: qsTr("h")
-                    onStepped: (value) => root.hours = value
-                }
-                Stepper {
-                    value: root.minutes
-                    maximum: 59
-                    unit: qsTr("min")
-                    onStepped: (value) => root.minutes = value
-                }
-                Stepper {
-                    visible: Settings.debuggingEnabled
-                    value: root.seconds
-                    maximum: 59
-                    unit: qsTr("s")
-                    onStepped: (value) => root.seconds = value
-                }
-            }
-
-            // what is left, in figures and as a wavy ring that drains
             Item {
-                id: countdown
-                anchors.centerIn: parent
-                implicitWidth: 236
-                implicitHeight: 236
-                width: implicitWidth
-                height: implicitHeight
-                opacity: Player.sleepTimerRunning ? 1 : 0
-                visible: opacity > 0
-
-                Behavior on opacity {
-                    NumberAnimation { duration: Appearance.duration(240); easing.type: Easing.InOutQuad }
-                }
+                width: parent.width
+                height: 236
 
                 SquiggleRing {
-                    anchors.fill: parent
+                    id: ring
+                    anchors.centerIn: parent
+                    width: Math.min(236, parent.width)
+                    height: width
                     color: root.scheme.primary
-                    trackColor: Qt.rgba(1, 1, 1, 0.14)
+                    trackColor: Qt.alpha(root.ink, 0.14)
                     thickness: 5
                     amplitude: 3
                     wavelength: 24
@@ -228,7 +193,7 @@ Item {
                         pixelSize: 40
                         weight: Font.Bold
                         rounded: true
-                        color: "white"
+                        color: root.ink
                     }
                     StyledText {
                         anchors.horizontalCenter: parent.horizontalCenter
@@ -238,60 +203,115 @@ Item {
                     }
                 }
             }
+            Choice {
+                objectName: "sleepTimerCancelButton"
+                width: parent.width
+                symbol: "close"
+                text: qsTr("Cancel Timer")
+                labelColor: root.scheme.error
+                onClicked: Player.cancelSleepTimer()
+            }
         }
 
-        SegmentedControl {
-            id: fadePicker
-            objectName: "sleepTimerFadePicker"
-            width: parent.width
-            segmentWidth: (width - 2 * inset) / 3
+        // after so long, picked in a tap or to the minute
+        PanelCard {
             scheme: root.scheme
-            trackColor: Qt.rgba(1, 1, 1, 0.08)
-            indicatorColor: Qt.rgba(1, 1, 1, 0.92)
-            contentColor: Qt.rgba(1, 1, 1, 0.8)
-            selectedContentColor: "#141414"
-            currentIndex: root.fadeIndex
-            enabled: !Player.sleepTimerRunning
-            opacity: enabled ? 1 : 0.38
-            segments: [
-                Segment { text: qsTr("None") },
-                Segment { text: qsTr("Last 10 Seconds") },
-                Segment { text: qsTr("Whole Timer") }
-            ]
-            onActivated: (index) => Settings.sleepTimerFade = root.fades[index]
-        }
+            visible: !Player.sleepTimerRunning
+            title: qsTr("Stop after a time")
 
-        Column {
-            width: parent.width
-            spacing: 8
+            Row {
+                id: presets
+                width: parent.width
+                spacing: 6
 
-            TextButton {
-                objectName: "sleepTimerStartButton"
-                anchors.horizontalCenter: parent.horizontalCenter
-                scheme: root.scheme
-                symbol: Player.sleepTimerRunning ? "close" : "bedtime"
-                text: Player.sleepTimerRunning ? qsTr("Cancel Timer") : qsTr("Start Timer")
-                colBackground: Qt.rgba(1, 1, 1, 0.14)
-                colBackgroundHover: Qt.rgba(1, 1, 1, 0.2)
-                colRipple: Qt.rgba(1, 1, 1, 0.24)
-                labelColor: Player.sleepTimerRunning ? root.scheme.error : "white"
-                enabled: Player.sleepTimerRunning || root.duration > 0
-                onClicked: {
-                    if (Player.sleepTimerRunning) {
-                        Player.cancelSleepTimer()
-                    } else {
-                        Player.startSleepTimer(root.duration, Settings.sleepTimerFade)
+                Repeater {
+                    model: [15, 30, 45, 60, 90]
+
+                    delegate: RippleButton {
+                        id: preset
+
+                        required property int modelData
+                        readonly property bool chosen: root.hours * 60 + root.minutes === modelData && (!Settings.debuggingEnabled || root.seconds === 0)
+
+                        width: (presets.width - 4 * presets.spacing) / 5
+                        implicitHeight: 36
+                        padding: 0
+                        scheme: root.scheme
+                        buttonRadius: chosen ? Appearance.rounding.small : height / 2
+                        colBackground: chosen ? root.scheme.primary : Qt.alpha(root.ink, 0.08)
+                        colBackgroundHover: chosen ? root.scheme.primaryHover : Qt.alpha(root.ink, 0.14)
+                        Accessible.name: modelData + " " + qsTr("min")
+                        onClicked: {
+                            root.hours = Math.floor(modelData / 60)
+                            root.minutes = modelData % 60
+                            root.seconds = 0
+                        }
+
+                        contentItem: StyledText {
+                            horizontalAlignment: Text.AlignHCenter
+                            text: preset.modelData
+                            tabularNumbers: true
+                            font.pixelSize: Appearance.fontSize.smallie
+                            font.weight: Font.DemiBold
+                            color: preset.chosen ? root.scheme.onPrimary : root.ink
+                        }
                     }
                 }
             }
 
-            // stop when the song playing, or a number of songs, has ended,
-            // whatever their length; stacked when the row would not fit
+            Grid {
+                readonly property real wide: (Settings.debuggingEnabled ? 3 : 2) * (hoursStepper.implicitWidth + spacing) - spacing
+                anchors.horizontalCenter: parent.horizontalCenter
+                columns: wide <= parent.width ? 3 : 1
+                spacing: 8
+
+                Stepper {
+                    id: hoursStepper
+                    value: root.hours
+                    maximum: 12
+                    unit: qsTr("h")
+                    labelWidth: 52
+                    onStepped: (value) => root.hours = value
+                }
+                Stepper {
+                    value: root.minutes
+                    maximum: 59
+                    unit: qsTr("min")
+                    labelWidth: 52
+                    onStepped: (value) => root.minutes = value
+                }
+                Stepper {
+                    visible: Settings.debuggingEnabled
+                    value: root.seconds
+                    maximum: 59
+                    unit: qsTr("s")
+                    labelWidth: 52
+                    onStepped: (value) => root.seconds = value
+                }
+            }
+
+            TextButton {
+                objectName: "sleepTimerStartButton"
+                width: parent.width
+                scheme: root.scheme
+                symbol: "bedtime"
+                text: qsTr("Start Timer")
+                enabled: root.duration > 0
+                onClicked: Player.startSleepTimer(root.duration, Settings.sleepTimerFade)
+            }
+        }
+
+        // when the song playing, or a number of songs, has ended, whatever
+        // their length; stacked when the row would not fit
+        PanelCard {
+            scheme: root.scheme
+            visible: !Player.sleepTimerRunning
+            title: qsTr("Stop when songs end")
+
             Grid {
                 id: songEnd
                 readonly property bool fits: songsStepper.implicitWidth + songEndButton.implicitWidth + spacing <= parent.width
                 anchors.horizontalCenter: parent.horizontalCenter
-                visible: !Player.sleepTimerRunning
                 columns: fits ? 2 : 1
                 spacing: 8
                 horizontalItemAlignment: Grid.AlignHCenter
@@ -307,24 +327,42 @@ Item {
                     labelWidth: 32
                     onStepped: (value) => root.songs = value
                 }
-                TextButton {
+                Choice {
                     id: songEndButton
                     objectName: "sleepTimerSongEndButton"
-                    scheme: root.scheme
                     symbol: "music_off"
                     text: root.songs === 1 ? qsTr("End of Song") : qsTr("After %n Songs", "", root.songs)
-                    colBackground: Qt.rgba(1, 1, 1, 0.14)
-                    colBackgroundHover: Qt.rgba(1, 1, 1, 0.2)
-                    colRipple: Qt.rgba(1, 1, 1, 0.24)
-                    labelColor: "white"
                     enabled: Player.hasSong && Player.durationMs > 0
                     onClicked: Player.startSleepTimerAfterSongs(root.songs, Settings.sleepTimerFade)
                 }
             }
+        }
 
+        PanelCard {
+            scheme: root.scheme
+            visible: !Player.sleepTimerRunning
+            title: qsTr("Fade Out")
+
+            SegmentedControl {
+                objectName: "sleepTimerFadePicker"
+                width: parent.width
+                segmentWidth: (width - 2 * inset) / 3
+                horizontalPadding: 6
+                scheme: root.scheme
+                trackColor: Qt.alpha(root.ink, 0.08)
+                indicatorColor: Qt.alpha(root.ink, 0.92)
+                contentColor: Qt.alpha(root.ink, 0.8)
+                selectedContentColor: root.scheme.surface
+                currentIndex: root.fadeIndex
+                segments: [
+                    Segment { text: qsTr("None") },
+                    Segment { text: qsTr("Last 10 Seconds") },
+                    Segment { text: qsTr("Whole Timer") }
+                ]
+                onActivated: (index) => Settings.sleepTimerFade = root.fades[index]
+            }
             StyledText {
                 width: parent.width
-                horizontalAlignment: Text.AlignHCenter
                 text: root.explanations[root.fadeIndex]
                 wrapMode: Text.Wrap
                 font.pixelSize: Appearance.fontSize.smaller

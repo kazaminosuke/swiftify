@@ -20,41 +20,41 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Swiftify
 
-// the macos playback menu, which on linux lives behind the top bar's overflow
-// button. labels follow the player's state, as the menu bar's did.
+// what can be done with the playback that has no button of its own in the
+// player bar, behind the top bar's overflow button.
 StyledMenu {
     id: root
 
     StyledMenuItem {
-        text: Player.playing ? qsTr("Pause") : qsTr("Play")
-        symbol: Player.playing ? "pause" : "play_arrow"
+        text: qsTr("Open Immersive Player")
+        symbol: "open_in_full"
         enabled: Player.hasSong
-        onTriggered: Player.togglePlayback()
+        onTriggered: UiState.immersiveOpen = true
     }
     StyledMenuItem {
-        text: qsTr("Next Song")
-        symbol: "skip_next"
-        enabled: Player.canSkipForward
-        onTriggered: Player.skipForward()
+        objectName: "soundPanelItem"
+        text: qsTr("Equalizer and Tempo")
+        symbol: "tune"
+        onTriggered: UiState.openPanel("sound")
     }
     StyledMenuItem {
-        text: qsTr("Previous Song")
-        symbol: "skip_previous"
-        enabled: Player.canSkipBackward
-        onTriggered: Player.skipBackward()
+        objectName: "sleepTimerItem"
+        text: Player.sleepTimerRunning ? qsTr("Sleep Timer Running…") : qsTr("Sleep Timer…")
+        symbol: "bedtime"
+        onTriggered: UiState.openPanel("sleep")
     }
     StyledMenuSeparator {}
-    StyledMenuItem {
-        text: qsTr("Skip Forward 10 Seconds")
-        symbol: "forward_10"
-        enabled: Player.hasSong
-        onTriggered: Player.seekBy(10000)
-    }
     StyledMenuItem {
         text: qsTr("Skip Back 10 Seconds")
         symbol: "replay_10"
         enabled: Player.hasSong
         onTriggered: Player.seekBy(-10000)
+    }
+    StyledMenuItem {
+        text: qsTr("Skip Forward 10 Seconds")
+        symbol: "forward_10"
+        enabled: Player.hasSong
+        onTriggered: Player.seekBy(10000)
     }
     StyledMenuItem {
         objectName: "abRepeatItem"
@@ -63,38 +63,6 @@ StyledMenu {
         symbol: Player.loopActive ? "repeat_on" : "laps"
         enabled: Player.hasSong && Player.durationMs > 0
         onTriggered: Player.markLoopPoint()
-    }
-    StyledMenuSeparator {}
-    StyledMenuItem {
-        text: qsTr("Increase Volume")
-        symbol: "volume_up"
-        enabled: true
-        onTriggered: Player.adjustVolume(0.05)
-    }
-    StyledMenuItem {
-        text: qsTr("Decrease Volume")
-        symbol: "volume_down"
-        enabled: true
-        onTriggered: Player.adjustVolume(-0.05)
-    }
-    StyledMenuItem {
-        text: Player.volume <= 0.01 ? qsTr("Unmute") : qsTr("Mute")
-        symbol: Player.volume <= 0.01 ? "volume_up" : "volume_off"
-        enabled: true
-        onTriggered: Player.toggleMute()
-    }
-    StyledMenuSeparator {}
-    StyledMenuItem {
-        text: Player.shuffle ? qsTr("Shuffle Off") : qsTr("Shuffle On")
-        symbol: "shuffle"
-        enabled: Player.hasSong
-        onTriggered: Player.toggleShuffle()
-    }
-    StyledMenuItem {
-        text: Player.repeatMode === Player.RepeatMode.One ? qsTr("Repeat song") : (Player.repeatMode === Player.RepeatMode.All ? qsTr("Repeat queue") : qsTr("Repeat off"))
-        symbol: Player.repeatMode === Player.RepeatMode.One ? "repeat_one" : "repeat"
-        enabled: Player.hasSong
-        onTriggered: Player.cycleRepeatMode()
     }
     StyledMenuSeparator {}
     StyledMenuItem {
