@@ -1,0 +1,5 @@
+# cargo run in this folder (tests, cargo about) builds as CMake does: aws-lc-sys
+# builds its own AWS-LC rather than linking one found on the system (see
+# CMakeLists.txt, where Corrosion sets the same)
+[env]
+AWS_LC_SYS_USE_SYSTEM = "0"

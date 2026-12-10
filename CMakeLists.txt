@@ -133,6 +133,11 @@ corrosion_import_crate(
     FEATURES ${SWIFTIFY_CORE_FEATURES})
 target_include_directories(spotify_core INTERFACE
     ${SWIFTIFY_CORE_DIR}/include)
+# aws-lc-sys (the TLS behind YouTube Music) links an AWS-LC it finds on the
+# system instead of building its own, dynamically and through bindings whose
+# symbol prefix need not match, which the staticlib can't carry. It always
+# builds its own, so every build is the same whatever the system has
+corrosion_set_env_vars(spotify_core AWS_LC_SYS_USE_SYSTEM=0)
 # what rustc reports as the staticlib's native dependencies
 # (cargo rustc -- --print native-static-libs).
 if(APPLE)
