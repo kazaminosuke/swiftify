@@ -219,4 +219,16 @@ void PlayTracker::finish()
     m_heardMs = 0;
 }
 
+shuffle::PlayCounts PlayHistory::songPlays() const
+{
+    shuffle::PlayCounts plays;
+    plays.reserve(m_records.size());
+    for (const PlayRecord &record : m_records) {
+        shuffle::Plays &song = plays[record.song.uri];
+        ++song.count;
+        song.lastPlayedMs = std::max(song.lastPlayedMs, record.startedAt.toMSecsSinceEpoch());
+    }
+    return plays;
+}
+
 } // namespace swiftify

@@ -948,5 +948,12 @@
   "Born %1": "Geboren %1",
   "Disbanded %1": "Aufgelöst %1",
   "Died %1": "Gestorben %1",
-  "About the Artist": "Über den Künstler"
+  "About the Artist": "Über den Künstler",
+  "Order": "Reihenfolge",
+  "Random": "Zufällig",
+  "Favourites First": "Favoriten zuerst",
+  "Spread Artists": "Künstler verteilen",
+  "Songs you have played often, and lately, tend to come sooner. Every song still comes.": "Songs, die du oft und kürzlich gehört hast, kommen eher früher. Jeder Song kommt trotzdem an die Reihe.",
+  "Each artist's songs are spread across the queue instead of coming together.": "Die Songs eines Künstlers werden über die Warteschlange verteilt, statt nacheinander zu kommen.",
+  "Every order is as likely as any other.": "Jede Reihenfolge ist gleich wahrscheinlich."
 }

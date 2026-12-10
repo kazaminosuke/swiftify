@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "playback/Shuffle.h"
 #include "stats/StatsTypes.h"
 
 #include <QElapsedTimer>
@@ -48,6 +49,8 @@ public:
     static bool counts(const Song &song, qint64 listenedMs);
 
     const QList<PlayRecord> &records() const { return m_records; }
+    /// how many times each song was heard and when last, by uri
+    shuffle::PlayCounts songPlays() const;
     /// keeps the play when it counts; reports whether it did
     bool record(const Song &song, const QDateTime &startedAt, qint64 listenedMs);
     /// the whole history as csv, a header and a play a row

@@ -210,6 +210,12 @@ PlaybackController::PlaybackController(PlaybackCore *core, SpotifySession *sessi
     connect(this, &PlaybackController::currentSongChanged, this, &PlaybackController::updateSleepAhead);
     connect(this, &PlaybackController::repeatModeChanged, this, &PlaybackController::updateSleepAhead);
     connect(this, &PlaybackController::shuffleChanged, this, &PlaybackController::schedulePlaybackSave);
+    // another kind of shuffle reorders what is still to come
+    connect(m_settings, &Settings::shuffleModeChanged, this, [this] {
+        if (!m_shuffle || m_queue.size() < 2) return;
+        rebuildShuffledQueue(m_currentSong);
+        queueDidChange();
+    });
     connect(this, &PlaybackController::repeatModeChanged, this, &PlaybackController::schedulePlaybackSave);
     connect(this, &PlaybackController::playingChanged, this, [this] {
         if (m_playing) m_checkpointTimer.start();
@@ -681,8 +687,7 @@ bool PlaybackController::canSkipForward() const
 
 void PlaybackController::rebuildShuffledQueue(const std::optional<Song> &startingWith)
 {
-    QList<Song> remaining = m_queue;
-    std::shuffle(remaining.begin(), remaining.end(), *QRandomGenerator::global());
+    QList<Song> remaining = shuffledSongs(m_queue);
     if (startingWith) {
         const auto found = std::find_if(remaining.begin(), remaining.end(),
                                          [&](const Song &song) { return song.isSameInstance(*startingWith); });
@@ -693,6 +698,13 @@ void PlaybackController::rebuildShuffledQueue(const std::optional<Song> &startin
         }
     }
     m_shuffledQueue = remaining;
+}
+
+QList<Song> PlaybackController::shuffledSongs(const QList<Song> &songs) const
+{
+    const shuffle::Mode mode = shuffle::modeFromName(m_settings->shuffleMode());
+    const shuffle::PlayCounts plays = mode == shuffle::Mode::Favourites && m_playCounts ? m_playCounts() : shuffle::PlayCounts();
+    return shuffle::shuffled(songs, mode, plays, QDateTime::currentMSecsSinceEpoch(), *QRandomGenerator::global());
 }
 
 void PlaybackController::refreshSongDetails(const QList<Song> &fresh)
@@ -1030,8 +1042,7 @@ void PlaybackController::appendRadioTracks(quint64 queueRevision, const QList<So
     }
     m_queue.append(additions);
     if (m_shuffle) {
-        std::shuffle(additions.begin(), additions.end(), *QRandomGenerator::global());
-        m_shuffledQueue.append(additions);
+        m_shuffledQueue.append(shuffledSongs(additions));
     }
     if (m_resumeQueueAtTail && m_repeatMode == RepeatMode::Off) {
         if (const auto next = nextQueueSong(false)) {

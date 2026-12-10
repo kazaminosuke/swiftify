@@ -959,5 +959,12 @@
   "Born %1": "Родился(-ась) %1",
   "Disbanded %1": "Распалась в %1",
   "Died %1": "Умер(ла) %1",
-  "About the Artist": "Об исполнителе"
+  "About the Artist": "Об исполнителе",
+  "Order": "Порядок",
+  "Random": "Случайно",
+  "Favourites First": "Сначала любимые",
+  "Spread Artists": "Разносить исполнителей",
+  "Songs you have played often, and lately, tend to come sooner. Every song still comes.": "Треки, которые вы часто и недавно слушали, чаще идут раньше. Прозвучат все треки.",
+  "Each artist's songs are spread across the queue instead of coming together.": "Треки одного исполнителя распределяются по очереди, а не идут подряд.",
+  "Every order is as likely as any other.": "Любой порядок равновероятен."
 }

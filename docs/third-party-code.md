@@ -14,6 +14,7 @@ Swiftify 本体のライセンスは GPL-3.0-or-later。再利用の方針は [A
 | `spotify-core/src/youtube/resolver_assets/CAYA.js`、`resolver.rs` のプレーヤー判定 | Caya innertube-rs `src/utils/decipher.rs` | MIT | `resolver_assets/NOTICE.md` |
 | `resolver_assets/yt.solver.*.min.js` | yt-dlp/ejs 0.8.0（ytm-rs `90b86ac` 経由、未改変） | Unlicense（同梱の meriyah は ISC、astring は MIT） | `resolver_assets/NOTICE.md` |
 | `spotify-core/src/crossfeed.rs`（ヘッドホンのクロスフィード） | libbs2b 3.1.0 `src/bs2b.c` の `init` と `cross_feed_d`（Boris Mikhaylov） | MIT | ファイル先頭の著作権表示と許諾文、`packaging/licenses/libbs2b.LICENSE` |
+| `src/playback/WeightedShuffle.cpp`（よく聴く曲を先にするシャッフル） | MusicBeatSP `QueueShuffle.kt` の `weightedShuffle`・`weightedScore`・`avoidIdentityShuffle`（`913376c`） | GPL-3.0-only | ファイル先頭の SPDX（`GPL-3.0-only`）、出典、改変の旨と日付 |
 | `spotify-core/src/youtube/lrclib.rs` の `strip_paired_chinese_translations` | MusicBeatSP `NetEaseLyrics.kt` の `removePairedChineseTranslationRows`（2026-12-01） | GPL-3.0-only | 関数のコメントとファイル先頭の SPDX（`GPL-3.0-or-later AND GPL-3.0-only`） |
 
 ## アイデアだけを参考にした機能
@@ -35,6 +36,7 @@ Swiftify 本体のライセンスは GPL-3.0-or-later。再利用の方針は [A
 | アルバム・プレイリスト別の再生プロファイル（速度・EQ・クロスフェード・無音スキップ） | 2026-12-10 | MusicBeatSP の `PlaylistPlaybackProfile`（0e17fe79、83f5549） |
 | 無音スキップ（長い無音を両端だけ残して縮め、時計は省いた分だけ進める） | 2026-12-10 | MusicBeatSP が使う Media3 の `SilenceSkippingAudioProcessor`。閾値と保持時間の考え方のみで、コードは Swiftify 独自 |
 | アーティストページの署名・ロゴと外部メタデータ（Wikidata・Wikipedia・Commons） | 2026-12-10 | MusicBeatSP v3.4.3 の `ArtistSignatures.kt`・`AppleArtistLogo.kt`・`AppleArtistArt.kt`（表示の発想のみ。データ源とコードは独自） |
+| アーティストを分散するシャッフル（アーティストごとに等間隔へ配置） | 2026-12-10 | Martin Fiedler「The art of shuffling music」（2009）の balanced shuffle の考え方。コードは独自 |
 
 ## 参照プロジェクトのライセンス
 

@@ -978,5 +978,12 @@
   "Born %1": "生年月日 %1",
   "Disbanded %1": "解散 %1",
   "Died %1": "没 %1",
-  "About the Artist": "アーティストについて"
+  "About the Artist": "アーティストについて",
+  "Order": "順序",
+  "Random": "ランダム",
+  "Favourites First": "よく聴く曲を先に",
+  "Spread Artists": "アーティストを分散",
+  "Songs you have played often, and lately, tend to come sooner. Every song still comes.": "よく聴く曲や最近聴いた曲が先に来やすくなります。すべての曲が再生されることに変わりはありません。",
+  "Each artist's songs are spread across the queue instead of coming together.": "同じアーティストの曲が続かないよう、キュー全体に散らばります。",
+  "Every order is as likely as any other.": "どの順序も同じ確率で選ばれます。"
 }

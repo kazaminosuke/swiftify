@@ -32,6 +32,7 @@
 #if defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
 #include "audio/AudioShaping.h"
 #include "playback/PlaybackProfiles.h"
+#include "playback/Shuffle.h"
 #include "system/dbus/Mpris.h"
 #include "system/dbus/SongNotifier.h"
 
@@ -2115,6 +2116,100 @@ private slots:
     // The core bounds tempo, pitch and gains itself, but the panel and MPRIS
     // read these values. A stored tempo of 3 was reported as the rate while
     // the core played at 2, and a NaN reached the D-Bus property.
+    // spread: an artist's songs come apart, as evenly as their share allows
+    void theSpreadShuffleKeepsAnArtistsSongsApart()
+    {
+        QList<Song> songs;
+        const QStringList artists {QStringLiteral("Aimer"), QStringLiteral("LiSA"), QStringLiteral("Eve, Suis")};
+        for (int index = 0; index < 12; ++index) {
+            Song song;
+            song.uri = QStringLiteral("s%1").arg(index);
+            song.artists = artists.at(index % 3);
+            songs.append(song);
+        }
+        // bunched up the way an artist's page lists them
+        std::sort(songs.begin(), songs.end(), [](const Song &a, const Song &b) { return a.artists < b.artists; });
+        QCOMPARE(shuffle::spreadKey(songs.first()), QStringLiteral("aimer"));
+        QCOMPARE(shuffle::spreadKey(songs.last()), QStringLiteral("lisa"));
+        int randomRuns = 0;
+        int spreadRuns = 0;
+        for (quint32 seed = 1; seed <= 200; ++seed) {
+            const auto runs = [](const QList<Song> &order) {
+                int count = 0;
+                for (int at = 1; at < order.size(); ++at) count += shuffle::spreadKey(order[at]) == shuffle::spreadKey(order[at - 1]);
+                return count;
+            };
+            QRandomGenerator random(seed);
+            const QList<Song> spread = shuffle::shuffled(songs, shuffle::Mode::Spread, {}, 0, random);
+            QCOMPARE(spread.size(), songs.size());
+            spreadRuns += runs(spread);
+            randomRuns += runs(shuffle::shuffled(songs, shuffle::Mode::Random, {}, 0, random));
+        }
+        // three even artists: a plain shuffle puts the same one twice in a
+        // row about 2.75 times a queue; spread almost never does
+        qInfo() << "same artist twice in a row, per queue: random" << randomRuns / 200.0 << "spread" << spreadRuns / 200.0;
+        QVERIFY(spreadRuns * 10 < randomRuns);
+    }
+
+    // favourites (MusicBeatSP's weighting): what was played often and lately
+    // comes sooner, and everything still comes
+    void theFavouritesShuffleLeansOnWhatWasPlayed()
+    {
+        const qint64 now = QDateTime(QDate(2026, 12, 10), QTime(12, 0)).toMSecsSinceEpoch();
+        QCOMPARE(shuffle::favouriteWeight({}, now), 1.0);
+        const double loved = shuffle::favouriteWeight({50, now - 60'000}, now);
+        QVERIFY(loved > 3.0 && loved <= 3.15);
+        QVERIFY(shuffle::favouriteWeight({50, now - 365LL * 24 * 3600 * 1000}, now) < 2.41);
+        QList<Song> songs;
+        for (int index = 0; index < 10; ++index) {
+            Song song;
+            song.uri = QStringLiteral("s%1").arg(index);
+            songs.append(song);
+        }
+        const shuffle::PlayCounts plays {{QStringLiteral("s9"), {50, now - 60'000}}};
+        int lovedFirst = 0;
+        for (quint32 seed = 1; seed <= 1000; ++seed) {
+            QRandomGenerator random(seed);
+            const QList<Song> order = shuffle::shuffled(songs, shuffle::Mode::Favourites, plays, now, random);
+            QCOMPARE(order.size(), songs.size());
+            lovedFirst += order.first().uri == QStringLiteral("s9");
+        }
+        // weight 3.1 against nine of 1: first about a quarter of the time,
+        // rather than a tenth
+        qInfo() << "the loved song came first" << lovedFirst << "times in 1000";
+        QVERIFY(lovedFirst > 200 && lovedFirst < 350);
+        // never handed back unchanged
+        QCOMPARE(shuffle::avoidingIdentity({0, 1, 2}), (QList<int> {1, 2, 0}));
+        QCOMPARE(shuffle::avoidingIdentity({2, 0, 1}), (QList<int> {2, 0, 1}));
+    }
+
+    void theShuffleModeReordersWhatIsToCome()
+    {
+        Rig rig;
+        rig.settings.setShuffleMode(QStringLiteral("spread"));
+        QList<Song> queue = makeQueue(8);
+        for (int index = 0; index < queue.size(); ++index) {
+            queue[index].artists = index < 4 ? QStringLiteral("One") : QStringLiteral("Two");
+        }
+        int asked = 0;
+        rig.player.setPlayCounts([&asked] {
+            ++asked;
+            return shuffle::PlayCounts();
+        });
+        SongListModel model;
+        model.setSongs(queue);
+        rig.player.shufflePlay(&model);
+        rig.finishLoading();
+        QCOMPARE(rig.player.activeQueue().size(), 8);
+        // spread asks nothing of the history; favourites does
+        QCOMPARE(asked, 0);
+        const QString playing = rig.player.currentSong().uri;
+        rig.settings.setShuffleMode(QStringLiteral("favourites"));
+        QCOMPARE(asked, 1);
+        QCOMPARE(rig.player.currentSong().uri, playing);
+        QCOMPARE(rig.player.activeQueue().first().uri, playing);
+    }
+
     // an album's or playlist's own speed, curve, crossfade and silence
     // skipping play over the settings while it plays, and only then
     void aPlaylistPlaysWithItsOwnProfile()

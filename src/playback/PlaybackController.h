@@ -18,12 +18,14 @@
 
 #pragma once
 
+#include "playback/Shuffle.h"
 #include "core/Async.h"
 #include "library/SongListModel.h"
 #include "playback/InteractionState.h"
 #include "playback/Lyrics.h"
 #include "spotify/SpotifyTypes.h"
 
+#include <functional>
 #include <QCache>
 #include <QDateTime>
 #include <QDeadlineTimer>
@@ -229,6 +231,9 @@ public:
     /// a playback profile's crossfade: -1 follows the settings, 0 is off,
     /// more is its length in seconds
     void setCrossfadeOverride(int seconds);
+    /// how often and how lately each song was heard, for the Favourites
+    /// shuffle: asked for each time a queue is shuffled
+    void setPlayCounts(std::function<shuffle::PlayCounts()> source) { m_playCounts = std::move(source); }
     bool crossfadeEnabled() const;
     int crossfadeSeconds() const;
     /// debugging: plays a song whose load never finishes, so the loading
@@ -346,6 +351,8 @@ private:
     qsizetype upcomingQueueIndex(const Song &song) const;
     void beginPlayback(const Song &song, const QList<Song> &queue, bool fromSearch);
     void setPlayingCollection(const SongListModel *model);
+    /// `songs` in the order the shuffle mode in the settings draws
+    QList<Song> shuffledSongs(const QList<Song> &songs) const;
     void startPlayback(const Song &song, bool recordHistory = true, bool fromSearch = false,
                        quint32 crossfadeDurationMs = 0, quint32 initialPositionMs = 0);
     QCoro::Task<> runStartPlayback(Song song, CancelToken token, bool fromSearch, bool steppingBack,
@@ -474,6 +481,7 @@ private:
     QString m_playingCollection;
     QString m_playingCollectionName;
     int m_crossfadeOverride = -1;
+    std::function<shuffle::PlayCounts()> m_playCounts;
     quint32 m_crossfadeMs = 0;
     QDeadlineTimer m_crossfadeDeadline;
     void setStreamFormat(const QString &format);

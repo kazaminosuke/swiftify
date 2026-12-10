@@ -201,6 +201,7 @@ void Settings::load()
     m_crossfadeDurationSeconds = std::clamp(
         stored<int>(m_store, "crossfadeDurationSeconds", m_crossfadeDurationSeconds), 1, 12);
     m_crossfadeWithinAlbums = stored<bool>(m_store, "crossfadeWithinAlbums", m_crossfadeWithinAlbums);
+    m_shuffleMode = stored<QString>(m_store, "shuffleMode", m_shuffleMode);
     m_replayGainUntaggedDb = (std::isfinite(stored<double>(m_store, "replayGainUntaggedDb", m_replayGainUntaggedDb)) ? std::clamp(stored<double>(m_store, "replayGainUntaggedDb", m_replayGainUntaggedDb), -15.0, 15.0) : 0.0);
     m_replayGainPreampDb = (std::isfinite(stored<double>(m_store, "replayGainPreampDb", m_replayGainPreampDb)) ? std::clamp(stored<double>(m_store, "replayGainPreampDb", m_replayGainPreampDb), -15.0, 15.0) : 0.0);
     m_replayGainMode = oneOf(stored<QString>(m_store, "replayGainMode", m_replayGainMode), {QStringLiteral("auto"), QStringLiteral("album"), QStringLiteral("track")}, QStringLiteral("auto"));
@@ -649,6 +650,16 @@ void Settings::setCrossfadeWithinAlbums(bool value)
     m_crossfadeWithinAlbums = value;
     m_store.setValue(QStringLiteral("crossfadeWithinAlbums"), value);
     emit crossfadeWithinAlbumsChanged();
+}
+
+void Settings::setShuffleMode(const QString &value)
+{
+    if (m_shuffleMode == value) {
+        return;
+    }
+    m_shuffleMode = value;
+    m_store.setValue(QStringLiteral("shuffleMode"), value);
+    emit shuffleModeChanged();
 }
 
 void Settings::setLyricsGlobalOffsetMs(int raw)

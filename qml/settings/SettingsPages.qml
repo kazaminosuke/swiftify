@@ -247,6 +247,32 @@ Item {
             }
 
             ContentSection {
+                title: qsTr("Shuffle")
+                symbol: "shuffle"
+
+                ConfigSelection {
+                    objectName: "shuffleModeSelection"
+                    text: qsTr("Order")
+                    stackWhenNarrow: true
+                    readonly property var modes: ["random", "favourites", "spread"]
+                    currentIndex: Math.max(0, modes.indexOf(Settings.shuffleMode))
+                    segments: [
+                        Segment { text: qsTr("Random") },
+                        Segment { text: qsTr("Favourites First") },
+                        Segment { text: qsTr("Spread Artists") }
+                    ]
+                    onActivated: (index) => Settings.shuffleMode = modes[index]
+                }
+                NoteText {
+                    text: Settings.shuffleMode === "favourites"
+                        ? qsTr("Songs you have played often, and lately, tend to come sooner. Every song still comes.")
+                        : Settings.shuffleMode === "spread"
+                        ? qsTr("Each artist's songs are spread across the queue instead of coming together.")
+                        : qsTr("Every order is as likely as any other.")
+                }
+            }
+
+            ContentSection {
                 title: qsTr("Sleep Timer")
                 symbol: "bedtime"
 

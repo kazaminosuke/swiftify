@@ -68,6 +68,7 @@ class Settings : public QObject {
     Q_PROPERTY(bool crossfadeEnabled READ crossfadeEnabled WRITE setCrossfadeEnabled NOTIFY crossfadeEnabledChanged FINAL)
     Q_PROPERTY(int crossfadeDurationSeconds READ crossfadeDurationSeconds WRITE setCrossfadeDurationSeconds NOTIFY crossfadeDurationSecondsChanged FINAL)
     Q_PROPERTY(bool crossfadeWithinAlbums READ crossfadeWithinAlbums WRITE setCrossfadeWithinAlbums NOTIFY crossfadeWithinAlbumsChanged FINAL)
+    Q_PROPERTY(QString shuffleMode READ shuffleMode WRITE setShuffleMode NOTIFY shuffleModeChanged FINAL)
     /// what a music file without replaygain tags plays at, from -15 to 15 dB
     Q_PROPERTY(double replayGainUntaggedDb READ replayGainUntaggedDb WRITE setReplayGainUntaggedDb NOTIFY replayGainUntaggedDbChanged FINAL)
     /// added to a file's replaygain tag, from -15 to 15 dB (never past its peak)
@@ -218,6 +219,8 @@ public:
     void setCrossfadeDurationSeconds(int value);
     bool crossfadeWithinAlbums() const { return m_crossfadeWithinAlbums; }
     void setCrossfadeWithinAlbums(bool value);
+    QString shuffleMode() const { return m_shuffleMode; }
+    void setShuffleMode(const QString &value);
     double replayGainUntaggedDb() const { return m_replayGainUntaggedDb; }
     void setReplayGainUntaggedDb(double value);
     double replayGainPreampDb() const { return m_replayGainPreampDb; }
@@ -332,6 +335,7 @@ signals:
     void crossfadeEnabledChanged();
     void crossfadeDurationSecondsChanged();
     void crossfadeWithinAlbumsChanged();
+    void shuffleModeChanged();
     void replayGainUntaggedDbChanged();
     void replayGainPreampDbChanged();
     void replayGainModeChanged();
@@ -398,6 +402,7 @@ private:
     bool m_crossfadeEnabled = false;
     int m_crossfadeDurationSeconds = 5;
     bool m_crossfadeWithinAlbums = false;
+    QString m_shuffleMode = QStringLiteral("random");
     double m_replayGainUntaggedDb = 0.0;
     double m_replayGainPreampDb = 0.0;
     QString m_replayGainMode = QStringLiteral("auto");

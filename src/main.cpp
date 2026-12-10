@@ -404,6 +404,8 @@ int main(int argc, char *argv[])
     SpectrumSource spectrum(&core, &player);
     PlayHistory listeningHistory(PlayHistory::defaultPath());
     PlayTracker listeningTracker(&player, &listeningHistory);
+    // the Favourites shuffle leans on what was heard most, and lately
+    player.setPlayCounts([&listeningHistory] { return listeningHistory.songPlays(); });
     StatsStore stats(&settings, &session, &network, &listeningHistory, &listeningTracker);
 
     QObject::connect(&instance, &SingleInstance::commandReceived, &app, &AppController::handleCommand);
