@@ -56,7 +56,7 @@ ZIP を削除します。試用中に編集した音楽ファイルや同じ場�
 
 試用版では、ローカル再生と音声処理を上記の手順で確認できます。
 YouTube Music の配信経路と候補の比較は [CachyOS での検証手順](youtube-music-cachyos-validation.md)を参照してください。
-[Alignment Lab](../tools/alignment-lab/README.md) は別途ビルドする任意ツールです。
+歌詞の翻訳・読みがな・タイミング補正は [AI 機能](ai-features.md)を参照してください。
 
 ## CachyOS でソースからビルドする場合
 
@@ -67,7 +67,8 @@ Rustup を利用している環境では既存のツールチェーンを使用�
 
 ```bash
 sudo pacman -S --needed base-devel git cmake ninja pkgconf qcoro \
-  qt6-base qt6-declarative qt6-shadertools qt6-wayland libpulse alsa-lib
+  qt6-base qt6-declarative qt6-shadertools qt6-wayland libpulse alsa-lib \
+  clang vulkan-headers spirv-headers shaderc
 ```
 
 フォークのチェックアウトのルートで実行します。

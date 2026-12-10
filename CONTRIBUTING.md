@@ -34,7 +34,7 @@ for a Windows build.
 | `spotify-core/` | Rust desktop playback and DSP plus the optional Spotify integration |
 | `translations/` | Qt translation catalogs |
 | `tools/shape_atlas/` | Material 3 shape atlas generator |
-| `tools/alignment-lab/` | Optional standalone alignment tool |
+| `ai/` | `swiftify-ai`, the helper that runs AI models on this computer ([design](docs/ai-features.md)) |
 | `third_party/` | Material Color Utilities and rounded-polygon-qmljs |
 | `tests/` | Qt Test suites, rendering benchmark and static checks |
 | `packaging/` | Packaging definitions, desktop entry, icons and license notices |

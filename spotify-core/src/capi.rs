@@ -45,7 +45,9 @@ use std::{
 
 use tokio::{runtime::{Builder, Runtime}, sync::{oneshot, watch}};
 
-use crate::{SpotifyCore, equalizer_frequencies, youtube::{self, YoutubeMusic}};
+use swiftify_native_audio::media::MediaCancellation;
+
+use crate::{SpotifyCore, equalizer_frequencies, file_playback::PlaybackMedia, youtube::{self, YoutubeMusic}};
 
 /// two workers are plenty for one session's network traffic, and keep the
 /// process from starting a thread per core for a music player.
@@ -607,6 +609,60 @@ pub unsafe extern "C" fn swiftify_core_youtube_cancel_request(core: *const Swift
     if let Some(cancel) = pending {
         let _ = cancel.send(());
     }
+}
+
+/// A song as a speech model hears it: base64 of 16-bit little-endian samples,
+/// one channel at 16 kHz, of at most its first fifteen minutes. `song` is a
+/// YouTube Music song's URI or a file's path. Can be cancelled with
+/// `swiftify_core_youtube_cancel_request`.
+///
+/// # Safety
+/// `core` is null or live; `song` is null or a valid nul-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_hear(core: *const SwiftifyCore, request_id: u64, song: *const c_char) {
+    let Some(handle) = (unsafe { handle(core) }) else { return };
+    let song = match unsafe { read_str(song) } {
+        Ok(song) => song,
+        Err(error) => return handle.completions.push(request_id, Err(error)),
+    };
+    let (cancel, cancelled) = oneshot::channel();
+    if let Ok(mut requests) = handle.youtube_requests.lock()
+        && let Entry::Vacant(entry) = requests.entry(request_id)
+    {
+        entry.insert(Some(cancel));
+    } else {
+        return;
+    }
+    let pending = PendingYoutubeRequest { id: request_id, requests: Arc::clone(&handle.youtube_requests) };
+    let music = handle.music.clone();
+    handle.spawn(request_id, |_| async move {
+        use base64::Engine;
+
+        let _pending = pending;
+        let input = MediaCancellation::default();
+        let _stop = youtube::CancelInput(Some(input.clone()));
+        let operation = async move {
+            let media = if song.starts_with("youtube:") {
+                let id = youtube::track_id(&song).ok_or_else(|| youtube::YoutubeError::InvalidRequest.to_string())?;
+                let music = music.ok_or_else(|| youtube::YoutubeError::Network.to_string())?;
+                music.small_media(id).await.map_err(|error| error.to_string())?
+            } else {
+                PlaybackMedia::File(song.into())
+            };
+            tokio::task::spawn_blocking(move || {
+                let samples = crate::hearing::hear(&media, &input)?;
+                let bytes: Vec<u8> = samples.into_iter().flat_map(i16::to_le_bytes).collect();
+                Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+            })
+            .await
+            .map_err(|_| "could not hear the song".to_owned())?
+        };
+        tokio::select! {
+            biased;
+            _ = cancelled => Err("cancelled".to_owned()),
+            result = operation => result,
+        }
+    });
 }
 
 /// Validates and sets a consented YouTube Music session in this process. The

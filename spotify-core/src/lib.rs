@@ -51,6 +51,8 @@ mod artist;
 mod dsp;
 mod file_playback;
 #[cfg(feature = "youtube-music")]
+mod hearing;
+#[cfg(feature = "youtube-music")]
 mod http_audio;
 #[cfg(feature = "youtube-music")]
 mod youtube;

@@ -28,6 +28,9 @@
 #include "playback/PlaybackProfiles.h"
 #include "library/ArtistInfo.h"
 #include "stats/HistoryPause.h"
+#include "ai/AiHelper.h"
+#include "ai/AiModels.h"
+#include "ai/LyricsTools.h"
 #include "playback/SongAnalysis.h"
 #include "library/LibraryStore.h"
 #include "library/LocalLibrary.h"
@@ -77,6 +80,10 @@ struct ViewRig {
     ArtistInfo artistInfo {&settings, &network, directory.filePath(QStringLiteral("artist-info"))};
     HistoryPause historyPause {&settings};
     SongAnalysis songAnalysis {&player, &core, &settings, directory.filePath(QStringLiteral("waveforms"))};
+    AiModels aiModels {&settings, directory.filePath(QStringLiteral("models"))};
+    AiHelper aiHelper {QString()};
+    LyricsTools lyricsTools {&player, &core, &settings, &aiModels, &aiHelper,
+                             directory.filePath(QStringLiteral("translations"))};
     LocalLibrary localFiles {&settings, nullptr, directory.path()};
     AppController app {nullptr};
     ArtworkCache artwork {&network};

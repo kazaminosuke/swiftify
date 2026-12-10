@@ -1706,17 +1706,34 @@ private slots:
         rig.finishLoading();
         const QByteArray synced("<tt><body><div><p begin=\"1000ms\" end=\"2000ms\">Aligned first</p>"
                                 "<p begin=\"3000ms\" end=\"4000ms\">Aligned second</p></div></body></tt>");
-        QVERIFY(rig.player.applyAlignmentLyrics(first, synced));
+        QVERIFY(!rig.player.keptLyrics(first));
+        QVERIFY(!rig.player.keepLyrics(first, QByteArray("not lyrics")));
+        QVERIFY(rig.player.keepLyrics(first, synced));
+        QCOMPARE(rig.player.keptLyrics(first), synced);
         QVERIFY(!rig.player.hasLyrics());
 
+        const auto words = [&] {
+            QStringList lines;
+            for (const auto &line : rig.player.shownLyrics()->lines) lines.append(line.words);
+            return lines;
+        };
         rig.player.play(first, {first, second});
         rig.finishLoading();
         QVERIFY(rig.player.hasLocalLyrics());
-        QCOMPARE(rig.player.alignmentLyricsText(), QStringLiteral("Aligned first\nAligned second"));
+        QCOMPARE(words(), QStringList({QStringLiteral("Aligned first"), QStringLiteral("Aligned second")}));
+        // others can be tried out in their place
+        Lyrics other = *rig.player.shownLyrics();
+        other.lines[0].words = QStringLiteral("Tried out");
+        rig.player.previewLyrics(other);
+        QVERIFY(rig.player.isPreviewingLyrics());
+        QCOMPARE(words().constFirst(), QStringLiteral("Tried out"));
+        rig.player.endLyricsPreview();
+        QVERIFY(!rig.player.isPreviewingLyrics());
+        QCOMPARE(words().constFirst(), QStringLiteral("Aligned first"));
         rig.player.detachLocalLyrics();
         QVERIFY(!rig.player.hasLocalLyrics());
         QVERIFY(QFile::exists(lrcPath));
-        QCOMPARE(rig.player.alignmentLyricsText(), QStringLiteral("Original first\nOriginal second"));
+        QCOMPARE(words(), QStringList({QStringLiteral("Original first"), QStringLiteral("Original second")}));
     }
 
     void youtubeLyricsFallback_data()

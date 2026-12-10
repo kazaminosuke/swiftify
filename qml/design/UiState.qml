@@ -163,8 +163,8 @@ QtObject {
     function openPanel(panel: string) {
         panelRequested(panel)
     }
-    /// the playing song's lyrics offset and the one for every song
-    signal lyricsTimingRequested()
+    /// what can be done to the playing song's lyrics
+    signal lyricsToolsRequested()
     /// the playback profile of an album ("album:<id>") or a playlist
     signal playbackProfileRequested(string collection, string name)
 

@@ -54,8 +54,9 @@ Item {
         Reveal.shown: !Player.loadingLyrics && !Player.hasLyrics
         scheme: root.scheme
         symbol: "lyrics"
-        title: qsTr("Lyrics Unavailable")
-        description: Player.lyricsMessage.length > 0 ? qsTranslate("Errors", Player.lyricsMessage) : UiState.catchphrase
+        title: Player.lyricsAwaitPlay || !Player.hasSong ? qsTr("Lyrics") : qsTr("Lyrics Unavailable")
+        description: Player.lyricsAwaitPlay ? qsTr("They appear when the song plays.")
+            : !Player.hasSong ? qsTr("Play a song to see its lyrics.") : Player.lyricsMessage.length > 0 ? qsTranslate("Errors", Player.lyricsMessage) : UiState.catchphrase
     }
 
     LyricsList {
@@ -88,6 +89,9 @@ Item {
             required property string background
             required property bool hasBackgroundTimings
             required property bool alternate
+            required property string translation
+            required property string romaji
+            required property var ruby
             readonly property bool active: !Player.lyricsSynchronized || Player.activeLyricIndex === index
             property bool highlighted: false
             property real glowStrength: active ? 1 : 0
@@ -98,6 +102,7 @@ Item {
 
             width: Math.max(0, list.width - list.leftMargin - list.rightMargin)
             height: label.implicitHeight + 44 + (backing.visible ? backing.implicitHeight + 4 : 0)
+                    + (notes.visible ? notes.implicitHeight + 6 : 0)
 
             property real lag: 0
             transform: Translate { y: line.lag }
@@ -170,6 +175,7 @@ Item {
                 inViewport: wordHighlight && line.y + line.height >= list.contentY && line.y <= list.contentY + list.height
                 upcomingColor: Qt.rgba(1, 1, 1, 0.45)
                 font.pixelSize: 30
+                ruby: LyricsTools.reading === LyricsTools.Furigana ? line.ruby : []
                 color: "white"
                 opacity: line.active ? 1 : 0.28
 
@@ -215,6 +221,23 @@ Item {
                 }
             }
 
+            LyricNotes {
+                id: notes
+                width: label.width
+                x: label.x
+                y: parent.height - 22 - height
+                romaji: LyricsTools.reading === LyricsTools.Romaji ? line.romaji : ""
+                translation: line.translation
+                alignment: label.horizontalAlignment
+                size: 18
+                color: "white"
+                opacity: line.active ? 0.8 : 0.26
+
+                Behavior on opacity {
+                    NumberAnimation { duration: Appearance.duration(320); easing.type: Easing.InOutQuad }
+                }
+            }
+
             Timer {
                 id: flash
                 interval: 80
@@ -244,5 +267,13 @@ Item {
             font.pixelSize: Appearance.fontSize.smaller
             color: Qt.rgba(1, 1, 1, 0.4)
         }
+    }
+
+    LyricsDock {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        scheme: root.scheme
+        glass: true
     }
 }

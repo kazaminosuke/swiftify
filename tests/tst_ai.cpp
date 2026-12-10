@@ -1,0 +1,447 @@
+/*
+ * Swiftify, a spotify player for desktop
+ * Copyright (C) 2026  shred0s
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+// what is done to lyrics by the models, with a script in place of the helper
+// that runs them.
+
+#include "FakeCore.h"
+
+#include "ai/AiHelper.h"
+#include "ai/AiModels.h"
+#include "ai/LyricsTools.h"
+#include "app/ErrorCenter.h"
+#include "app/Settings.h"
+#include "playback/PlaybackController.h"
+#include "spotify/CredentialStore.h"
+#include "spotify/SpotifySession.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QNetworkAccessManager>
+#include <QSignalSpy>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QTest>
+
+using namespace swiftify;
+using namespace swiftify::testing;
+using namespace Qt::StringLiterals;
+
+namespace {
+
+constexpr auto kHelper = R"(#!/usr/bin/env python3
+import json, sys, time
+
+def say(**what):
+    print(json.dumps(what), flush=True)
+
+for line in sys.stdin.buffer:
+    job = json.loads(line)
+    id, name, lines = job["id"], job["job"], job.get("lines", [])
+    if name == "timing":
+        heard = sys.stdin.buffer.read(job["samples"] * 2)
+        if not heard:
+            say(id=id, error="too-short")
+            continue
+        say(id=id, progress=0.5)
+        timed, at = [], 500
+        for words in lines:
+            timed.append(dict(start=at, end=at + 400, words=[dict(at=0, length=len(words), start=at, end=at + 400)]))
+            at += 1000
+        say(id=id, result=dict(lines=timed, confidence=0.9, offset=1200))
+    elif name == "translate":
+        if "bad" in lines:
+            say(id=id, error="model: no such file")
+            continue
+        for row, words in enumerate(lines):
+            say(id=id, line=row, text=job["to"] + ":" + words, progress=(row + 1) / len(lines))
+        say(id=id, result={})
+    elif name == "readings":
+        say(id=id, result=dict(lines=[dict(romaji="r:" + words, ruby=[dict(at=0, length=1, kana="k")]) for words in lines]))
+    elif name == "spelling":
+        say(id=id, result=dict(changes=[dict(line=row, text=words.replace("见", "見"))
+                                        for row, words in enumerate(lines) if "见" in words]))
+    elif name == "wait":
+        time.sleep(60)
+    elif name == "die":
+        sys.exit(3)
+    else:
+        say(id=id, error="unknown")
+)";
+
+class HearingCore : public FakeCore {
+public:
+    QStringList heard;
+    QByteArray sound = QByteArray(32'000, '\0');
+
+    QCoro::Task<QByteArray> hear(QString song, CancelToken token) override
+    {
+        heard.append(song);
+        throwIfCancelled(token);
+        // qcoro would move it out
+        co_return QByteArray(sound);
+    }
+};
+
+struct Rig {
+    QTemporaryDir directory;
+    Settings settings{directory.filePath(u"swiftify.conf"_s)};
+    ErrorCenter errors{nullptr};
+    MemoryCredentialStore credentials;
+    QNetworkAccessManager network;
+    HearingCore core;
+    SpotifySession session{&core, &credentials, &network, &errors};
+    PlaybackController player{&core, &session, &settings, &errors};
+    AiHelper helper;
+    AiModels models;
+    LyricsTools tools;
+    QObject view;
+
+    Rig()
+        : helper(writeHelper())
+        , models(&settings, withModels())
+        , tools(&player, &core, &settings, &models, &helper, directory.filePath(u"translations"_s))
+    {
+        tools.setAppLanguage(u"en"_s);
+        tools.setViewed(&view, true);
+    }
+
+    QString writeHelper() const
+    {
+        const QString path = directory.filePath(u"helper"_s);
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly)) return {};
+        file.write(kHelper);
+        file.close();
+        file.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        return path;
+    }
+
+    /// every model there is, in name and size
+    QString withModels()
+    {
+        const QString path = directory.filePath(u"models"_s);
+        QDir().mkpath(path);
+        Settings none(directory.filePath(u"none.conf"_s));
+        const AiModels absent(&none, path);
+        for (auto *model : absent.translation() + absent.timing()) {
+            QFile file(model->path());
+            if (file.open(QIODevice::WriteOnly)) file.resize(qint64(model->size()));
+        }
+        return path;
+    }
+
+    Song song(const QString &name, const QByteArray &lrc) const
+    {
+        Song song;
+        song.name = name;
+        song.artists = u"Artist"_s;
+        song.uri = QUrl::fromLocalFile(directory.filePath(name + u".flac"_s)).toString();
+        song.durationMs = 60'000;
+        QFile file(directory.filePath(name + u".lrc"_s));
+        if (file.open(QIODevice::WriteOnly)) file.write(lrc);
+        return song;
+    }
+
+    void play(const Song &song)
+    {
+        player.play(song, {song});
+        std::shared_ptr<PendingCall> call;
+        QTest::qWaitFor([&] { return (call = core.take(u"playFile"_s)) != nullptr; });
+        QVERIFY(call);
+        call->succeed();
+        QTRY_VERIFY(player.hasLyrics());
+    }
+
+    QStringList translations() const
+    {
+        QStringList shown;
+        for (int row = 0; row < player.lyrics()->rowCount(); ++row) {
+            shown.append(player.lyrics()->data(player.lyrics()->index(row), LyricsModel::TranslationRole).toString());
+        }
+        return shown;
+    }
+    QVariant shown(int row, LyricsModel::Role role) const
+    {
+        return player.lyrics()->data(player.lyrics()->index(row), role);
+    }
+};
+
+} // namespace
+
+class AiTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void initTestCase()
+    {
+        if (QStandardPaths::findExecutable(u"python3"_s).isEmpty()) QSKIP("python3 plays the helper's part");
+        QVERIFY(m_data.isValid());
+        qputenv("XDG_DATA_HOME", QFile::encodeName(m_data.path()));
+    }
+
+    void languageIsToldByItsLetters_data()
+    {
+        QTest::addColumn<QStringList>("lines");
+        QTest::addColumn<QString>("language");
+        QTest::newRow("none") << QStringList{u""_s, u"♪"_s} << QString();
+        QTest::newRow("japanese") << QStringList{u"静かな夜に"_s, u"Dancing in the moonlight"_s} << u"ja"_s;
+        QTest::newRow("english with a japanese word")
+            << QStringList{u"You and I, the night is young"_s, u"Dancing in the moonlight and I love it"_s, u"さよなら"_s} << u"en"_s;
+        QTest::newRow("chinese") << QStringList{u"我爱你"_s} << u"zh"_s;
+        QTest::newRow("korean") << QStringList{u"사랑해 baby"_s} << u"ko"_s;
+        QTest::newRow("russian") << QStringList{u"Я люблю тебя"_s} << u"ru"_s;
+        QTest::newRow("german") << QStringList{u"Ich liebe dich und du nicht"_s} << u"de"_s;
+        QTest::newRow("spanish") << QStringList{u"Yo que te quiero y tu"_s} << u"es"_s;
+        QTest::newRow("unknown") << QStringList{u"la la la la la"_s} << QString();
+    }
+    void languageIsToldByItsLetters()
+    {
+        QFETCH(QStringList, lines);
+        QTEST(LyricsTools::languageOf(lines), "language");
+    }
+
+    void timesAreSetIntoTheLines()
+    {
+        Lyrics lyrics;
+        for (const auto &words : {u"one"_s, u"♪"_s, u"two"_s}) {
+            LyricLine line;
+            line.words = words;
+            lyrics.lines.append(line);
+        }
+        lyrics.lines[2].startTimeMs = 4000;
+        lyrics.lines[2].background = u"ooh"_s;
+        lyrics.lines[2].backgroundTimings = {LyricWord{4100, 4300, 0, 3}};
+        const auto result = QJsonDocument::fromJson(R"({"lines":[
+            {"start":1000,"end":2000,"words":[{"at":0,"length":3,"start":1000,"end":2000}]},
+            {"start":5000,"end":6000,"words":[{"at":0,"length":3,"start":5000,"end":6000}]}]})").object();
+        const auto timed = LyricsTools::timed(lyrics, {0, 2}, result, 7000);
+        QVERIFY(timed);
+        QVERIFY(timed->synchronized);
+        QCOMPARE(timed->lines.first().words, u"one"_s);
+        QCOMPARE(timed->lines.first().startTimeMs, 1000u);
+        QCOMPARE(timed->lines.first().timings.size(), 1);
+        const auto last = std::find_if(timed->lines.cbegin(), timed->lines.cend(),
+                                       [](const LyricLine &line) { return line.words == "two"_L1; });
+        QVERIFY(last != timed->lines.cend());
+        // the backing vocals keep their place by the line
+        QCOMPARE(last->backgroundTimings.first().startTimeMs, 5100u);
+
+        // what doesn't fit the lines is refused
+        QVERIFY(!LyricsTools::timed(lyrics, {0}, result, 7000));
+        QVERIFY(!LyricsTools::timed(lyrics, {0, 9}, result, 7000));
+        lyrics.lines[2].words = u"x"_s;
+        QVERIFY(!LyricsTools::timed(lyrics, {0, 2}, result, 7000));
+    }
+
+    void modelsAreTheOnesOnDisk()
+    {
+        Rig rig;
+        QVERIFY(rig.models.translation().first()->isReady());
+        QCOMPARE(rig.models.translator(), rig.models.translation().first());
+        rig.models.choose(rig.models.translation().at(1));
+        QCOMPARE(rig.models.translator(), rig.models.translation().at(1));
+        // without the one chosen, the other does
+        rig.models.translation().at(1)->remove();
+        QCOMPARE(rig.models.translation().at(1)->state(), AiModel::Absent);
+        QVERIFY(!QFileInfo::exists(rig.models.translation().at(1)->path()));
+        QCOMPARE(rig.models.translator(), rig.models.translation().first());
+        rig.models.translation().first()->remove();
+        QCOMPARE(rig.models.translator(), nullptr);
+        // a file of another size is not the model
+        QFile part(rig.models.timing().first()->path());
+        QVERIFY(part.resize(10));
+        QCOMPARE(AiModels(&rig.settings, rig.models.directory()).timing().first()->state(), AiModel::Absent);
+    }
+
+    void helperIsStoppedAndStartedAgain()
+    {
+        Rig rig;
+        const auto run = [&](const QString &job, CancelToken token, QString *end) -> QCoro::Task<> {
+            try {
+                co_await rig.helper.run({{u"job"_s, job}}, {}, token);
+                *end = u"done"_s;
+            } catch (const Cancelled &) {
+                *end = u"cancelled"_s;
+            } catch (const AiError &error) {
+                *end = error.reason();
+            }
+        };
+        TaskSlot slot;
+        QString waited, next, died, after;
+        detach(run(u"wait"_s, slot.renew(), &waited));
+        QTRY_VERIFY(rig.helper.isRunning());
+        detach(run(u"readings"_s, std::make_shared<Cancellation>(), &next));
+        slot.cancel();
+        QTRY_COMPARE(waited, u"cancelled"_s);
+        QTRY_COMPARE(next, u"done"_s);
+        detach(run(u"die"_s, std::make_shared<Cancellation>(), &died));
+        QTRY_COMPARE(died, u"helper"_s);
+        detach(run(u"readings"_s, std::make_shared<Cancellation>(), &after));
+        QTRY_COMPARE(after, u"done"_s);
+    }
+
+    void lyricsAreTranslatedOnceAndRemembered()
+    {
+        Rig rig;
+        rig.tools.setTranslationLanguage(u"de"_s);
+        rig.tools.setShowsTranslation(true);
+        const Song song = rig.song(u"English"_s, "[00:01.00]You and I\n[00:02.00]the night is young\n");
+        rig.play(song);
+        QTRY_COMPARE(rig.translations(), (QStringList{u"de:You and I"_s, u"de:the night is young"_s}));
+        QTRY_COMPARE(rig.tools.job(), LyricsTools::None);
+        QCOMPARE(rig.tools.error(), QString());
+
+        rig.tools.setShowsTranslation(false);
+        QCOMPARE(rig.translations(), (QStringList{QString(), QString()}));
+        // from what was kept, with no helper to ask
+        rig.tools.setViewed(&rig.view, false);
+        rig.tools.setShowsTranslation(true);
+        QCOMPARE(rig.translations(), (QStringList{u"de:You and I"_s, u"de:the night is young"_s}));
+        // into the language they are in, there is nothing to do
+        rig.tools.setTranslationLanguage(u"en"_s);
+        QVERIFY(rig.tools.isAlreadyTranslated());
+        QCOMPARE(rig.translations(), (QStringList{QString(), QString()}));
+    }
+
+    void nothingIsDoneUnseen()
+    {
+        Rig rig;
+        rig.tools.setViewed(&rig.view, false);
+        rig.tools.setTranslationLanguage(u"de"_s);
+        rig.tools.setShowsTranslation(true);
+        rig.tools.setReading(LyricsTools::Furigana);
+        rig.play(rig.song(u"Unseen"_s, "[00:01.00]静かな夜に\n"));
+        QTest::qWait(50);
+        QVERIFY(!rig.helper.isRunning());
+        rig.tools.setViewed(&rig.view, true);
+        QTRY_COMPARE(rig.translations(), QStringList{u"de:静かな夜に"_s});
+        QTRY_COMPARE(rig.shown(0, LyricsModel::RomajiRole).toString(), u"r:静かな夜に"_s);
+        QCOMPARE(rig.shown(0, LyricsModel::RubyRole).toList(), (QVariantList{0, 1, u"k"_s}));
+    }
+
+    void aModelThatFailsIsSaidSoOnce()
+    {
+        Rig rig;
+        rig.tools.setTranslationLanguage(u"de"_s);
+        rig.tools.setShowsTranslation(true);
+        rig.play(rig.song(u"Bad"_s, "[00:01.00]bad\n"));
+        QTRY_VERIFY(!rig.tools.error().isEmpty());
+        rig.tools.dismiss();
+        rig.tools.setViewed(&rig.view, false);
+        rig.tools.setViewed(&rig.view, true);
+        QTest::qWait(50);
+        QCOMPARE(rig.tools.job(), LyricsTools::None);
+        QCOMPARE(rig.tools.error(), QString());
+    }
+
+    void newTimingIsTriedOutKeptAndTakenBack()
+    {
+        Rig rig;
+        const Song song = rig.song(u"Timed"_s, "[00:03.00]静かな夜に\n[00:06.00]星が降る\n");
+        rig.play(song);
+        rig.player.setLyricsDelayMs(300);
+        QCOMPARE(rig.tools.ear(), rig.models.japaneseEar());
+        const auto start = [&] { return rig.player.shownLyrics()->lines.first().startTimeMs; };
+
+        rig.tools.timeLyrics();
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.core.heard, QStringList{song.localPath()});
+        QCOMPARE(start(), 500u);
+        QCOMPARE(rig.player.lyricsDelayMs(), 0);
+        rig.tools.discard();
+        QVERIFY(!rig.tools.isPreviewing());
+        QCOMPARE(start(), 3000u);
+        QCOMPARE(rig.player.lyricsDelayMs(), 300);
+
+        rig.tools.timeLyrics();
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        rig.tools.keep();
+        QVERIFY(!rig.tools.isPreviewing());
+        QCOMPARE(start(), 500u);
+        QCOMPARE(rig.player.lyricsDelayMs(), 0);
+        QVERIFY(rig.tools.canUndo());
+        rig.tools.undo();
+        QCOMPARE(start(), 3000u);
+        QCOMPARE(rig.player.lyricsDelayMs(), 300);
+        QVERIFY(!rig.tools.canUndo());
+    }
+
+    void anotherSongLeavesWhatWasTriedOut()
+    {
+        Rig rig;
+        const Song first = rig.song(u"Left"_s, "[00:03.00]静かな夜に\n");
+        const Song second = rig.song(u"Right"_s, "[00:04.00]星が降る\n");
+        rig.play(first);
+        rig.player.setLyricsDelayMs(300);
+        rig.tools.timeLyrics();
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        rig.play(second);
+        QTRY_COMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 4000u);
+        QVERIFY(!rig.tools.isPreviewing());
+        QCOMPARE(rig.player.lyricsDelayMs(), 0);
+        rig.play(first);
+        QTRY_COMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 3000u);
+        QCOMPARE(rig.player.lyricsDelayMs(), 300);
+    }
+
+    void delayIsFoundAndTakenBack()
+    {
+        Rig rig;
+        rig.play(rig.song(u"Late"_s, "[00:03.00]静かな夜に\n"));
+        rig.tools.fixOffset();
+        QTRY_COMPARE(rig.player.lyricsDelayMs(), 1200);
+        QVERIFY(!rig.tools.isPreviewing());
+        QVERIFY(!rig.tools.outcome().isEmpty());
+        rig.tools.undo();
+        QCOMPARE(rig.player.lyricsDelayMs(), 0);
+    }
+
+    void aSongThatCannotBeHeardIsSaidSo()
+    {
+        Rig rig;
+        rig.core.sound.clear();
+        rig.play(rig.song(u"Silent"_s, "[00:03.00]静かな夜に\n"));
+        rig.tools.timeLyrics();
+        QTRY_VERIFY(!rig.tools.error().isEmpty());
+        QCOMPARE(rig.tools.job(), LyricsTools::None);
+        QVERIFY(!rig.tools.isPreviewing());
+    }
+
+    void spellingIsCorrectedAndTakenBack()
+    {
+        Rig rig;
+        rig.play(rig.song(u"Spelled"_s, "[00:01.00]なに见てはねる\n[00:02.00]月\n[00:03.00]なに见てはねる\n"));
+        rig.tools.checkSpelling();
+        QTRY_COMPARE(rig.tools.correctionCount(), 2);
+        // sung twice, shown once
+        QCOMPARE(rig.tools.corrections().size(), 1);
+        rig.tools.applyCorrections();
+        QCOMPARE(rig.player.shownLyrics()->lines.first().words, u"なに見てはねる"_s);
+        QCOMPARE(rig.player.shownLyrics()->lines.at(2).words, u"なに見てはねる"_s);
+        QCOMPARE(rig.tools.correctionCount(), 0);
+        rig.tools.undo();
+        QCOMPARE(rig.player.shownLyrics()->lines.first().words, u"なに见てはねる"_s);
+    }
+
+private:
+    QTemporaryDir m_data;
+};
+
+QTEST_GUILESS_MAIN(AiTest)
+#include "tst_ai.moc"

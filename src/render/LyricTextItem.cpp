@@ -22,6 +22,7 @@
 #include <QSGGeometry>
 #include <QSGNode>
 #include <QSGTextNode>
+#include <QFontMetricsF>
 #include <QTextOption>
 
 #include <algorithm>
@@ -158,9 +159,21 @@ void LyricTextItem::geometryChange(const QRectF &newGeometry, const QRectF &oldG
     if (newGeometry.width() != oldGeometry.width()) relayout();
 }
 
+void LyricTextItem::setRuby(const QVariantList &ruby)
+{
+    if (m_ruby == ruby) return;
+    m_ruby = ruby;
+    relayout();
+    emit rubyChanged();
+}
+
+/// how tall the kana are beside the words they are over
+static constexpr qreal RubyScale = 0.44;
+
 void LyricTextItem::relayout()
 {
     m_layout.clearLayout();
+    m_kana.clear();
     m_layout.setFont(m_font);
     QTextOption option = m_layout.textOption();
     option.setAlignment(m_alignment);
@@ -169,10 +182,16 @@ void LyricTextItem::relayout()
     m_rows.clear();
     qreal height = 0;
     qreal advance = 0;
+    QFont small = m_font;
+    if (m_font.pixelSize() > 0) small.setPixelSize(std::max(1, qRound(m_font.pixelSize() * RubyScale)));
+    else small.setPointSizeF(std::max(1.0, m_font.pointSizeF() * RubyScale));
+    // every row makes the room, so that the rows of a line stay even
+    const qreal over = m_ruby.size() >= 3 ? std::ceil(QFontMetricsF(small).height() * 0.9) : 0;
     if (!m_text.isEmpty() && width() > 0) {
         m_layout.beginLayout();
         for (QTextLine line = m_layout.createLine(); line.isValid(); line = m_layout.createLine()) {
             line.setLineWidth(width());
+            height += over;
             line.setPosition(QPointF(0, height));
             const qreal rowAdvance = line.horizontalAdvance();
             const qreal rowHeight = std::ceil(line.height());
@@ -184,9 +203,33 @@ void LyricTextItem::relayout()
         }
         m_layout.endLayout();
     }
+    if (over > 0) layRuby(small, over);
     setImplicitHeight(height);
     updateTimings();
     emit layoutChanged();
+}
+
+void LyricTextItem::layRuby(const QFont &font, qreal over)
+{
+    for (qsizetype index = 0; index + 2 < m_ruby.size(); index += 3) {
+        const int at = m_ruby.at(index).toInt();
+        const int end = at + m_ruby.at(index + 1).toInt();
+        const QString kana = m_ruby.at(index + 2).toString();
+        if (at < 0 || end <= at || end > m_text.size() || kana.isEmpty()) continue;
+        // a word broken over two rows has its kana where it begins
+        const auto line = m_layout.lineForTextPosition(at);
+        if (!line.isValid()) continue;
+        const qreal from = line.cursorToX(at);
+        const qreal to = line.cursorToX(std::min(end, line.textStart() + line.textLength()));
+        auto layout = std::make_shared<QTextLayout>(kana, font);
+        layout->beginLayout();
+        auto row = layout->createLine();
+        row.setLineWidth(1 << 20);
+        layout->endLayout();
+        const qreal wide = row.naturalTextWidth();
+        const qreal x = std::clamp((from + to - wide) / 2, qreal(0), std::max(qreal(0), width() - wide));
+        m_kana.append({std::move(layout), QPointF(x, line.y() - over + 1)});
+    }
 }
 
 qreal LyricTextItem::advanceAt(int cursor) const
@@ -254,6 +297,7 @@ QSGNode *LyricTextItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
         nodes = new TextNodes(m_revision);
         base->setColor(timed ? m_upcoming : m_color);
         base->addTextLayout({}, &m_layout);
+        for (const auto &kana : std::as_const(m_kana)) base->addTextLayout(kana.at, kana.layout.get());
         nodes->appendChildNode(base);
         if (timed) {
             for (int index = 0; index < m_rows.size(); ++index) {
@@ -261,6 +305,11 @@ QSGNode *LyricTextItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
                 auto *bright = window()->createTextNode();
                 bright->setColor(m_color);
                 bright->addTextLayout({}, &m_layout, -1, -1, index, 1);
+                // the kana over the row are sung with it
+                const qreal above = index > 0 ? m_rows.at(index - 1).y + m_rows.at(index - 1).height : 0;
+                for (const auto &kana : std::as_const(m_kana)) {
+                    if (kana.at.y() >= above - 1 && kana.at.y() < m_rows.at(index).y) bright->addTextLayout(kana.at, kana.layout.get());
+                }
                 row->clip->appendChildNode(bright);
                 nodes->appendChildNode(row);
                 nodes->rows.append(row);
@@ -273,7 +322,8 @@ QSGNode *LyricTextItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
         const qreal sungHere = sung - row.advanceBefore;
         // Include glyph overhang at the outer edges of a fully sung row.
         const qreal fill = sungHere >= row.advance ? width() - row.x + 2 : sungHere;
-        nodes->rows.at(index)->reveal(sungHere > 0 ? QRectF(row.x - 2, row.y, fill + 2, row.height) : QRectF{});
+        const qreal top = index > 0 ? m_rows.at(index - 1).y + m_rows.at(index - 1).height : 0;
+        nodes->rows.at(index)->reveal(sungHere > 0 ? QRectF(row.x - 2, top, fill + 2, row.y + row.height - top) : QRectF{});
     }
     return nodes;
 }

@@ -160,7 +160,6 @@ void AppController::setTrayAvailable(bool available)
 
 AppController::~AppController()
 {
-    stopAlignmentLab();
     if (s_instance == this) {
         s_instance = nullptr;
     }

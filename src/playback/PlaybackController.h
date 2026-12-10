@@ -90,6 +90,9 @@ class PlaybackController : public QObject {
     Q_PROPERTY(QString lyricsProvider READ lyricsProvider NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(bool lyricsOriginalVersion READ lyricsOriginalVersion NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(bool loadingLyrics READ isLoadingLyrics NOTIFY lyricsChanged FINAL)
+    /// the song was there when the app started, and its lyrics are looked for
+    /// once it plays
+    Q_PROPERTY(bool lyricsAwaitPlay READ lyricsAwaitPlay NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(QString lyricsMessage READ lyricsMessage NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(int activeLyricIndex READ activeLyricIndex NOTIFY activeLyricIndexChanged FINAL)
     Q_PROPERTY(int activeLyricWord READ activeLyricWord NOTIFY activeLyricWordChanged FINAL)
@@ -183,6 +186,7 @@ public:
     bool lyricsSynchronized() const { return m_lyrics && m_lyrics->synchronized; }
     QString lyricsProvider() const { return m_lyrics ? m_lyrics->provider : QString(); }
     bool isLoadingLyrics() const { return m_loadingLyrics; }
+    bool lyricsAwaitPlay() const { return m_currentSong && !m_lyrics && !m_loadingLyrics && m_lyricsMessage.isEmpty(); }
     QString lyricsMessage() const { return m_lyricsMessage; }
     int activeLyricIndex() const { return m_activeLyricIndex; }
     int activeLyricWord() const { return m_activeLyricWord; }
@@ -291,8 +295,17 @@ public:
     Q_INVOKABLE void detachLocalLyrics();
     bool canAttachLyrics() const;
     bool hasLocalLyrics() const;
-    QString alignmentLyricsText() const;
-    bool applyAlignmentLyrics(const Song &song, const QByteArray &ttml);
+    const std::optional<Lyrics> &shownLyrics() const { return m_lyrics; }
+    /// lyrics to try out in place of those shown, until they are kept, let go
+    /// of, or another song comes
+    Q_PROPERTY(bool previewingLyrics READ isPreviewingLyrics NOTIFY lyricsChanged FINAL)
+    bool isPreviewingLyrics() const { return m_lyricsBehindPreview.has_value(); }
+    void previewLyrics(Lyrics lyrics);
+    void endLyricsPreview();
+    /// the lyrics kept on this computer for a song: what the file holds,
+    /// nothing if there is none. writing none lets go of it
+    std::optional<QByteArray> keptLyrics(const Song &song) const;
+    bool keepLyrics(const Song &song, const std::optional<QByteArray> &ttml);
     quint64 youtubeSessionGeneration() const { return m_youtubeSessionGeneration; }
     /// where a YouTube Music song's own lyrics are kept, as a stand-in music
     /// path whose sidecars (.lrc, .ttml, .swiftify.ttml) Lyrics reads
@@ -510,6 +523,7 @@ private:
 
     LyricsModel *m_lyricsModel;
     std::optional<Lyrics> m_lyrics;
+    std::optional<Lyrics> m_lyricsBehindPreview;
     TaskSlot m_lyricsRequest;
     TaskSlot m_lyricsPrefetchRequest;
     QString m_lyricsPrefetchKey;

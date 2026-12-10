@@ -45,6 +45,10 @@ Item {
             symbol: "lyrics"
         },
         {
+            name: "ai", title: qsTr("AI"), shape: "burst",
+            symbol: "auto_awesome"
+        },
+        {
             name: "player", title: qsTr("Player Screen"), shape: "flower",
             symbol: "graphic_eq"
         },
@@ -147,6 +151,7 @@ Item {
         Slot { name: "playback"; body: Component { PlaybackPage {} } }
         Slot { name: "sound"; body: Component { SoundPage {} } }
         Slot { name: "lyrics"; body: Component { LyricsPage {} } }
+        Slot { name: "ai"; body: Component { AiPage {} } }
         Slot { name: "player"; body: Component { PlayerPage {} } }
         Slot { name: "appearance"; body: Component { AppearancePage {} } }
         Slot { name: "library"; body: Component { LibraryPage {} } }

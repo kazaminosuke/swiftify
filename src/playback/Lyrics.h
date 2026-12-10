@@ -20,6 +20,8 @@
 
 #include <QAbstractListModel>
 #include <QString>
+#include <QStringList>
+#include <QVariantList>
 #include <QtQml/qqmlregistration.h>
 
 #include <optional>
@@ -89,6 +91,16 @@ public:
         BackgroundRole,
         HasBackgroundTimingsRole,
         AlternateRole,
+        TranslationRole,
+        RomajiRole,
+        RubyRole,
+    };
+
+    /// how a line is read: spelled out in romaji, and the kana over its
+    /// kanji as at, length (in UTF-16 units) and kana by turns
+    struct Reading {
+        QString romaji;
+        QVariantList ruby;
     };
 
     explicit LyricsModel(QObject *parent = nullptr);
@@ -98,14 +110,23 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     int count() const { return int(m_lines.size()); }
+    /// the lines, with no translation or readings until they are given
     void setLines(const QList<LyricLine> &lines);
+    /// one for each line, or none at all
+    void setTranslations(const QStringList &translations);
+    void setTranslation(int row, const QString &translation);
+    void setReadings(const QList<Reading> &readings);
     const LyricLine *lineAt(int row) const { return row >= 0 && row < m_lines.size() ? &m_lines.at(row) : nullptr; }
 
 signals:
     void countChanged();
 
 private:
+    void refresh(const QList<int> &roles);
+
     QList<LyricLine> m_lines;
+    QStringList m_translations;
+    QList<Reading> m_readings;
 };
 
 } // namespace swiftify

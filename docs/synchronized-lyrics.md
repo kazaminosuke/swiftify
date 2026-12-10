@@ -1,6 +1,6 @@
 # Synchronized lyrics
 
-For a local recording, Swiftify first checks for an Alignment Lab result saved
+For a local recording, Swiftify first checks for lyrics kept with Lyrics Tools
 for that file URL. It then looks in the same directory for an edited `.swiftify.ttml` sidecar, then a matching
 `.lrc`, then a matching `.ttml`. For example, use `Track.lrc` alongside
 `Track.flac`. The LRC parser accepts a UTF-8 BOM, multiple timestamps per
@@ -47,8 +47,10 @@ start while the first requests are pending, and the lookup closes when further
 results cannot improve the selected match. The playback cache evicts
 least-recently used lyrics within an 8 MiB estimated storage budget.
 
-The current recording's menu can open the separate [Alignment Lab](../tools/alignment-lab/README.md)
-to preview and apply locally generated lyrics.
+Lyrics Tools, in the song's menu and beside the lyrics, can time lyrics to the
+recording, translate them, show how they are read and correct their spelling.
+See [AI features](ai-features.md).
+
 When checking synchronization, cover pause, seek in both directions, tempo
 changes and audio-device recovery. The [CachyOS trial guide](cachyos-trial.md)
 lists the hardware checks.

@@ -58,7 +58,18 @@ endif()
 # can be built and tested on a development machine without them.
 option(SWIFTIFY_DESKTOP_INTEGRATION "Build the Linux desktop integration" ${SWIFTIFY_IS_LINUX})
 option(ENABLE_SPOTIFY "Build the Spotify service integration" ON)
-option(SWIFTIFY_WITH_ALIGNMENT_LAB "Build and install the optional Alignment Lab companion" OFF)
+# swiftify-ai, the program that times and translates lyrics with models run on
+# this computer. the app does without it where it isn't there
+option(SWIFTIFY_WITH_AI "Build the helper that runs AI models on this computer" ${SWIFTIFY_IS_LINUX})
+# on a graphics card through vulkan, where what that is built with is here
+find_package(Vulkan QUIET COMPONENTS glslc)
+find_package(SPIRV-Headers QUIET CONFIG)
+if(Vulkan_FOUND AND Vulkan_glslc_FOUND AND SPIRV-Headers_FOUND)
+    set(SWIFTIFY_HAS_VULKAN ON)
+else()
+    set(SWIFTIFY_HAS_VULKAN OFF)
+endif()
+option(SWIFTIFY_AI_VULKAN "Let the AI helper use the graphics card" ${SWIFTIFY_HAS_VULKAN})
 # spotify soloist plays spotify's songs for accounts spotify no longer gives
 # librespot the keys for.
 option(SWIFTIFY_SOLOIST "Play Spotify songs through Spotify Soloist when it is installed" ON)
@@ -248,6 +259,15 @@ list(APPEND SWIFTIFY_THIRD_PARTY_LICENSES
     ${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/ytmapi-rs.LICENSE
     # the crossfeed in spotify-core/src/crossfeed.rs is ported from it
     ${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/libbs2b.LICENSE)
+if(SWIFTIFY_WITH_AI)
+    # what swiftify-ai is built of, made with cargo about (ai/about.toml), and
+    # what it has of others besides crates
+    list(APPEND SWIFTIFY_THIRD_PARTY_LICENSES
+        ${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/ai-crates.LICENSE
+        ${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/llama.cpp.LICENSE
+        ${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/mecab-ipadic.NOTICE
+        ${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/opencc.LICENSE)
+endif()
 include(cmake/BuildProvenance.cmake)
 swiftify_record_provenance()
 list(APPEND SWIFTIFY_THIRD_PARTY_LICENSES "${SWIFTIFY_BUILD_PROVENANCE}")
@@ -573,11 +593,41 @@ if(BUILD_TESTING)
     add_subdirectory(tests)
 endif()
 
-if(SWIFTIFY_WITH_ALIGNMENT_LAB)
-    add_subdirectory(tools/alignment-lab)
-    set_target_properties(alignment-lab PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
-    if(TARGET tst_alignment_worker)
-        set_target_properties(tst_alignment_worker PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+if(SWIFTIFY_WITH_AI)
+    find_program(SWIFTIFY_CARGO cargo HINTS $ENV{HOME}/.cargo/bin REQUIRED)
+    set(SWIFTIFY_AI_FEATURES language)
+    set(SWIFTIFY_AI_ENVIRONMENT)
+    if(SWIFTIFY_AI_VULKAN)
+        set(SWIFTIFY_AI_FEATURES vulkan)
+        if(DEFINED ENV{VULKAN_SDK})
+            list(APPEND SWIFTIFY_AI_ENVIRONMENT "VULKAN_SDK=$ENV{VULKAN_SDK}" "CMAKE_PREFIX_PATH=$ENV{VULKAN_SDK}")
+        endif()
+    endif()
+    if(CMAKE_BUILD_PARALLEL_LEVEL)
+        list(APPEND SWIFTIFY_AI_ENVIRONMENT "CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL}")
+    endif()
+    # optimized in every kind of build: without it the models take minutes
+    set(SWIFTIFY_AI_PROGRAM ${CMAKE_CURRENT_BINARY_DIR}/swiftify-ai${CMAKE_EXECUTABLE_SUFFIX})
+    file(GLOB_RECURSE SWIFTIFY_AI_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/ai/src/*.rs)
+    add_custom_command(OUTPUT ${SWIFTIFY_AI_PROGRAM}
+        COMMAND ${CMAKE_COMMAND} -E env ${SWIFTIFY_AI_ENVIRONMENT}
+            ${SWIFTIFY_CARGO} build --release --locked --no-default-features --features ${SWIFTIFY_AI_FEATURES}
+                --target-dir ${CMAKE_CURRENT_BINARY_DIR}/ai
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${CMAKE_CURRENT_BINARY_DIR}/ai/release/swiftify-ai${CMAKE_EXECUTABLE_SUFFIX} ${SWIFTIFY_AI_PROGRAM}
+        COMMAND ${CMAKE_COMMAND} -E touch ${SWIFTIFY_AI_PROGRAM}
+        DEPENDS ${SWIFTIFY_AI_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/ai/Cargo.toml
+            ${CMAKE_CURRENT_SOURCE_DIR}/ai/Cargo.lock ${CMAKE_CURRENT_SOURCE_DIR}/ai/data/kanji.txt
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/ai
+        USES_TERMINAL
+        COMMENT "Building the AI helper")
+    add_custom_target(swiftify_ai ALL DEPENDS ${SWIFTIFY_AI_PROGRAM})
+    add_dependencies(swiftify swiftify_ai)
+    if(UNIX AND NOT APPLE)
+        # where the app looks, whatever the distro calls its library folder
+        install(PROGRAMS ${SWIFTIFY_AI_PROGRAM} DESTINATION lib/swiftify)
+    elseif(NOT APPLE)
+        install(PROGRAMS ${SWIFTIFY_AI_PROGRAM} DESTINATION ${CMAKE_INSTALL_BINDIR})
     endif()
 endif()
 

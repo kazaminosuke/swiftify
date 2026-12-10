@@ -277,7 +277,8 @@ void PlaybackController::restorePlaybackState()
     m_resumePositionMs = state->positionMs;
     m_playbackNeedsLoad = true;
     m_restoredPlayback = true;
-    // No core load, network call, lyrics request, preloading or sound on launch.
+    // No core load, network call, preloading or sound on launch.
+    if (m_currentSong->isLocalFile()) loadLyrics(*m_currentSong);
     m_upNext->setSongs(upNextSongs());
     m_previouslyPlayed->setSongs(previouslyPlayedSongs());
 }
@@ -1988,6 +1989,7 @@ void PlaybackController::clearLyrics(bool loading)
 {
     if (!m_lyrics && m_lyricsMessage.isEmpty() && m_loadingLyrics == loading) return;
     m_lyrics.reset();
+    if (std::exchange(m_lyricsBehindPreview, std::nullopt)) restoreLyricsDelay();
     m_lyricsFromExternal = false;
     m_lyricsAwaitingDuration = false;
     m_lyricsMessage.clear();
@@ -2177,12 +2179,12 @@ int PlaybackController::lyricsOffsetMs() const
 void PlaybackController::setLyricsDelayMs(int delayMs)
 {
     const int delay = std::clamp(delayMs, -kLyricsDelayLimitMs, kLyricsDelayLimitMs);
-    if (m_lyricsDelayMs == delay) {
-        return;
+    // what lyrics being tried out need is not yet the song's own
+    if (!isPreviewingLyrics()) {
+        m_settings->setValue(m_currentSong ? trackLyricsDelayKey(*m_currentSong) : kLyricsDelayKey, delay);
     }
+    if (m_lyricsDelayMs == delay) return;
     m_lyricsDelayMs = delay;
-    const QString key = m_currentSong ? trackLyricsDelayKey(*m_currentSong) : kLyricsDelayKey;
-    m_settings->setValue(key, delay);
     emit lyricsDelayChanged();
     updateActiveLyricLine();
 }
@@ -2329,6 +2331,64 @@ void PlaybackController::detachLocalLyrics()
     }
     invalidateLyricsCache(m_currentSong->uri);
     loadLyrics(*m_currentSong);
+}
+
+void PlaybackController::previewLyrics(Lyrics lyrics)
+{
+    if (!m_lyrics) return;
+    if (!m_lyricsBehindPreview) m_lyricsBehindPreview = std::move(m_lyrics);
+    m_lyrics = std::move(lyrics);
+    setLyricsDelayMs(0);
+    m_lyricsModel->setLines(m_lyrics->lines);
+    updateActiveLyricLine();
+    emit lyricsChanged();
+}
+
+void PlaybackController::endLyricsPreview()
+{
+    if (!m_lyricsBehindPreview) return;
+    m_lyrics = std::exchange(m_lyricsBehindPreview, std::nullopt);
+    m_lyricsModel->setLines(m_lyrics->lines);
+    restoreLyricsDelay();
+    updateActiveLyricLine();
+    emit lyricsChanged();
+}
+
+std::optional<QByteArray> PlaybackController::keptLyrics(const Song &song) const
+{
+    const QString base = song.isYoutubeMusic() ? youtubeLyricsBase(song) : managedLocalLyricsBase(song);
+    QFile file(Lyrics::editedPath(base));
+    if (base.isEmpty() || !file.open(QIODevice::ReadOnly)) return std::nullopt;
+    constexpr qint64 limit = 512 * 1024;
+    auto data = readBounded(file, limit);
+    if (!data) return std::nullopt;
+    return std::move(*data);
+}
+
+bool PlaybackController::keepLyrics(const Song &song, const std::optional<QByteArray> &ttml)
+{
+    const QString base = song.isYoutubeMusic() ? youtubeLyricsBase(song) : managedLocalLyricsBase(song);
+    if (base.isEmpty()) return false;
+    const QString path = Lyrics::editedPath(base);
+    if (!ttml) {
+        if (QFileInfo::exists(path) && !QFile::remove(path)) return false;
+    } else {
+        const auto parsed = Lyrics::fromTtml(QString::fromUtf8(*ttml));
+        if (!parsed || parsed->lines.isEmpty() || !QDir().mkpath(QFileInfo(path).absolutePath())) return false;
+        QSaveFile output(path);
+        if (!output.open(QIODevice::WriteOnly) || output.write(*ttml) != ttml->size() || !output.commit()) return false;
+    }
+    invalidateLyricsCache(song.uri);
+    if (m_currentSong && m_currentSong->uri == song.uri) loadLyrics(*m_currentSong);
+    return true;
+}
+
+QString PlaybackController::managedLocalLyricsBase(const Song &song)
+{
+    const QString data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    if (data.isEmpty() || !song.isLocalFile()) return {};
+    const auto identity = QCryptographicHash::hash(song.uri.toUtf8(), QCryptographicHash::Sha256).toHex();
+    return data + QStringLiteral("/Swiftify/lyrics/local-") + QString::fromLatin1(identity) + QStringLiteral(".track");
 }
 
 QVariantMap PlaybackController::lyricLineForEditing(int index) const

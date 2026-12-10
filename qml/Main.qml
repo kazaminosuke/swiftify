@@ -152,9 +152,9 @@ ApplicationWindow {
     Connections {
         target: UiState
         function onToastRequested(message: string) { toast.show(message) }
-        function onLyricsTimingRequested() {
-            lyricsTimingDialog.active = true
-            const dialog = lyricsTimingDialog.item as LyricsTimingDialog
+        function onLyricsToolsRequested() {
+            lyricsToolsDialog.active = true
+            const dialog = lyricsToolsDialog.item as LyricsToolsDialog
             dialog.open()
         }
         function onPlaybackProfileRequested(collection: string, name: string) {
@@ -924,11 +924,11 @@ ApplicationWindow {
     // dialogs seldom opened are built when asked for, and let go of once
     // they have closed
     Loader {
-        id: lyricsTimingDialog
+        id: lyricsToolsDialog
         active: false
-        sourceComponent: LyricsTimingDialog {
+        sourceComponent: LyricsToolsDialog {
             onClosed: Qt.callLater(() => {
-                lyricsTimingDialog.active = false
+                lyricsToolsDialog.active = false
             })
         }
     }

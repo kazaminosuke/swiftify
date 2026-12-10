@@ -54,10 +54,21 @@ SettingsPage {
             ]
             onActivated: (index) => Settings.smoothLyrics = index === 0
         }
+        ConfigSelection {
+            available: LyricsTools.available
+            text: qsTr("Readings of Japanese lyrics")
+            currentIndex: LyricsTools.reading
+            segments: [
+                Segment { text: qsTr("Off") },
+                Segment { text: qsTr("Furigana") },
+                Segment { text: qsTr("Romaji") }
+            ]
+            onActivated: (index) => LyricsTools.reading = index
+        }
         ConfigSlider {
             objectName: "lyricsGlobalOffset"
             text: qsTr("Timing for every song")
-            note: qsTr("Later values make up for audio that reaches you late, such as over Bluetooth. Each song's own timing is under Lyrics Timing in the playing song's menu.")
+            note: qsTr("Later values make up for audio that reaches you late, such as over Bluetooth. Each song's own timing is under Lyrics Tools, beside its lyrics.")
             from: -2000
             to: 2000
             stepSize: 50

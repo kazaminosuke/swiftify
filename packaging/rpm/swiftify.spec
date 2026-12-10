@@ -61,7 +61,7 @@ through librespot and hooks into MPRIS for media keys and shell widgets.
 %autosetup
 
 %build
-%cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+%cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DSWIFTIFY_WITH_AI=OFF
 %cmake_build
 
 %install

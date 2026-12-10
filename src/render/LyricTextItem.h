@@ -25,6 +25,9 @@
 #include <QPointer>
 #include <QQuickItem>
 #include <QTextLayout>
+#include <QVariantList>
+
+#include <memory>
 
 namespace swiftify {
 
@@ -44,6 +47,8 @@ class LyricTextItem : public QQuickItem {
     Q_PROPERTY(int lineCount READ lineCount NOTIFY layoutChanged FINAL)
     /// sweep the row's backing vocal instead of its lead vocal
     Q_PROPERTY(bool background READ background WRITE setBackground NOTIFY backgroundChanged FINAL)
+    /// kana over the kanji: at, length (in UTF-16 units) and kana by turns
+    Q_PROPERTY(QVariantList ruby READ ruby WRITE setRuby NOTIFY rubyChanged FINAL)
     Q_PROPERTY(Qt::Alignment horizontalAlignment READ horizontalAlignment WRITE setHorizontalAlignment
                    NOTIFY horizontalAlignmentChanged FINAL)
 
@@ -67,6 +72,8 @@ public:
     int lineCount() const { return m_layout.lineCount(); }
     bool background() const { return m_background; }
     void setBackground(bool background);
+    QVariantList ruby() const { return m_ruby; }
+    void setRuby(const QVariantList &ruby);
     Qt::Alignment horizontalAlignment() const { return m_alignment; }
     void setHorizontalAlignment(Qt::Alignment alignment);
 
@@ -80,6 +87,7 @@ signals:
     void layoutChanged();
     void backgroundChanged();
     void horizontalAlignmentChanged();
+    void rubyChanged();
 
 protected:
     void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
@@ -87,6 +95,7 @@ protected:
 
 private:
     void relayout();
+    void layRuby(const QFont &font, qreal over);
     void updateTimings();
     void invalidateNodes();
     qreal advanceAt(int cursor) const;
@@ -113,6 +122,13 @@ private:
     QColor m_upcoming = Qt::gray;
     QPointer<LyricsModel> m_model;
     QTextLayout m_layout;
+    QVariantList m_ruby;
+    /// the kana, each laid out by itself, where they go
+    struct Kana {
+        std::shared_ptr<QTextLayout> layout;
+        QPointF at;
+    };
+    QList<Kana> m_kana;
     QList<VisualRow> m_rows;
     QList<Run> m_runs;
     int m_timedRow = -1;

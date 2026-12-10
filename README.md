@@ -153,8 +153,8 @@ bind = , XF86AudioPlay, exec, swiftify --play-pause
 
 See [Contributing](CONTRIBUTING.md), the
 [native playback guide](docs/native-playback.md) and the
-[historical records](docs/history/README.md). Alignment Lab is an optional
-tool built separately from Swiftify. [Alignment Lab](tools/alignment-lab/README.md)
+[historical records](docs/history/README.md). Lyrics translation, readings and
+timing run on your computer: see [AI features](docs/ai-features.md).
 
 ## Authors and license
 

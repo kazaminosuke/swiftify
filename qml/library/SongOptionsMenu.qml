@@ -144,27 +144,12 @@ StyledMenu {
         onTriggered: Library.startRadio(root.song)
     }
     StyledMenuItem {
-        visible: App.alignmentLabAvailable && Player.hasSong && root.song.uri === Player.currentSong.uri
-                 && (root.local || root.song.youtubeMusic)
+        objectName: "lyricsToolsItem"
+        visible: Player.hasSong && root.song.uri === Player.currentSong.uri && (Player.hasLyrics || Player.canAttachLyrics)
         height: visible ? implicitHeight : 0
-        text: qsTr("Open Alignment Lab…")
-        symbol: "science"
-        onTriggered: App.openAlignmentLab()
-    }
-    StyledMenuItem {
-        objectName: "lyricsTimingItem"
-        visible: Player.hasSong && root.song.uri === Player.currentSong.uri && Player.lyricsSynchronized
-        height: visible ? implicitHeight : 0
-        text: qsTr("Lyrics Timing…")
-        symbol: "timer"
-        onTriggered: UiState.lyricsTimingRequested()
-    }
-    StyledMenuItem {
-        visible: Player.hasSong && root.song.uri === Player.currentSong.uri && Player.hasLocalLyrics
-        height: visible ? implicitHeight : 0
-        text: qsTr("Stop using this song's lyrics file")
+        text: qsTr("Lyrics Tools…")
         symbol: "lyrics"
-        onTriggered: Player.detachLocalLyrics()
+        onTriggered: UiState.lyricsToolsRequested()
     }
     StyledMenuSeparator {}
     StyledMenuItem {

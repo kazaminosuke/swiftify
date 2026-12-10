@@ -16,6 +16,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "ai/AiHelper.h"
+#include "ai/AiModels.h"
+#include "ai/LyricsTools.h"
 #include "app/AppController.h"
 #include "app/ErrorCenter.h"
 #include "app/Fonts.h"
@@ -408,6 +411,14 @@ int main(int argc, char *argv[])
     PlayTracker listeningTracker(&player, &listeningHistory);
     HistoryPause historyPause(&settings);
     SongAnalysis songAnalysis(&player, &core, &settings, paths::cacheDirectory() + QStringLiteral("/waveforms"));
+    // what models run on this computer do for the lyrics, when asked to
+    AiModels aiModels(&settings, paths::dataDirectory() + QStringLiteral("/models"));
+    AiHelper aiHelper(AiHelper::find());
+    LyricsTools lyricsTools(&player, &core, &settings, &aiModels, &aiHelper,
+                            paths::cacheDirectory() + QStringLiteral("/translations"));
+    lyricsTools.setAppLanguage(translations.effectiveLanguage());
+    QObject::connect(&translations, &Translations::languageChanged, &lyricsTools,
+                     [&] { lyricsTools.setAppLanguage(translations.effectiveLanguage()); });
     // the Favourites shuffle leans on what was heard most, and lately
     player.setPlayCounts([&listeningHistory] { return listeningHistory.songPlays(); });
     StatsStore stats(&settings, &session, &network, &listeningHistory, &listeningTracker);

@@ -328,6 +328,14 @@ QCoro::Task<QByteArray> RustCore::youtubeRequestBytes(QByteArray json, CancelTok
         [&](quint64 id) { swiftify_core_youtube_request(m_core, id, json.constData()); }, std::move(token));
 }
 
+QCoro::Task<QByteArray> RustCore::hear(QString song, CancelToken token)
+{
+    const QByteArray encoded = song.toUtf8();
+    const QByteArray heard = co_await requestBytes(
+        [&](quint64 id) { swiftify_core_hear(m_core, id, encoded.constData()); }, std::move(token));
+    co_return QByteArray::fromBase64(heard);
+}
+
 QCoro::Task<> RustCore::setYoutubeSession(QByteArray payload)
 {
     co_await request([&](quint64 id) {

@@ -307,6 +307,18 @@ impl YoutubeMusic {
         ))
     }
 
+    /// the smallest stream of a song, to be worked on rather than played
+    pub(super) async fn small_media(&self, video_id: &str) -> Result<PlaybackMedia, YoutubeError> {
+        let mut sessions = self.sessions.subscribe();
+        let active = sessions.borrow_and_update().clone();
+        let resolved = tokio::select! {
+            biased;
+            _ = sessions.changed() => return Err(YoutubeError::Credentials),
+            result = self.resolve_media(&active, video_id, Quality::Low) => result?,
+        };
+        Ok(PlaybackMedia::Provider(Arc::new(resolved.provider)))
+    }
+
     async fn resolve_media(
         &self,
         session: &Session,

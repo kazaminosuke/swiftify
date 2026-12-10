@@ -60,6 +60,7 @@ public:
     QCoro::Task<QString> youtubeRequest(QString json) override;
     QCoro::Task<QString> youtubeRequest(QString json, CancelToken token) override;
     QCoro::Task<QByteArray> youtubeRequestBytes(QByteArray json, CancelToken token) override;
+    QCoro::Task<QByteArray> hear(QString song, CancelToken token) override;
     QCoro::Task<> setYoutubeSession(QByteArray json);
     QCoro::Task<QString> lyricsJson(QString spotifyUri) override;
     QCoro::Task<QString> playlistJson(QString playlistUri) override;

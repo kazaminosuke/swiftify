@@ -61,7 +61,7 @@ signals:
 
 /// a core that records what it was told and holds every async call until the
 /// test settles it. "sounding" is what the speakers would be doing.
-class FakeCore final : public PlaybackCore {
+class FakeCore : public PlaybackCore {
     Q_OBJECT
 
 public:

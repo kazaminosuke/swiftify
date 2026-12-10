@@ -6,8 +6,9 @@ pkgdesc='A native desktop music player with Material 3 Expressive UI'
 arch=('x86_64' 'aarch64')
 license=('GPL-3.0-or-later')
 depends=('qt6-base>=6.12.1' 'qt6-declarative' 'qt6-wayland' 'qt6-websockets' 'qtkeychain-qt6' 'qcoro' 'libpulse'
-         'alsa-lib' 'openssl' 'libsecret' 'hicolor-icon-theme')
-makedepends=('cmake' 'ninja' 'rust' 'qt6-shadertools' 'git')
+         'alsa-lib' 'openssl' 'libsecret' 'hicolor-icon-theme' 'vulkan-icd-loader')
+# clang, and the vulkan ones, are for the helper that runs AI models
+makedepends=('cmake' 'ninja' 'rust' 'qt6-shadertools' 'git' 'clang' 'vulkan-headers' 'spirv-headers' 'shaderc')
 optdepends=('firefox: connect a YouTube Music account'
             'xdg-desktop-portal: the native file picker for cover photos'
             'noto-fonts-cjk: Japanese interface font fallback'

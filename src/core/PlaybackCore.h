@@ -96,6 +96,14 @@ public:
         const auto result = co_await youtubeRequest(QString::fromUtf8(json), std::move(token));
         co_return result.toUtf8();
     }
+    /// a song as a speech model hears it, to time its lyrics by: 16-bit
+    /// samples, one channel at 16 kHz, of at most fifteen minutes. `song` is a
+    /// YouTube Music song's URI or a file's path
+    virtual QCoro::Task<QByteArray> hear(QString /*song*/, CancelToken token)
+    {
+        throwIfCancelled(token);
+        co_return QByteArray{};
+    }
     virtual QCoro::Task<QString> lyricsJson(QString spotifyUri) = 0;
     /// a playlist's songs read through the session, shaped like the web api's
     /// items page. the web api only gives the songs of the person's own and

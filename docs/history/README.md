@@ -27,6 +27,10 @@ of the retired YouTube integration and earlier verification limits.
 
 - [クラウドでの保守・上流追従](audits/2026-12-08.md)
 
+## Lyrics alignment, November 2026 JST
+
+- [Alignment Lab の強制アラインメントのモデル評価](lyrics-alignment-models-2026-11.md) and its [CPU measurements](lyrics-alignment-cpu-2026-11-27.json). The tool is part of Swiftify since 2026-12-11: [AI features](../ai-features.md)
+
 ## Source reviews
 
 - [Refryt, Limusic and Raaga](source-reviews/youtube-music-client-comparison.md)

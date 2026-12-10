@@ -168,11 +168,18 @@ ListView {
     }
 
     onCountChanged: realignAfterLayout()
-    onVisibleChanged: realignAfterLayout()
+    // what is shown with the lyrics is worked out while they are looked at
+    onVisibleChanged: {
+        LyricsTools.setViewed(list, visible)
+        realignAfterLayout()
+    }
     onHeightChanged: realignAfterLayout()
     onWidthChanged: realignAfterLayout()
     onSuspendedChanged: if (!suspended) realignAfterLayout()
-    Component.onCompleted: realignAfterLayout()
+    Component.onCompleted: {
+        LyricsTools.setViewed(list, visible)
+        realignAfterLayout()
+    }
 
     Connections {
         target: Player

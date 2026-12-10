@@ -834,6 +834,9 @@ QVariant LyricsModel::data(const QModelIndex &index, int role) const
     case BackgroundRole: return line.background;
     case HasBackgroundTimingsRole: return hasSungWord(line.backgroundTimings);
     case AlternateRole: return line.alternate;
+    case TranslationRole: return m_translations.value(index.row());
+    case RomajiRole: return m_readings.value(index.row()).romaji;
+    case RubyRole: return m_readings.value(index.row()).ruby;
     default: return {};
     }
 }
@@ -842,15 +845,45 @@ QHash<int, QByteArray> LyricsModel::roleNames() const
 {
     return {{WordsRole, "words"}, {StartTimeMsRole, "startTimeMs"}, {EndTimeMsRole, "endTimeMs"},
             {HasWordTimingsRole, "hasWordTimings"}, {BackgroundRole, "background"},
-            {HasBackgroundTimingsRole, "hasBackgroundTimings"}, {AlternateRole, "alternate"}};
+            {HasBackgroundTimingsRole, "hasBackgroundTimings"}, {AlternateRole, "alternate"},
+            {TranslationRole, "translation"}, {RomajiRole, "romaji"}, {RubyRole, "ruby"}};
 }
 
 void LyricsModel::setLines(const QList<LyricLine> &lines)
 {
     beginResetModel();
     m_lines = lines;
+    m_translations.clear();
+    m_readings.clear();
     endResetModel();
     emit countChanged();
+}
+
+void LyricsModel::refresh(const QList<int> &roles)
+{
+    if (!m_lines.isEmpty()) emit dataChanged(index(0), index(rowCount() - 1), roles);
+}
+
+void LyricsModel::setTranslations(const QStringList &translations)
+{
+    if (m_translations == translations) return;
+    m_translations = translations;
+    refresh({TranslationRole});
+}
+
+void LyricsModel::setTranslation(int row, const QString &translation)
+{
+    if (row < 0 || row >= m_lines.size() || m_translations.value(row) == translation) return;
+    m_translations.resize(m_lines.size());
+    m_translations[row] = translation;
+    emit dataChanged(index(row), index(row), {TranslationRole});
+}
+
+void LyricsModel::setReadings(const QList<Reading> &readings)
+{
+    if (m_readings.isEmpty() && readings.isEmpty()) return;
+    m_readings = readings;
+    refresh({RomajiRole, RubyRole});
 }
 
 } // namespace swiftify

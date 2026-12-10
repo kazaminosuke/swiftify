@@ -16,6 +16,9 @@ Swiftify 本体のライセンスは GPL-3.0-or-later。再利用の方針は [A
 | `spotify-core/src/crossfeed.rs`（ヘッドホンのクロスフィード） | libbs2b 3.1.0 `src/bs2b.c` の `init` と `cross_feed_d`（Boris Mikhaylov） | MIT | ファイル先頭の著作権表示と許諾文、`packaging/licenses/libbs2b.LICENSE` |
 | `src/playback/WeightedShuffle.cpp`（よく聴く曲を先にするシャッフル） | MusicBeatSP `QueueShuffle.kt` の `weightedShuffle`・`weightedScore`・`avoidIdentityShuffle`（`913376c`） | GPL-3.0-only | ファイル先頭の SPDX（`GPL-3.0-only`）、出典、改変の旨と日付 |
 | `spotify-core/src/youtube/lrclib.rs` の `strip_paired_chinese_translations` | MusicBeatSP `NetEaseLyrics.kt` の `removePairedChineseTranslationRows`（2026-12-01） | GPL-3.0-only | 関数のコメントとファイル先頭の SPDX（`GPL-3.0-or-later AND GPL-3.0-only`） |
+| `ai/data/kanji.txt`（中国語字体と日本語字体の対応表） | OpenCC の `STCharacters.txt`・`JPShinjitaiCharacters.txt`（`e527f74`） | Apache-2.0 | ファイル先頭の出典と改変の旨、`packaging/licenses/opencc.LICENSE` |
+| `swiftify-ai` に組み込む辞書 | mecab-ipadic 2.7.0-20070801（Lindera 7.4.0 経由） | NAIST・ICOT の条件 | `packaging/licenses/mecab-ipadic.NOTICE` |
+| `swiftify-ai` に組み込む llama.cpp | llama-cpp-2 0.1.161 に同梱 | MIT | `packaging/licenses/llama.cpp.LICENSE`。ほかの crate は `ai-crates.LICENSE` |
 
 ## アイデアだけを参考にした機能
 
@@ -40,6 +43,7 @@ Swiftify 本体のライセンスは GPL-3.0-or-later。再利用の方針は [A
 | 履歴の一時停止（ローカル統計・YouTube Music の履歴・検索を同時に止める） | 2026-12-10 | Metrolist の `pauseListenHistory`・`pauseSearchHistory`、RiMusic、OuterTune（発想のみ。期限付きの停止、停止中に始まった曲の扱いは独自） |
 | 一覧の絞り込み構文（`artist:` などのキー、除外、引用符、長さの比較）と、かな・幅・アクセントを区別しない照合 | 2026-12-10 | Quod Libet の検索構文、Strawberry・Tauon の絞り込み（発想のみ。構文は簡略化し、かなの扱いは独自） |
 | 波形シークバーとテンポ推定（スペクトル流束の自己相関、120 BPM を中心とする対数正規の重み） | 2026-12-10 | librosa の `onset_strength`・`tempo`（ISC、考え方のみ）、Namida・SoundCloud 型の波形シークバー（表示の発想のみ）。コードは独自 |
+| 歌詞の翻訳・表記の補正を曲の画面から行い、軽量・高精度のモデルを選ぶ | 2026-12-11 | MusicBeatSP v3.4.4 の歌詞翻訳と表記補正（発想のみ。モデル、プロンプト、補正の方式は独自） |
 
 ## 参照プロジェクトのライセンス
 
@@ -59,7 +63,7 @@ Swiftify 本体のライセンスは GPL-3.0-or-later。再利用の方針は [A
 | 独自の EULA | Namida | コードは使わない |
 | ライセンスなし | beautiful-lyrics、faraday、ytdlp-jsc | 権利者の許諾がないため、コードは使わない |
 
-モデルやデータはコードと別に扱う。例えば MusicBeatSP の強制アライメント用 ONNX モデルは CC BY-NC 4.0 のため同梱しない。
+モデルやデータはコードと別に扱う。AI 機能のモデルはどれも同梱せず、利用者が選んだものを配布元から取得する。タイミング補正の MMS 300M は CC BY-NC 4.0 なので、設定画面に「商用利用はできません」と表示する。一覧は [AI 機能](ai-features.md#モデル)。
 
 ## 外部データの利用条件
 

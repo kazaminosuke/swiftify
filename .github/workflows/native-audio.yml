@@ -7,6 +7,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/native-audio.yml
+      - ai/**
       - native-audio/**
       - spotify-core/Cargo.toml
       - spotify-core/Cargo.lock
@@ -60,3 +61,11 @@ jobs:
 
       - name: Test the core with Spotify including the C ABI and DSP
         run: cargo +stable test --locked --manifest-path spotify-core/Cargo.toml --no-default-features --features capi,spotify --lib
+
+      # without the language models, which take llama.cpp and a while to build
+      - name: Test the AI helper
+        if: runner.os == 'Linux'
+        run: |
+          cargo +stable fmt --check --manifest-path ai/Cargo.toml
+          cargo +stable clippy --locked --all-targets --no-default-features --manifest-path ai/Cargo.toml -- -D warnings
+          cargo +stable test --locked --no-default-features --manifest-path ai/Cargo.toml

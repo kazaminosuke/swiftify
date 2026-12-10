@@ -69,10 +69,18 @@ echo "source  $SOURCE ($COMMIT${DIRTY:+, uncommitted changes})"
 echo "build   $BUILD (Release, Spotify off, $JOBS jobs)"
 echo "output  $STAGE"
 
+# The AI helper runs its models on the graphics card where it was built with
+# Vulkan: pacman -S vulkan-headers spirv-headers shaderc, or a copy of those in
+# the workspace.
+SDK="$WORKSPACE/experiments/vulkan-sdk/prefix"
+if [[ ! -f /usr/include/vulkan/vulkan.h && -z "${VULKAN_SDK:-}" && -f "$SDK/include/vulkan/vulkan.h" ]]; then
+    export VULKAN_SDK="$SDK" CMAKE_PREFIX_PATH="$SDK${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
+fi
+
 cmake -S "$SOURCE" -B "$BUILD" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DENABLE_SPOTIFY=OFF \
-    -DSWIFTIFY_WITH_ALIGNMENT_LAB=ON \
+    -DSWIFTIFY_WITH_AI=ON \
     -DBUILD_TESTING=OFF \
     -DCMAKE_INSTALL_PREFIX=/usr
 # Corrosion runs Cargo as one Ninja job. Keep that job within the same budget
@@ -83,6 +91,7 @@ mkdir -p "$OUT"
 rm -rf "$STAGE.tmp"
 cmake --install "$BUILD" --prefix "$STAGE.tmp/app"
 [[ -x "$STAGE.tmp/app/bin/swiftify" ]] || fail "the install step produced no binary"
+[[ -x "$STAGE.tmp/app/lib/swiftify/swiftify-ai" ]] || fail "the install step produced no AI helper"
 install -m 0755 "$SOURCE/packaging/cachyos/install.sh" "$SOURCE/packaging/cachyos/uninstall.sh" "$STAGE.tmp/"
 install -m 0644 "$SOURCE/packaging/cachyos/README.md" "$STAGE.tmp/"
 {
@@ -91,6 +100,7 @@ install -m 0644 "$SOURCE/packaging/cachyos/README.md" "$STAGE.tmp/"
     echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "qt=$(pacman -Q qt6-base 2>/dev/null | cut -d" " -f2)"
     echo "spotify=off"
+    echo "ai=$(grep -q '^SWIFTIFY_AI_VULKAN:BOOL=ON' "$BUILD/CMakeCache.txt" && echo vulkan || echo cpu)"
 } > "$STAGE.tmp/BUILD-INFO"
 rm -rf "$STAGE"
 mv "$STAGE.tmp" "$STAGE"
