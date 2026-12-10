@@ -401,15 +401,12 @@ void LibraryStore::setCollectionSort(int sort)
 
 void LibraryStore::refreshCollectionViews()
 {
-    const QString query = m_collectionFilter.trimmed();
+    const SongQuery query(m_collectionFilter);
     QCollator collator;
     collator.setCaseSensitivity(Qt::CaseInsensitive);
     collator.setNumericMode(true);
-    const auto matches = [&query](std::initializer_list<QString> fields) {
-        if (query.isEmpty()) return true;
-        return std::any_of(fields.begin(), fields.end(), [&query](const QString &field) {
-            return field.contains(query, Qt::CaseInsensitive);
-        });
+    const auto matches = [this, &query](std::initializer_list<QString> fields) {
+        return query.isEmpty() || query.matchesAny(fields, m_foldCache);
     };
 
     QList<Album> albums;

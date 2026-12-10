@@ -975,5 +975,6 @@
   "Pause Until I Resume": "Пауза до возобновления",
   "Resume History": "Возобновить историю",
   "Add songs I play to my YouTube Music history": "Добавлять прослушанное в историю YouTube Music",
-  "Pause History for an Hour": "Приостановить историю на час"
+  "Pause History for an Hour": "Приостановить историю на час",
+  "Words in any order, kana and accents aside. artist:, album: or title: look in one place, -word leaves out, \"two words\" go together, time>3:00 by length.": "Слова в любом порядке, без учёта диакритики. artist:, album: или title: ищут в одном поле, -слово исключает, \"два слова\" ищутся вместе, time>3:00 — по длительности."
 }

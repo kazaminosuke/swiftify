@@ -104,12 +104,6 @@ bool samePlaylistRow(const Song &a, const Song &b)
         && a.isPlayable == b.isPlayable && a.isExplicit == b.isExplicit && a.historyToken == b.historyToken;
 }
 
-bool matchesPlaylistQuery(const Song &song, const QString &query)
-{
-    return song.name.contains(query, Qt::CaseInsensitive) || song.artists.contains(query, Qt::CaseInsensitive)
-        || song.albumName.contains(query, Qt::CaseInsensitive);
-}
-
 qsizetype songListCost(const QList<Song> &songs, qsizetype limit)
 {
     const auto stringCost = [](const QString &value) -> qsizetype {
@@ -460,10 +454,10 @@ void LibraryStore::appendPlaylistSongs(const QList<Song> &rows)
     m_playlistSongs->appendSongs(rows);
     if (m_displayedPlaylistSongs == m_playlistSongs) return;
     if (m_sortOrder == SortOrder::Playlist && !m_sortReversed) {
-        const QString query = m_playlistFilterQuery.trimmed();
+        const SongQuery query(m_playlistFilterQuery);
         QList<Song> matched;
         for (const Song &song : rows) {
-            if (matchesPlaylistQuery(song, query)) matched.append(song);
+            if (query.matches(song, m_foldCache)) matched.append(song);
         }
         m_projectedPlaylistSongs->appendSongs(matched);
     } else {
@@ -506,7 +500,7 @@ void LibraryStore::rememberPlaylistSongs(const QString &playlistId)
 
 void LibraryStore::refreshDisplayedSongs()
 {
-    const QString query = m_playlistFilterQuery.trimmed();
+    const SongQuery query(m_playlistFilterQuery);
     if (query.isEmpty() && m_sortOrder == SortOrder::Playlist && !m_sortReversed) {
         if (m_displayedPlaylistSongs != m_playlistSongs) {
             m_displayedPlaylistSongs = m_playlistSongs;
@@ -521,7 +515,7 @@ void LibraryStore::refreshDisplayedSongs()
         shown = songs;
     } else {
         for (const Song &song : songs) {
-            if (matchesPlaylistQuery(song, query)) shown.append(song);
+            if (query.matches(song, m_foldCache)) shown.append(song);
         }
     }
 
@@ -599,14 +593,14 @@ SongListModel *LibraryStore::displayedSavedSongs() const
 void LibraryStore::refreshDisplayedSavedSongs()
 {
     m_savedSongsFilterRefreshQueued = false;
-    const QString query = m_savedSongsFilterQuery.trimmed();
-    if (query.isEmpty()) {
+    const SongQuery query(m_savedSongsFilterQuery);
+    if (m_savedSongsFilterQuery.trimmed().isEmpty()) {
         if (m_filteredSavedSongs->count() > 0) m_filteredSavedSongs->clear();
         return;
     }
     QList<Song> shown;
     for (const Song &song : (likedView() ? m_likedSongs : m_savedSongs)->songs()) {
-        if (matchesPlaylistQuery(song, query)) shown.append(song);
+        if (query.matches(song, m_foldCache)) shown.append(song);
     }
     m_filteredSavedSongs->setSongs(shown);
 }

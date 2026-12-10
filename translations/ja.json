@@ -994,5 +994,6 @@
   "Pause Until I Resume": "再開するまで停止",
   "Resume History": "履歴を再開",
   "Add songs I play to my YouTube Music history": "再生した曲を YouTube Music の履歴に追加",
-  "Pause History for an Hour": "履歴を1時間停止"
+  "Pause History for an Hour": "履歴を1時間停止",
+  "Words in any order, kana and accents aside. artist:, album: or title: look in one place, -word leaves out, \"two words\" go together, time>3:00 by length.": "語順は自由で、ひらがな・カタカナ、全角・半角、アクセントは区別しません。artist:・album:・title: で項目を指定、-語 で除外、\"二語\" でまとめて検索、time>3:00 で長さを指定できます。"
 }

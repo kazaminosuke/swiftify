@@ -20,6 +20,7 @@
 
 #include "app/ErrorCenter.h"
 #include "app/Settings.h"
+#include "library/SongQuery.h"
 #include "library/LibraryStore.h"
 #include "library/LocalLibrary.h"
 #include "library/SongListModel.h"
@@ -28,6 +29,7 @@
 #include "spotify/CredentialStore.h"
 #include "spotify/SpotifySession.h"
 
+#include <QElapsedTimer>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
@@ -1038,6 +1040,86 @@ private slots:
         store.commitSearch();
         QVERIFY(store.recentSearches().isEmpty());
         core.reset();
+    }
+
+    // what a Find field matches: kana, width, case and accents aside, every
+    // word somewhere, and a few keys
+    void findFieldsFoldTextAndReadKeys()
+    {
+        using textmatch::folded;
+        QCOMPARE(folded(QStringLiteral("ヨアソビ")), QStringLiteral("よあそび"));
+        QCOMPARE(folded(QStringLiteral("ｶﾞｸﾄ")), QStringLiteral("がくと"));
+        QCOMPARE(folded(QStringLiteral("ＹＯＡＳＯＢＩ")), QStringLiteral("yoasobi"));
+        QCOMPARE(folded(QStringLiteral("Beyoncé  Motörhead")), QStringLiteral("beyonce motorhead"));
+        QCOMPARE(folded(QStringLiteral("Don’t Stop")), QStringLiteral("don't stop"));
+        QCOMPARE(folded(QStringLiteral("ヴァンパイア")), QStringLiteral("ゔぁんぱいあ"));
+        // the voicing marks are not accents
+        QVERIFY(folded(QStringLiteral("が")) != folded(QStringLiteral("か")));
+
+        const auto song = [](const char *name, const char *artists, const char *album, qint64 ms) {
+            Song out;
+            out.name = QString::fromUtf8(name);
+            out.artists = QString::fromUtf8(artists);
+            out.albumName = QString::fromUtf8(album);
+            out.durationMs = ms;
+            return out;
+        };
+        const Song idol = song("アイドル", "YOASOBI", "THE BOOK 3", 213'000);
+        const Song night = song("夜に駆ける", "YOASOBI", "THE BOOK", 261'000);
+        const Song zero = song("Re:Zero", "Aimer", "Walpurgis", 180'000);
+        const Song cafe = song("Café Tacvba", "Beyoncé", "Lemonade", 95'000);
+        textmatch::FoldCache cache;
+        const auto found = [&](const QString &query) {
+            QStringList names;
+            const SongQuery parsed(query);
+            for (const Song &each : {idol, night, zero, cafe}) {
+                if (parsed.matches(each, cache)) names.append(each.name);
+            }
+            return names;
+        };
+        QCOMPARE(found(QStringLiteral("あいどる")), QStringList {idol.name});
+        QCOMPARE(found(QStringLiteral("ｙｏａｓｏｂｉ 夜")), QStringList {night.name});
+        QCOMPARE(found(QStringLiteral("yoasobi -夜")), QStringList {idol.name});
+        QCOMPARE(found(QStringLiteral("album:\"book 3\"")), QStringList {idol.name});
+        QCOMPARE(found(QStringLiteral("\"the book\" -album:3")), QStringList {night.name});
+        QCOMPARE(found(QStringLiteral("a:aimer")), QStringList {zero.name});
+        QCOMPARE(found(QStringLiteral("t:yoasobi")), QStringList {});
+        // a key it doesn't know is part of the word
+        QCOMPARE(found(QStringLiteral("re:zero")), QStringList {zero.name});
+        QCOMPARE(found(QStringLiteral("cafe beyonce")), QStringList {cafe.name});
+        QCOMPARE(found(QStringLiteral("time>3:30")), (QStringList {idol.name, night.name}));
+        QCOMPARE(found(QStringLiteral("time<=3:00")), (QStringList {zero.name, cafe.name}));
+        QCOMPARE(found(QStringLiteral("time:3:00")), QStringList {zero.name});
+        QCOMPARE(found(QStringLiteral("-time>2:00")), QStringList {cafe.name});
+        QCOMPARE(found(QStringLiteral("ｔｉｍｅ＞４：００")), QStringList {night.name});
+        QCOMPARE(found(QStringLiteral("timeless")), QStringList {});
+        QVERIFY(SongQuery(QStringLiteral("  \"\"  ")).isEmpty());
+        // a dash alone is looked for as it is
+        QVERIFY(!SongQuery(QStringLiteral("-")).isEmpty());
+
+        // albums, artists and playlists take the words, not the keys
+        QVERIFY(SongQuery(QStringLiteral("よあそび")).matchesAny({QStringLiteral("ヨアソビ"), QString()}, cache));
+        QVERIFY(!SongQuery(QStringLiteral("a:yoasobi")).matchesAny({QStringLiteral("YOASOBI")}, cache));
+
+        // ten thousand songs, mostly Japanese, filtered per key press
+        QList<Song> library;
+        for (int index = 0; index < 10'000; ++index) {
+            library.append(song(index % 2 ? "夜に駆ける" : "Idol", index % 3 ? "ヨルシカ" : "Aimer",
+                                index % 5 ? "だから僕は音楽を辞めた" : "Walpurgis", 200'000));
+            library.last().name += QString::number(index);
+            library.last().albumName += QString::number(index % 700);
+        }
+        for (const QString &typed : {QStringLiteral("よ"), QStringLiteral("よる"), QStringLiteral("よるし"),
+                                     QStringLiteral("よるしか")}) {
+            QElapsedTimer timer;
+            timer.start();
+            const SongQuery parsed(typed);
+            int count = 0;
+            for (const Song &each : library) count += parsed.matches(each, cache);
+            const qint64 us = timer.nsecsElapsed() / 1000;
+            qInfo().noquote() << QStringLiteral("10k songs, \"%1\": %2 matched in %3 us").arg(typed).arg(count).arg(us);
+            QVERIFY(count > 0);
+        }
     }
 
     void youtubeAccountReplacementKeepsAnActiveLocalTrack()

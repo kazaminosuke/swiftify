@@ -102,6 +102,7 @@ Linux、Windows、macOS、Android の OSS 音楽プレイヤーから、独自�
 | 無音スキップ | 2秒を超える無音を両端0.5秒ずつに縮め、時計は省いた分だけ進める | MusicBeatSP が使う Media3 `SilenceSkippingAudioProcessor` の考え方。歌詞と再生位置を録音の時刻に保つため、時計の扱いは独自 |
 | 9（一部）偏りを抑えるシャッフル | よく聴く曲を先にする方式（MusicBeatSP `QueueShuffle.kt` の移植、GPL-3.0-only）とアーティスト分散 | 月別プレイリスト、コマンドパレット、ラジオのフィルターは未着手 |
 | 3 再生履歴の一時停止 | ローカル統計、YouTube Music の履歴、検索履歴をまとめて止める。1時間か再開まで | Metrolist は統計と YouTube 側を一つの設定で止める。Swiftify も同じく一つにまとめ、YouTube 側だけを止める恒久設定を別に置いた |
+| 4 検索構文と、かな・全角半角・ダイアクリティカルマークを区別しない絞り込み | 一覧の検索欄と一覧の絞り込みに適用。1万曲で1文字約0.7 ms | Quod Libet の構文のうち、キー、除外、引用符、長さの比較を採った。正規表現、論理和、数値の範囲は採っていない |
 
 実通信の確認（2026-12-10、CachyOS、`SWIFTIFY_LIVE_WIKIMEDIA=1 tst_artistinfo`）：YOASOBI をチャンネル ID から Q95688943 に特定するまで約3.3秒、Michael Jackson を名前から Q2831 に特定し署名（Commons、パブリックドメイン）を得るまで約3.5秒、2回目はディスクから0 ms。Commons のサムネイルは現在 `thumb.wikimedia.org` から配信され、URL に `utm_` の追跡パラメーターが付くため、取り除いてから使う。
 

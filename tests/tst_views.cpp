@@ -3599,6 +3599,12 @@ private slots:
         QVERIFY(search->width() > collapsedWidth);
         QVERIFY(search->x() < actions->x() + actions->width());
         QVERIFY(search->z() > actions->z());
+        // the Find field says what it understands until something is typed
+        auto *tip = holder->findChild<QObject *>(QStringLiteral("findSyntaxTip"));
+        QVERIFY(tip);
+        QTRY_VERIFY(tip->property("opened").toBool());
+        search->setProperty("text", QStringLiteral("artist:"));
+        QTRY_VERIFY(!tip->property("visible").toBool());
     }
 
     void narrowCollectionActionsStayWithinTheirHero()

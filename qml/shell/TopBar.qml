@@ -271,6 +271,13 @@ Item {
             else if (root.searching)
                 Library.commitSearch()
         }
+        // what the Find field understands, while it waits for the first letter
+        StyledToolTip {
+            objectName: "findSyntaxTip"
+            visible: search.editing && !root.searching && search.text.length === 0
+            width: Math.min(implicitWidth, 360)
+            text: qsTr("Words in any order, kana and accents aside. artist:, album: or title: look in one place, -word leaves out, \"two words\" go together, time>3:00 by length.")
+        }
         onTextChanged: {
             if (root.searching) {
                 Library.searchQuery = text;

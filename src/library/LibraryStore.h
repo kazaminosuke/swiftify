@@ -20,6 +20,7 @@
 
 #include "app/Paths.h"
 #include "core/Async.h"
+#include "library/SongQuery.h"
 #include "library/CollectionModels.h"
 #include "library/SongListCache.h"
 #include "library/SongListModel.h"
@@ -615,6 +616,8 @@ private:
     SongListModel *m_projectedPlaylistSongs;
     SongListModel *m_displayedPlaylistSongs;
     QString m_playlistFilterQuery;
+    /// titles, artists and albums as the Find fields compare them
+    textmatch::FoldCache m_foldCache;
     SortOrder m_sortOrder = SortOrder::Playlist;
     bool m_sortReversed = false;
 
