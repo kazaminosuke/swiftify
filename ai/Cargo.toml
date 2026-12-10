@@ -1,0 +1,31 @@
+[package]
+name = "swiftify-ai"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+# Japanese readings: MeCab's IPADIC, embedded
+lindera = { version = "=7.4.0", default-features = false, features = ["embed-ipadic"] }
+# translation and spelling, over GGUF models; built from the llama.cpp in the crate
+llama-cpp-2 = { version = "=0.1.161", default-features = false, optional = true }
+libc = "0.2"
+# lyric timing, over ONNX models
+rten = { version = "=0.28.0", default-features = false, features = ["onnx_format", "contrib", "mmap"] }
+rten-tensor = "0.28"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-normalization = "0.1"
+
+[features]
+default = ["language"]
+# the language models: translation and spelling
+language = ["dep:llama-cpp-2"]
+# and those on the graphics card
+vulkan = ["language", "llama-cpp-2/vulkan"]
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = "debuginfo"

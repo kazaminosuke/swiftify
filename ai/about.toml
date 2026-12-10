@@ -1,0 +1,9 @@
+# the licences of the crates built into swiftify-ai, which go out with every
+# copy of it as packaging/licenses/ai-crates.LICENSE. when Cargo.lock changes
+# it is made again from this folder with
+#   cargo about generate --locked --no-default-features --features vulkan about.hbs -o ../packaging/licenses/ai-crates.LICENSE
+accepted = ["Apache-2.0", "MIT", "MPL-2.0", "BSD-3-Clause", "BSD-2-Clause", "ISC", "Unicode-3.0", "Zlib", "Unlicense"]
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+private = { ignore = true }

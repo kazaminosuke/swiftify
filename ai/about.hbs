@@ -1,0 +1,14 @@
+Swiftify's AI helper, swiftify-ai, has the Rust crates below built into it,
+each under the licence that follows its list. A crate's source is at
+https://crates.io/crates/<name>/<version>.
+{{#each licenses}}
+
+--------------------------------------------------------------------------------
+
+{{{name}}}, for
+{{#each used_by}}
+    {{crate.name}} {{crate.version}}
+{{/each}}
+
+{{{text}}}
+{{/each}}
