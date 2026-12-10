@@ -271,6 +271,15 @@ impl AnalysisTap {
         for pair in stereo.chunks_exact(2) {
             let mono = (pair[0] + pair[1]) * 0.5;
             let bucket = (self.frame as f64 / self.bucket_frames) as usize;
+            // past the longest a song is analysed, nothing more is kept, so
+            // a file is read no further
+            if bucket >= (LONGEST_MS / BUCKET_MS) as usize {
+                self.close_bucket();
+                let shared = self.shared.clone();
+                shared.publish(self, true);
+                self.alive = false;
+                return false;
+            }
             if self.bucket != Some(bucket) {
                 self.close_bucket();
                 self.bucket = Some(bucket);
