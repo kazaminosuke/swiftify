@@ -19,6 +19,7 @@
 #pragma once
 
 #include "core/Async.h"
+#include "audio/ParametricEq.h"
 
 #include <QByteArray>
 #include <QJsonObject>
@@ -121,6 +122,10 @@ public:
     virtual void setPlaybackShaping(float tempo, float pitchSemitones, bool preservesPitch) = 0;
     virtual void setPreampGain(float gainDb) = 0;
     virtual void setEqualizer(const QList<float> &gainsDb) = 0;
+    /// balance -1..1, mono, swapped sides, crossfeed 0 off or a libbs2b level 1..3
+    virtual void setChannelMix(float, bool, bool, int) {}
+    /// a parametric profile after the equalizer; no filters clears it
+    virtual void setParametricEq(float, const QList<ParametricFilter> &) {}
 
     virtual bool sessionIsValid() const = 0;
     virtual bool audioOutputStalled() const = 0;

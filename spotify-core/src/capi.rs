@@ -902,6 +902,41 @@ pub unsafe extern "C" fn swiftify_core_set_audio_cache(
 fallible_call!(swiftify_core_set_playback_shaping(tempo: f32, pitch_semitones: f32, preserves_pitch: bool)
     => |core| core.set_playback_shaping(tempo, pitch_semitones, preserves_pitch));
 fallible_call!(swiftify_core_set_preamp_gain(gain_db: f32) => |core| core.set_preamp_gain(gain_db));
+fallible_call!(swiftify_core_set_channel_mix(balance: f32, mono: bool, swap: bool, crossfeed: u32)
+    => |core| core.set_channel_mix(balance, mono, swap, crossfeed.min(255) as u8));
+
+/// a parametric equalizer profile: `count` filters of four floats each
+/// (kind, frequency in Hz, gain in dB, Q), kind 0 peaking, 1 low shelf,
+/// 2 high shelf, 3 low pass, 4 high pass. returns null on success, or an
+/// error message to free.
+///
+/// # Safety
+/// `core` is null or live; `bands` points to `count * 4` floats, or is null
+/// when `count` is 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_set_parametric_eq(
+    core: *const SwiftifyCore,
+    preamp_db: f32,
+    bands: *const f32,
+    count: usize,
+) -> *mut c_char {
+    let Some(core) = (unsafe { handle(core) }) else {
+        return into_raw(MISSING_CORE.to_owned());
+    };
+    let filters: Vec<[f32; 4]> = if count == 0 {
+        Vec::new()
+    } else if bands.is_null() {
+        return into_raw("parametric filters were missing".to_owned());
+    } else {
+        // SAFETY: the caller guarantees `count * 4` readable floats.
+        unsafe { std::slice::from_raw_parts(bands, count.saturating_mul(4)) }
+            .as_chunks::<4>().0.to_vec()
+    };
+    match core.core.set_parametric_eq(preamp_db, &filters) {
+        Ok(()) => ptr::null_mut(),
+        Err(error) => into_raw(error),
+    }
+}
 
 /// returns null on success, or an error message to free.
 ///

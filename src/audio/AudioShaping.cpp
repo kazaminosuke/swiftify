@@ -24,6 +24,9 @@
 #include "spotify/SpotifySession.h"
 
 #include <QCollator>
+#include <QFile>
+#include <QFileInfo>
+#include <QUrl>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -45,6 +48,12 @@ const QString kPresetsKey = QStringLiteral("audioEqualizerPresets");
 const QString kTempoKey = QStringLiteral("audioPlaybackTempo");
 const QString kPitchKey = QStringLiteral("audioPlaybackPitch");
 const QString kPreservesPitchKey = QStringLiteral("audioPreservesPitch");
+const QString kChannelMixKey = QStringLiteral("audioChannelMix");
+const QString kParametricKey = QStringLiteral("audioParametricProfile");
+const QString kParametricNameKey = QStringLiteral("audioParametricName");
+const QString kParametricEnabledKey = QStringLiteral("audioParametricEnabled");
+/// the largest profile read: AutoEq's are under a kilobyte
+constexpr qint64 kParametricFileBytes = 64 * 1024;
 
 /// `value` within [low, high], or `fallback` when it is not finite. Stored
 /// values come from a file that may be edited or damaged.
@@ -148,6 +157,22 @@ AudioShaping::AudioShaping(PlaybackCore *core, Settings *settings, SpotifySessio
         }
     }
 
+    const QJsonObject mix = QJsonDocument::fromJson(m_settings->value(kChannelMixKey).toByteArray()).object();
+    m_balance = bounded(mix.value(QStringLiteral("balance")).toDouble(), -1.0, 1.0, 0.0);
+    m_mono = mix.value(QStringLiteral("mono")).toBool();
+    m_swapChannels = mix.value(QStringLiteral("swap")).toBool();
+    m_crossfeed = std::clamp(mix.value(QStringLiteral("crossfeed")).toInt(), 0, 3);
+    const QString profile = m_settings->value(kParametricKey).toString();
+    if (!profile.isEmpty()) {
+        m_parametric = parseParametricProfile(profile);
+        if (m_parametric.error.isEmpty()) {
+            m_parametricName = m_settings->value(kParametricNameKey).toString();
+        } else {
+            m_parametric = {};
+        }
+    }
+    m_parametricEnabled = m_settings->value(kParametricEnabledKey, true).toBool();
+
     apply();
     // a logout replaces the core, and a new one starts flat.
     connect(session, &SpotifySession::loggedOut, this, &AudioShaping::apply);
@@ -217,7 +242,99 @@ bool AudioShaping::isFlat() const
 
 bool AudioShaping::isNeutral() const
 {
-    return isFlat() && std::abs(m_preampGain) < 0.01 && std::abs(m_tempo - 1) < 0.001 && std::abs(m_pitch) < 0.001;
+    return isFlat() && std::abs(m_preampGain) < 0.01 && std::abs(m_tempo - 1) < 0.001 && std::abs(m_pitch) < 0.001
+        && std::abs(m_balance) < 0.001 && !m_mono && !m_swapChannels && m_crossfeed == 0
+        && (m_parametric.filters.isEmpty() || !m_parametricEnabled);
+}
+
+void AudioShaping::setBalance(double balance)
+{
+    balance = bounded(balance, -1.0, 1.0, m_balance);
+    // the slider snaps to the middle, where it is easiest to find again
+    if (std::abs(balance) < 0.02) balance = 0;
+    if (balance == m_balance) return;
+    m_balance = balance;
+    storeChannelMix();
+}
+
+void AudioShaping::setMono(bool mono)
+{
+    if (mono == m_mono) return;
+    m_mono = mono;
+    storeChannelMix();
+}
+
+void AudioShaping::setSwapChannels(bool swap)
+{
+    if (swap == m_swapChannels) return;
+    m_swapChannels = swap;
+    storeChannelMix();
+}
+
+void AudioShaping::setCrossfeed(int level)
+{
+    level = std::clamp(level, 0, 3);
+    if (level == m_crossfeed) return;
+    m_crossfeed = level;
+    storeChannelMix();
+}
+
+void AudioShaping::storeChannelMix()
+{
+    const QJsonObject mix {{QStringLiteral("balance"), m_balance}, {QStringLiteral("mono"), m_mono},
+                           {QStringLiteral("swap"), m_swapChannels}, {QStringLiteral("crossfeed"), m_crossfeed}};
+    m_settings->setValue(kChannelMixKey, QJsonDocument(mix).toJson(QJsonDocument::Compact));
+    applyChannelMix();
+    emit channelMixChanged();
+    emit neutralChanged();
+}
+
+void AudioShaping::setParametricEnabled(bool enabled)
+{
+    if (enabled == m_parametricEnabled) return;
+    m_parametricEnabled = enabled;
+    m_settings->setValue(kParametricEnabledKey, enabled);
+    applyParametric();
+    emit parametricChanged();
+    emit neutralChanged();
+}
+
+QString AudioShaping::importParametricEq(const QUrl &url)
+{
+    QFile file(url.isLocalFile() ? url.toLocalFile() : url.toString());
+    if (!file.open(QIODevice::ReadOnly)) {
+        return tr("The file could not be opened.");
+    }
+    if (file.size() > kParametricFileBytes) {
+        return tr("The file is too large for an equalizer profile.");
+    }
+    const QString text = QString::fromUtf8(file.read(kParametricFileBytes));
+    ParametricProfile profile = parseParametricProfile(text);
+    if (!profile.error.isEmpty()) {
+        return profile.error;
+    }
+    m_parametric = std::move(profile);
+    m_parametricName = QFileInfo(file).completeBaseName();
+    m_parametricEnabled = true;
+    m_settings->setValue(kParametricKey, text);
+    m_settings->setValue(kParametricNameKey, m_parametricName);
+    m_settings->setValue(kParametricEnabledKey, true);
+    applyParametric();
+    emit parametricChanged();
+    emit neutralChanged();
+    return {};
+}
+
+void AudioShaping::clearParametricEq()
+{
+    if (m_parametric.filters.isEmpty()) return;
+    m_parametric = {};
+    m_parametricName.clear();
+    m_settings->remove(kParametricKey);
+    m_settings->remove(kParametricNameKey);
+    applyParametric();
+    emit parametricChanged();
+    emit neutralChanged();
 }
 
 void AudioShaping::setGains(const QList<double> &gains)
@@ -369,6 +486,25 @@ void AudioShaping::apply()
     applyPreamp();
     applyEqualizer();
     applyShaping();
+    applyChannelMix();
+    applyParametric();
+}
+
+void AudioShaping::applyChannelMix()
+{
+    try {
+        m_core->setChannelMix(float(m_balance), m_mono, m_swapChannels, m_crossfeed);
+    } catch (const SpotifyError &) {
+    }
+}
+
+void AudioShaping::applyParametric()
+{
+    try {
+        m_core->setParametricEq(float(m_parametric.preampDb),
+                                m_parametricEnabled ? m_parametric.filters : QList<ParametricFilter>());
+    } catch (const SpotifyError &) {
+    }
 }
 
 void AudioShaping::applyPreamp()

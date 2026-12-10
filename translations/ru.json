@@ -894,5 +894,36 @@
     "После %n треков",
     "После %n треков"
   ],
-  "Crossfade songs of the same album": "Переход между песнями одного альбома"
+  "Crossfade songs of the same album": "Переход между песнями одного альбома",
+  "Channels": "Каналы",
+  "Centre": "Центр",
+  "L %1": "Л %1",
+  "R %1": "П %1",
+  "Mono": "Моно",
+  "Swap left and right": "Поменять левый и правый",
+  "Headphone crossfeed": "Кроссфид для наушников",
+  "Off": "Выкл.",
+  "Natural": "Естеств.",
+  "Moy": "Moy",
+  "Meier": "Meier",
+  "Parametric EQ": "Параметрический эквалайзер",
+  "%1 · %n filter": [
+    "%1 · %n фильтр",
+    "%1 · %n фильтра",
+    "%1 · %n фильтров"
+  ],
+  "%1 · %n filters": [
+    "%1 · %n фильтр",
+    "%1 · %n фильтра",
+    "%1 · %n фильтров"
+  ],
+  "Import a ParametricEQ.txt from AutoEq or an Equalizer APO profile for your headphones.": "Импортируйте ParametricEQ.txt из AutoEq или профиль Equalizer APO для своих наушников.",
+  "Import…": "Импорт…",
+  "Import Equalizer Profile": "Импорт профиля эквалайзера",
+  "Equalizer profiles (*.txt)": "Профили эквалайзера (*.txt)",
+  "The file could not be opened.": "Не удалось открыть файл.",
+  "The file is too large for an equalizer profile.": "Файл слишком велик для профиля эквалайзера.",
+  "The profile has more than %1 filters.": "В профиле больше %1 фильтров.",
+  "None of the profile's filters can be used.": "Ни один фильтр профиля нельзя использовать.",
+  "This is not a parametric equalizer profile.": "Это не профиль параметрического эквалайзера."
 }

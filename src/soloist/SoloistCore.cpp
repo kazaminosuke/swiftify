@@ -1062,6 +1062,16 @@ void SoloistCore::setEqualizer(const QList<float> &gainsDb)
     m_fallback->setEqualizer(gainsDb);
 }
 
+void SoloistCore::setChannelMix(float balance, bool mono, bool swap, int crossfeed)
+{
+    m_fallback->setChannelMix(balance, mono, swap, crossfeed);
+}
+
+void SoloistCore::setParametricEq(float preampDb, const QList<ParametricFilter> &filters)
+{
+    m_fallback->setParametricEq(preampDb, filters);
+}
+
 bool SoloistCore::sessionIsValid() const
 {
     return m_fallback->sessionIsValid();

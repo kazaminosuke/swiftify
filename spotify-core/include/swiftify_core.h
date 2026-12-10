@@ -115,6 +115,14 @@ void swiftify_core_artist_top_tracks_json(const SwiftifyCore *core, uint64_t req
 /* plays a music file of the person's own from anywhere on disk: mp3, flac,
  * ogg vorbis, wav, aiff, or aac or apple lossless in an m4a. */
 void swiftify_core_play_file(const SwiftifyCore *core, uint64_t request_id, const char *path);
+/* balance -1..1, mono, swapped sides, crossfeed 0 off, 1 default, 2 Chu Moy,
+ * 3 Jan Meier (libbs2b levels). null on success, else an error to free. */
+char *swiftify_core_set_channel_mix(const SwiftifyCore *core, float balance, bool mono, bool swap,
+                                    uint32_t crossfeed);
+/* a parametric equalizer: count filters of (kind, Hz, dB, Q); kind 0 peaking,
+ * 1 low shelf, 2 high shelf, 3 low pass, 4 high pass. count 0 clears it. */
+char *swiftify_core_set_parametric_eq(const SwiftifyCore *core, float preamp_db, const float *bands,
+                                      size_t count);
 /* plays a music file crossfaded from the file or YouTube Music song
  * playing now, as swiftify_core_youtube_crossfade does. */
 void swiftify_core_crossfade_file(const SwiftifyCore *core, uint64_t request_id, const char *path,

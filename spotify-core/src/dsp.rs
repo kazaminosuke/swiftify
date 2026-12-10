@@ -27,6 +27,7 @@ use std::{
     },
 };
 
+use crate::crossfeed::{Crossfeed, CrossfeedLevel};
 use crate::spectrum::NUM_CHANNELS;
 #[cfg(test)]
 use crate::spectrum::SAMPLE_RATE;
@@ -42,10 +43,91 @@ pub(crate) const EQ_FREQUENCIES: [f32; EQ_BAND_COUNT] =
 const EQ_Q: f32 = 0.9;
 pub(crate) const MAX_GAIN_DB: f32 = 12.0;
 
+/// the most filters a parametric profile may hold; AutoEq's have ten
+pub(crate) const MAX_PARAMETRIC_BANDS: usize = 32;
+
+/// a filter of an Equalizer APO / AutoEq parametric profile
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) enum FilterKind {
+    #[default]
+    Peaking,
+    LowShelf,
+    HighShelf,
+    LowPass,
+    HighPass,
+}
+
+impl FilterKind {
+    pub(crate) fn from_code(code: u32) -> Option<Self> {
+        Some(match code {
+            0 => Self::Peaking,
+            1 => Self::LowShelf,
+            2 => Self::HighShelf,
+            3 => Self::LowPass,
+            4 => Self::HighPass,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub(crate) struct ParametricBand {
+    pub kind: FilterKind,
+    pub frequency: f32,
+    pub gain_db: f32,
+    pub q: f32,
+}
+
+impl ParametricBand {
+    fn sanitized(self) -> Option<Self> {
+        let finite = [self.frequency, self.gain_db, self.q].iter().all(|value| value.is_finite());
+        (finite && self.frequency >= 10.0 && self.q > 0.0).then_some(Self {
+            frequency: self.frequency.min(24_000.0),
+            gain_db: self.gain_db.clamp(-30.0, 30.0),
+            q: self.q.clamp(0.05, 20.0),
+            ..self
+        })
+    }
+}
+
+/// how the two channels reach the ears after the equalizers
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct ChannelMix {
+    /// -1 only the left, 1 only the right
+    pub balance: f32,
+    pub mono: bool,
+    pub swap: bool,
+    pub crossfeed: Option<CrossfeedLevel>,
+}
+
+impl Default for ChannelMix {
+    fn default() -> Self {
+        Self { balance: 0.0, mono: false, swap: false, crossfeed: None }
+    }
+}
+
+impl ChannelMix {
+    fn is_neutral(&self) -> bool {
+        self.balance.abs() < 1e-3 && !self.mono && !self.swap && self.crossfeed.is_none()
+    }
+
+    /// the gains for each side: the far side is turned down, the near one kept
+    fn balance_gains(&self) -> (f32, f32) {
+        let balance = self.balance.clamp(-1.0, 1.0);
+        ((1.0 - balance).min(1.0), (1.0 + balance).min(1.0))
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct DspSettings {
     pub gains_db: [f32; EQ_BAND_COUNT],
     pub preamp_db: f32,
+    /// a parametric profile after the graphic equalizer: `bands` filters
+    /// of `parametric`, behind `parametric_preamp_db`
+    pub parametric: [ParametricBand; MAX_PARAMETRIC_BANDS],
+    pub parametric_count: usize,
+    pub parametric_preamp_db: f32,
+    pub channels: ChannelMix,
     /// duration factor: 0.5 plays the track in twice the time.
     pub tempo: f32,
     pub pitch_semitones: f32,
@@ -59,6 +141,10 @@ impl Default for DspSettings {
         Self {
             gains_db: [0.0; EQ_BAND_COUNT],
             preamp_db: 0.0,
+            parametric: [ParametricBand::default(); MAX_PARAMETRIC_BANDS],
+            parametric_count: 0,
+            parametric_preamp_db: 0.0,
+            channels: ChannelMix::default(),
             tempo: 1.0,
             pitch_semitones: 0.0,
             preserves_pitch: true,
@@ -84,6 +170,23 @@ impl DspSettings {
         } else {
             1.0
         };
+        let mut kept = 0;
+        for index in 0..self.parametric_count.min(MAX_PARAMETRIC_BANDS) {
+            if let Some(band) = self.parametric[index].sanitized() {
+                self.parametric[kept] = band;
+                kept += 1;
+            }
+        }
+        self.parametric_count = kept;
+        self.parametric_preamp_db = if self.parametric_preamp_db.is_finite() {
+            self.parametric_preamp_db.clamp(-30.0, 30.0)
+        } else {
+            0.0
+        };
+        if !self.channels.balance.is_finite() {
+            self.channels.balance = 0.0;
+        }
+        self.channels.balance = self.channels.balance.clamp(-1.0, 1.0);
         self.pitch_semitones = if self.pitch_semitones.is_finite() {
             self.pitch_semitones.clamp(-12.0, 12.0)
         } else {
@@ -102,6 +205,10 @@ impl DspSettings {
 
     fn equalizes(&self) -> bool {
         self.gains_db.iter().any(|gain| gain.abs() > 0.01)
+    }
+
+    fn parametric_bands(&self) -> &[ParametricBand] {
+        &self.parametric[..self.parametric_count]
     }
 
     /// how much faster the input is read. multiplies pitch, divides duration.
@@ -164,7 +271,11 @@ pub(crate) struct DspProcessor {
     shared: SharedDsp,
     settings: DspSettings,
     generation: u64,
+    sample_rate: u32,
     equalizers: Vec<ChannelEqualizer>,
+    /// one chain of the profile's filters for each channel
+    parametric: Vec<Vec<Biquad>>,
+    crossfeed: Option<Crossfeed>,
     resampler: Resampler,
     stretch: TimeStretch,
 }
@@ -174,9 +285,12 @@ impl DspProcessor {
         let settings = shared.get();
         Self {
             generation: shared.generation(),
+            sample_rate,
             equalizers: (0..channels)
                 .map(|_| ChannelEqualizer::new(settings.gains_db, sample_rate))
                 .collect(),
+            parametric: parametric_chains(&settings, sample_rate, channels),
+            crossfeed: settings.channels.crossfeed.map(|level| Crossfeed::new(level, sample_rate)),
             resampler: Resampler::default(),
             stretch: TimeStretch::new(),
             settings,
@@ -209,6 +323,7 @@ impl DspProcessor {
                 *sample = self.equalizers[index % channels].process(*sample);
             }
         }
+        self.shape_channels(&mut samples);
 
         let ratio = self.settings.resample_ratio();
         if (ratio - 1.0).abs() > 1e-4 {
@@ -256,6 +371,47 @@ impl DspProcessor {
                 *sample = self.equalizers[index % channels].process(*sample);
             }
         }
+        self.shape_channels(samples);
+    }
+
+    /// the parametric profile, then balance, mono, swap and crossfeed
+    fn shape_channels(&mut self, samples: &mut [f32]) {
+        if !self.parametric.is_empty() && self.settings.parametric_count > 0 {
+            let preamp = 10f32.powf(self.settings.parametric_preamp_db / 20.0);
+            let channels = self.parametric.len();
+            for (index, sample) in samples.iter_mut().enumerate() {
+                let mut value = *sample * preamp;
+                for filter in &mut self.parametric[index % channels] {
+                    value = filter.process(value);
+                }
+                *sample = value;
+            }
+        }
+        let mix = self.settings.channels;
+        if mix.is_neutral() || self.equalizers.len() != 2 {
+            return;
+        }
+        let (left_gain, right_gain) = mix.balance_gains();
+        for frame in samples.as_chunks_mut::<2>().0 {
+            let [mut left, mut right] = *frame;
+            if mix.swap {
+                std::mem::swap(&mut left, &mut right);
+            }
+            if mix.mono {
+                let centre = 0.5 * (left + right);
+                (left, right) = (centre, centre);
+            }
+            *frame = [left, right];
+        }
+        if !mix.mono && let Some(crossfeed) = &mut self.crossfeed {
+            crossfeed.process(samples);
+        }
+        if mix.balance.abs() >= 1e-3 {
+            for frame in samples.as_chunks_mut::<2>().0 {
+                frame[0] *= left_gain;
+                frame[1] *= right_gain;
+            }
+        }
     }
 
     fn refresh(&mut self) {
@@ -270,6 +426,12 @@ impl DspProcessor {
                 equalizer.retune(settings.gains_db);
             }
         }
+        if settings.parametric_bands() != self.settings.parametric_bands() {
+            self.parametric = parametric_chains(&settings, self.sample_rate, self.equalizers.len() as u16);
+        }
+        if settings.channels.crossfeed != self.settings.channels.crossfeed {
+            self.crossfeed = settings.channels.crossfeed.map(|level| Crossfeed::new(level, self.sample_rate));
+        }
         // A disabled transform must not replay buffered audio if it is
         // enabled again later within the same track.
         if (settings.stretch_factor() - 1.0).abs() <= 1e-4
@@ -282,6 +444,16 @@ impl DspProcessor {
         }
         self.settings = settings;
     }
+}
+
+fn parametric_chains(settings: &DspSettings, sample_rate: u32, channels: u16) -> Vec<Vec<Biquad>> {
+    if settings.parametric_count == 0 {
+        return Vec::new();
+    }
+    let chain: Vec<Biquad> = settings.parametric_bands().iter()
+        .map(|band| Biquad::design(*band, sample_rate))
+        .collect();
+    (0..channels).map(|_| chain.clone()).collect()
 }
 
 // mark: - equalizer
@@ -323,6 +495,48 @@ impl Biquad {
             a2: (1.0 - alpha / amplitude) / a0,
             ..Default::default()
         }
+    }
+
+    /// the rbj cookbook's filters, for a parametric band
+    fn design(band: ParametricBand, sample_rate: u32) -> Self {
+        let nyquist = sample_rate as f32 / 2.0;
+        if band.frequency >= nyquist * 0.99 {
+            return Self { b0: 1.0, ..Default::default() };
+        }
+        if band.kind == FilterKind::Peaking {
+            return Self::peaking(band.frequency, band.q, band.gain_db, sample_rate);
+        }
+        let amplitude = 10f32.powf(band.gain_db / 40.0);
+        let omega = TAU * band.frequency / sample_rate as f32;
+        let (sin, cos) = (omega.sin(), omega.cos());
+        let alpha = sin / (2.0 * band.q);
+        let root = 2.0 * amplitude.sqrt() * alpha;
+        let (b0, b1, b2, a0, a1, a2) = match band.kind {
+            FilterKind::LowShelf => (
+                amplitude * ((amplitude + 1.0) - (amplitude - 1.0) * cos + root),
+                2.0 * amplitude * ((amplitude - 1.0) - (amplitude + 1.0) * cos),
+                amplitude * ((amplitude + 1.0) - (amplitude - 1.0) * cos - root),
+                (amplitude + 1.0) + (amplitude - 1.0) * cos + root,
+                -2.0 * ((amplitude - 1.0) + (amplitude + 1.0) * cos),
+                (amplitude + 1.0) + (amplitude - 1.0) * cos - root,
+            ),
+            FilterKind::HighShelf => (
+                amplitude * ((amplitude + 1.0) + (amplitude - 1.0) * cos + root),
+                -2.0 * amplitude * ((amplitude - 1.0) + (amplitude + 1.0) * cos),
+                amplitude * ((amplitude + 1.0) + (amplitude - 1.0) * cos - root),
+                (amplitude + 1.0) - (amplitude - 1.0) * cos + root,
+                2.0 * ((amplitude - 1.0) - (amplitude + 1.0) * cos),
+                (amplitude + 1.0) - (amplitude - 1.0) * cos - root,
+            ),
+            FilterKind::LowPass => (
+                (1.0 - cos) / 2.0, 1.0 - cos, (1.0 - cos) / 2.0, 1.0 + alpha, -2.0 * cos, 1.0 - alpha,
+            ),
+            FilterKind::HighPass => (
+                (1.0 + cos) / 2.0, -(1.0 + cos), (1.0 + cos) / 2.0, 1.0 + alpha, -2.0 * cos, 1.0 - alpha,
+            ),
+            FilterKind::Peaking => unreachable!(),
+        };
+        Self { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0, ..Default::default() }
     }
 
     fn process(&mut self, x: f32) -> f32 {
@@ -610,6 +824,63 @@ mod tests {
         }
     }
 
+    fn rms(samples: &[f32], channel: usize) -> f32 {
+        let tail = &samples[samples.len() / 2..];
+        let side: Vec<f32> = tail.iter().skip(channel).step_by(CHANNELS).copied().collect();
+        (side.iter().map(|value| value * value).sum::<f32>() / side.len() as f32).sqrt()
+    }
+
+    #[test]
+    fn a_parametric_profile_shapes_its_bands_and_keeps_the_rest() {
+        let shared = SharedDsp::new();
+        let mut profile = DspSettings::default();
+        // AutoEq-style: a bass shelf, a cut in the presence region, its preamp
+        profile.parametric[0] = ParametricBand { kind: FilterKind::LowShelf, frequency: 105.0, gain_db: 6.0, q: 0.7 };
+        profile.parametric[1] = ParametricBand { kind: FilterKind::Peaking, frequency: 3_000.0, gain_db: -6.0, q: 1.0 };
+        profile.parametric[2] = ParametricBand { kind: FilterKind::Peaking, frequency: f32::NAN, gain_db: 3.0, q: 1.0 };
+        profile.parametric_count = 3;
+        profile.parametric_preamp_db = -6.0;
+        shared.set(profile);
+        assert_eq!(shared.get().parametric_count, 2, "a broken band is left out");
+        let mut processor = DspProcessor::new(shared, SAMPLE_RATE, NUM_CHANNELS as u16);
+        let bass = processor.process(tone(40.0, 1.0));
+        let presence = processor.process(tone(3_000.0, 1.0));
+        let middle = processor.process(tone(800.0, 1.0));
+        let db = |samples: &[f32]| 20.0 * (rms(samples, 0) / (0.5 / 2f32.sqrt())).log10();
+        assert!((db(&bass) - 0.0).abs() < 0.7, "bass {}", db(&bass));
+        assert!((db(&presence) + 12.0).abs() < 0.7, "presence {}", db(&presence));
+        assert!((db(&middle) + 6.0).abs() < 1.0, "middle {}", db(&middle));
+    }
+
+    #[test]
+    fn the_channel_mix_balances_swaps_and_folds_to_mono() {
+        let shared = SharedDsp::new();
+        let left_only = |seconds: f32| -> Vec<f32> {
+            tone(500.0, seconds).chunks(2).flat_map(|frame| [frame[0], 0.0]).collect()
+        };
+        let mut processor = DspProcessor::new(shared.clone(), SAMPLE_RATE, NUM_CHANNELS as u16);
+        let mut mix = DspSettings::default();
+        mix.channels.swap = true;
+        shared.set(mix);
+        let swapped = processor.process(left_only(0.5));
+        assert!(rms(&swapped, 0) < 1e-6 && rms(&swapped, 1) > 0.3);
+
+        mix.channels = ChannelMix { mono: true, ..ChannelMix::default() };
+        shared.set(mix);
+        let mono = processor.process(left_only(0.5));
+        assert!((rms(&mono, 0) - rms(&mono, 1)).abs() < 1e-6 && (rms(&mono, 0) - 0.1768).abs() < 1e-3);
+
+        mix.channels = ChannelMix { balance: 0.5, ..ChannelMix::default() };
+        shared.set(mix);
+        let balanced = processor.process(tone(500.0, 0.5));
+        assert!((rms(&balanced, 0) / rms(&balanced, 1) - 0.5).abs() < 1e-3);
+
+        mix.channels = ChannelMix { crossfeed: Some(CrossfeedLevel::Default), ..ChannelMix::default() };
+        shared.set(mix);
+        let fed = processor.process(left_only(0.5));
+        assert!(rms(&fed, 1) > 0.02, "the right ear hears some of the left");
+    }
+
     #[test]
     fn a_flat_chain_returns_the_audio_untouched() {
         let shared = SharedDsp::new();
@@ -778,6 +1049,7 @@ mod tests {
             tempo: 12.0,
             pitch_semitones: f32::NAN,
             preserves_pitch: true,
+            ..DspSettings::default()
         }
         .sanitized();
 

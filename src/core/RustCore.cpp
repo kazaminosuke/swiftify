@@ -401,6 +401,22 @@ void RustCore::setEqualizer(const QList<float> &gainsDb)
     throwIfError(swiftify_core_set_equalizer(m_core, gainsDb.constData(), size_t(gainsDb.size())));
 }
 
+void RustCore::setChannelMix(float balance, bool mono, bool swap, int crossfeed)
+{
+    throwIfError(swiftify_core_set_channel_mix(m_core, balance, mono, swap, uint32_t(std::clamp(crossfeed, 0, 3))));
+}
+
+void RustCore::setParametricEq(float preampDb, const QList<ParametricFilter> &filters)
+{
+    std::vector<float> bands;
+    bands.reserve(size_t(filters.size()) * 4);
+    for (const ParametricFilter &filter : filters) {
+        bands.insert(bands.end(), {float(filter.kind), float(filter.frequency), float(filter.gainDb), float(filter.q)});
+    }
+    throwIfError(swiftify_core_set_parametric_eq(m_core, preampDb, bands.empty() ? nullptr : bands.data(),
+                                                 size_t(filters.size())));
+}
+
 bool RustCore::sessionIsValid() const { return swiftify_core_session_is_valid(m_core); }
 bool RustCore::audioOutputStalled() const { return swiftify_core_audio_output_stalled(m_core); }
 quint32 RustCore::playbackPositionMs() const { return swiftify_core_playback_position_ms(m_core); }

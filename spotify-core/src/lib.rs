@@ -58,6 +58,7 @@ pub mod local;
 mod output;
 #[cfg(feature = "spotify")]
 mod playlist;
+mod crossfeed;
 mod spectrum;
 
 use dsp::{EQ_BAND_COUNT, SharedDsp};
@@ -536,6 +537,38 @@ impl SpotifyCore {
         for (band, gain) in settings.gains_db.iter_mut().zip(gains_db) {
             *band = gain;
         }
+        self.dsp.set(settings);
+        Ok(())
+    }
+
+    /// a parametric profile after the equalizer, as Equalizer APO and AutoEq
+    /// write them: `bands` of (kind, frequency, gain, q), kind 0 peaking,
+    /// 1 low shelf, 2 high shelf, 3 low pass, 4 high pass. no bands clears it
+    pub fn set_parametric_eq(&self, preamp_db: f32, bands: &[[f32; 4]]) -> Result<(), String> {
+        if bands.len() > dsp::MAX_PARAMETRIC_BANDS {
+            return Err(format!("a parametric profile holds at most {} filters", dsp::MAX_PARAMETRIC_BANDS));
+        }
+        let mut settings = self.dsp.get();
+        for (slot, [kind, frequency, gain_db, q]) in settings.parametric.iter_mut().zip(bands) {
+            let kind = dsp::FilterKind::from_code(*kind as u32).ok_or_else(|| "unknown filter kind".to_owned())?;
+            *slot = dsp::ParametricBand { kind, frequency: *frequency, gain_db: *gain_db, q: *q };
+        }
+        settings.parametric_count = bands.len();
+        settings.parametric_preamp_db = preamp_db;
+        self.dsp.set(settings);
+        Ok(())
+    }
+
+    /// balance -1 (left) to 1 (right), a mono fold, swapped sides and a
+    /// headphone crossfeed level (0 off, 1 default, 2 Chu Moy, 3 Jan Meier)
+    pub fn set_channel_mix(&self, balance: f32, mono: bool, swap: bool, crossfeed: u8) -> Result<(), String> {
+        let mut settings = self.dsp.get();
+        settings.channels = dsp::ChannelMix {
+            balance,
+            mono,
+            swap,
+            crossfeed: crossfeed::CrossfeedLevel::from_code(crossfeed),
+        };
         self.dsp.set(settings);
         Ok(())
     }

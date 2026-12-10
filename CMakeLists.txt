@@ -240,7 +240,9 @@ list(APPEND SWIFTIFY_THIRD_PARTY_LICENSES
     ${SWIFTIFY_YOUTUBE_RESOLVER_ASSETS}/EJS-DEPENDENCIES.txt
     ${SWIFTIFY_YOUTUBE_RESOLVER_ASSETS}/QUICKJS-LICENSE.txt
     ${SWIFTIFY_YOUTUBE_RESOLVER_ASSETS}/RQUICKJS-LICENSE.txt
-    ${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/ytmapi-rs.LICENSE)
+    ${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/ytmapi-rs.LICENSE
+    # the crossfeed in spotify-core/src/crossfeed.rs is ported from it
+    ${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/libbs2b.LICENSE)
 include(cmake/BuildProvenance.cmake)
 swiftify_record_provenance()
 list(APPEND SWIFTIFY_THIRD_PARTY_LICENSES "${SWIFTIFY_BUILD_PROVENANCE}")

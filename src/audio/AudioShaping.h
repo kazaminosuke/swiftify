@@ -18,6 +18,8 @@
 
 #pragma once
 
+#include "audio/ParametricEq.h"
+
 #include <QList>
 #include <QObject>
 #include <QStringList>
@@ -60,6 +62,16 @@ class AudioShaping : public QObject {
     Q_PROPERTY(QString activePresetName READ activePresetName NOTIFY gainsChanged FINAL)
     Q_PROPERTY(bool flat READ isFlat NOTIFY gainsChanged FINAL)
     Q_PROPERTY(bool neutral READ isNeutral NOTIFY neutralChanged FINAL)
+    /// -1 only the left side, 1 only the right
+    Q_PROPERTY(double balance READ balance WRITE setBalance NOTIFY channelMixChanged FINAL)
+    Q_PROPERTY(bool mono READ isMono WRITE setMono NOTIFY channelMixChanged FINAL)
+    Q_PROPERTY(bool swapChannels READ swapsChannels WRITE setSwapChannels NOTIFY channelMixChanged FINAL)
+    /// headphone crossfeed: 0 off, 1 default, 2 Chu Moy, 3 Jan Meier (libbs2b)
+    Q_PROPERTY(int crossfeed READ crossfeed WRITE setCrossfeed NOTIFY channelMixChanged FINAL)
+    /// the imported parametric profile's file name, empty without one
+    Q_PROPERTY(QString parametricName READ parametricName NOTIFY parametricChanged FINAL)
+    Q_PROPERTY(int parametricFilterCount READ parametricFilterCount NOTIFY parametricChanged FINAL)
+    Q_PROPERTY(bool parametricEnabled READ isParametricEnabled WRITE setParametricEnabled NOTIFY parametricChanged FINAL)
 
 public:
     static constexpr double kMaximumGain = 12.0;
@@ -90,6 +102,23 @@ public:
     QString activePresetName() const;
     bool isFlat() const;
     bool isNeutral() const;
+    double balance() const { return m_balance; }
+    void setBalance(double balance);
+    bool isMono() const { return m_mono; }
+    void setMono(bool mono);
+    bool swapsChannels() const { return m_swapChannels; }
+    void setSwapChannels(bool swap);
+    int crossfeed() const { return m_crossfeed; }
+    void setCrossfeed(int level);
+    QString parametricName() const { return m_parametricName; }
+    int parametricFilterCount() const { return int(m_parametric.filters.size()); }
+    bool isParametricEnabled() const { return m_parametricEnabled; }
+    void setParametricEnabled(bool enabled);
+
+    /// reads an Equalizer APO / AutoEq parametric profile and plays through
+    /// it; an empty string when it was taken, else what was wrong with it
+    Q_INVOKABLE QString importParametricEq(const QUrl &file);
+    Q_INVOKABLE void clearParametricEq();
 
     Q_INVOKABLE void setGain(int band, double gain);
     Q_INVOKABLE void applyPreset(const QString &name);
@@ -109,12 +138,17 @@ signals:
     void shapingChanged();
     void presetsChanged();
     void neutralChanged();
+    void channelMixChanged();
+    void parametricChanged();
 
 private:
     void setGains(const QList<double> &gains);
     void applyPreamp();
     void applyEqualizer();
     void applyShaping();
+    void applyChannelMix();
+    void applyParametric();
+    void storeChannelMix();
     void storePresets();
     QList<EqualizerPreset> allPresets() const;
 
@@ -127,6 +161,13 @@ private:
     double m_tempo = 1;
     double m_pitch = 0;
     bool m_preservesPitch = true;
+    double m_balance = 0;
+    bool m_mono = false;
+    bool m_swapChannels = false;
+    int m_crossfeed = 0;
+    ParametricProfile m_parametric;
+    QString m_parametricName;
+    bool m_parametricEnabled = true;
     QList<EqualizerPreset> m_savedPresets;
 };
 

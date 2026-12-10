@@ -50,6 +50,7 @@
 #include <QImage>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QTemporaryFile>
 #include <QTest>
 
 #include <algorithm>
@@ -2113,6 +2114,63 @@ private slots:
     // The core bounds tempo, pitch and gains itself, but the panel and MPRIS
     // read these values. A stored tempo of 3 was reported as the rate while
     // the core played at 2, and a NaN reached the D-Bus property.
+    void autoEqProfilesAreReadKeptAndBypassed()
+    {
+        // AutoEq's ParametricEQ.txt, with a comment, a filter switched off,
+        // one without gain, kHz and a decimal comma as other writers use
+        const QString profile = QStringLiteral(
+            "# Sennheiser HD 600\n"
+            "Preamp: -6.4 dB\n"
+            "Filter 1: ON LSC Fc 105 Hz Gain 6.5 dB Q 0.70\n"
+            "Filter 2: ON PK Fc 2,2 kHz Gain -2.1 dB Q 1.41\n"
+            "Filter 3: OFF PK Fc 4000 Hz Gain 3.0 dB Q 2.00\n"
+            "Filter 4: ON PK Fc 6000 Hz Gain 0.0 dB Q 2.00\n"
+            "Filter 5: ON HSC Fc 10000 Hz Gain -3.0 dB Q 0.70\n");
+        const ParametricProfile parsed = parseParametricProfile(profile);
+        QVERIFY2(parsed.error.isEmpty(), qPrintable(parsed.error));
+        QCOMPARE(parsed.preampDb, -6.4);
+        QCOMPARE(parsed.filters.size(), 3);
+        QCOMPARE(parsed.filters.at(0).kind, ParametricFilter::LowShelf);
+        QCOMPARE(parsed.filters.at(1).frequency, 2200.0);
+        QCOMPARE(parsed.filters.at(1).gainDb, -2.1);
+        QCOMPARE(parsed.filters.at(2).kind, ParametricFilter::HighShelf);
+        QVERIFY(!parseParametricProfile(QStringLiteral("GraphicEQ: 20 -3; 40 -2")).error.isEmpty());
+
+        Rig rig;
+        QTemporaryFile file(rig.directory.filePath(QStringLiteral("HD 600 ParametricEQ.XXXXXX.txt")));
+        QVERIFY(file.open());
+        file.write(profile.toUtf8());
+        file.close();
+        {
+            AudioShaping sound(&rig.core, &rig.settings, &rig.session);
+            QVERIFY(sound.isNeutral());
+            QCOMPARE(sound.importParametricEq(QUrl::fromLocalFile(file.fileName())), QString());
+            QCOMPARE(sound.parametricFilterCount(), 3);
+            QCOMPARE(rig.core.parametric.size(), 3);
+            QCOMPARE(rig.core.parametricPreamp, -6.4f);
+            QVERIFY(!sound.isNeutral());
+            sound.setParametricEnabled(false);
+            QVERIFY(rig.core.parametric.isEmpty());
+            QVERIFY(sound.isNeutral());
+            sound.setParametricEnabled(true);
+            sound.setBalance(-0.5);
+            sound.setCrossfeed(7);
+            sound.setMono(true);
+            QCOMPARE(rig.core.channelMix, QStringLiteral("-0.5 1 0 3"));
+            QVERIFY(!sound.importParametricEq(QUrl::fromLocalFile(rig.directory.filePath(QStringLiteral("none.txt")))).isEmpty());
+        }
+        // a new start plays through what was chosen
+        rig.core.parametric.clear();
+        rig.core.channelMix.clear();
+        AudioShaping restored(&rig.core, &rig.settings, &rig.session);
+        QCOMPARE(rig.core.parametric.size(), 3);
+        QCOMPARE(rig.core.channelMix, QStringLiteral("-0.5 1 0 3"));
+        QVERIFY(restored.parametricName().startsWith(QLatin1StringView("HD 600 ParametricEQ")));
+        restored.clearParametricEq();
+        QVERIFY(rig.core.parametric.isEmpty());
+        QCOMPARE(restored.parametricFilterCount(), 0);
+    }
+
     void storedShapingStaysInItsRange()
     {
         Rig rig;

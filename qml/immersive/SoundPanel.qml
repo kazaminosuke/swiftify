@@ -18,6 +18,7 @@
 
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Dialogs
 import QtQuick.Templates as T
 import Swiftify
 
@@ -521,6 +522,185 @@ Item {
                 enabled: Sound.preservesPitch
                 opacity: enabled ? 1 : 0.35
                 onMoved: (value) => Sound.pitch = value
+            }
+        }
+        component SwitchLine: Item {
+            id: switchLine
+            property string text
+            property alias checked: lineSwitch.checked
+            signal toggled(bool checked)
+            width: parent ? parent.width : 0
+            height: 32
+            StyledText {
+                anchors.left: parent.left
+                anchors.right: lineSwitch.left
+                anchors.rightMargin: 12
+                anchors.verticalCenter: parent.verticalCenter
+                text: switchLine.text
+                elide: Text.ElideRight
+                font.pixelSize: Appearance.fontSize.smaller
+                color: "white"
+            }
+            StyledSwitch {
+                id: lineSwitch
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                scheme: root.scheme
+                onToggled: switchLine.toggled(checked)
+            }
+        }
+
+        Card {
+            objectName: "soundChannelsCard"
+            StyledText {
+                text: qsTr("Channels")
+                font.pixelSize: Appearance.fontSize.small
+                font.weight: Font.DemiBold
+                color: "white"
+            }
+            ControlRow {
+                objectName: "soundBalance"
+                symbol: "balance"
+                from: -1
+                to: 1
+                stepSize: 0.05
+                value: Sound.balance
+                modified: Math.abs(Sound.balance) > 0.001
+                valueText: Math.abs(Sound.balance) < 0.001 ? qsTr("Centre")
+                    : Sound.balance < 0 ? qsTr("L %1").arg(Math.round(-Sound.balance * 100))
+                    : qsTr("R %1").arg(Math.round(Sound.balance * 100))
+                onMoved: (value) => Sound.balance = value
+            }
+            SwitchLine {
+                text: qsTr("Mono")
+                checked: Sound.mono
+                onToggled: (checked) => Sound.mono = checked
+            }
+            SwitchLine {
+                text: qsTr("Swap left and right")
+                checked: Sound.swapChannels
+                onToggled: (checked) => Sound.swapChannels = checked
+            }
+            StyledText {
+                text: qsTr("Headphone crossfeed")
+                font.pixelSize: Appearance.fontSize.smaller
+                color: root.secondaryText
+            }
+            SegmentedControl {
+                objectName: "soundCrossfeed"
+                width: parent.width
+                segmentWidth: (width - 2 * inset) / 4
+                segmentHeight: 30
+                horizontalPadding: 6
+                scheme: root.scheme
+                trackColor: Qt.rgba(1, 1, 1, 0.08)
+                indicatorColor: Qt.rgba(1, 1, 1, 0.92)
+                contentColor: Qt.rgba(1, 1, 1, 0.8)
+                selectedContentColor: "#141414"
+                currentIndex: Sound.crossfeed
+                enabled: !Sound.mono
+                opacity: enabled ? 1 : 0.38
+                segments: [
+                    Segment { text: qsTr("Off") },
+                    Segment { text: qsTr("Natural") },
+                    Segment { text: qsTr("Moy") },
+                    Segment { text: qsTr("Meier") }
+                ]
+                onActivated: (index) => Sound.crossfeed = index
+            }
+        }
+
+        Card {
+            objectName: "soundParametricCard"
+            Item {
+                width: parent.width
+                height: 32
+                StyledText {
+                    anchors.left: parent.left
+                    anchors.right: parametricSwitch.left
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("Parametric EQ")
+                    elide: Text.ElideRight
+                    font.pixelSize: Appearance.fontSize.small
+                    font.weight: Font.DemiBold
+                    color: "white"
+                }
+                StyledSwitch {
+                    id: parametricSwitch
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    scheme: root.scheme
+                    visible: Sound.parametricFilterCount > 0
+                    checked: Sound.parametricEnabled
+                    onToggled: Sound.parametricEnabled = checked
+                }
+            }
+            StyledText {
+                width: parent.width
+                text: Sound.parametricFilterCount > 0
+                    ? (Sound.parametricFilterCount === 1 ? qsTr("%1 · %n filter", "", Sound.parametricFilterCount)
+                                                         : qsTr("%1 · %n filters", "", Sound.parametricFilterCount)).arg(Sound.parametricName)
+                    : qsTr("Import a ParametricEQ.txt from AutoEq or an Equalizer APO profile for your headphones.")
+                wrapMode: Text.Wrap
+                font.pixelSize: Appearance.fontSize.smaller
+                color: root.secondaryText
+            }
+            StyledText {
+                id: parametricProblem
+                width: parent.width
+                visible: text.length > 0
+                wrapMode: Text.Wrap
+                font.pixelSize: Appearance.fontSize.smaller
+                color: root.scheme.error
+            }
+            Row {
+                spacing: 8
+                RippleButton {
+                    objectName: "soundParametricImport"
+                    scheme: root.scheme
+                    implicitHeight: 30
+                    buttonRadius: height / 2
+                    colBackground: Qt.rgba(1, 1, 1, 0.12)
+                    colBackgroundHover: Qt.rgba(1, 1, 1, 0.18)
+                    leftPadding: 14
+                    rightPadding: 14
+                    contentItem: StyledText {
+                        text: qsTr("Import…")
+                        verticalAlignment: Text.AlignVCenter
+                        font.pixelSize: Appearance.fontSize.smaller
+                        font.weight: Font.DemiBold
+                        color: "white"
+                    }
+                    onClicked: parametricPicker.open()
+                }
+                RippleButton {
+                    scheme: root.scheme
+                    visible: Sound.parametricFilterCount > 0
+                    implicitHeight: 30
+                    buttonRadius: height / 2
+                    colBackground: Qt.rgba(1, 1, 1, 0.08)
+                    colBackgroundHover: Qt.rgba(1, 1, 1, 0.14)
+                    leftPadding: 14
+                    rightPadding: 14
+                    contentItem: StyledText {
+                        text: qsTr("Remove")
+                        verticalAlignment: Text.AlignVCenter
+                        font.pixelSize: Appearance.fontSize.smaller
+                        font.weight: Font.DemiBold
+                        color: "white"
+                    }
+                    onClicked: {
+                        parametricProblem.text = ""
+                        Sound.clearParametricEq()
+                    }
+                }
+            }
+            FileDialog {
+                id: parametricPicker
+                title: qsTr("Import Equalizer Profile")
+                nameFilters: [qsTr("Equalizer profiles (*.txt)"), qsTr("All files (*)")]
+                onAccepted: parametricProblem.text = Sound.importParametricEq(selectedFile)
             }
         }
     }

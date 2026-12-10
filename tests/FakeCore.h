@@ -182,6 +182,18 @@ public:
     void setPlaybackShaping(float, float, bool) override {}
     void setPreampGain(float gain) override { preamp = gain; }
     void setEqualizer(const QList<float> &) override {}
+    void setChannelMix(float balance, bool mono, bool swap, int crossfeed) override
+    {
+        channelMix = QStringLiteral("%1 %2 %3 %4").arg(balance).arg(mono).arg(swap).arg(crossfeed);
+    }
+    void setParametricEq(float preampDb, const QList<ParametricFilter> &filters) override
+    {
+        parametricPreamp = preampDb;
+        parametric = filters;
+    }
+    QString channelMix;
+    float parametricPreamp = 0;
+    QList<ParametricFilter> parametric;
 
     bool sessionIsValid() const override { return sessionValid; }
     bool audioOutputStalled() const override { return stalled; }

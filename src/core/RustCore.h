@@ -78,6 +78,8 @@ public:
     void setPlaybackShaping(float tempo, float pitchSemitones, bool preservesPitch) override;
     void setPreampGain(float gainDb) override;
     void setEqualizer(const QList<float> &gainsDb) override;
+    void setChannelMix(float balance, bool mono, bool swap, int crossfeed) override;
+    void setParametricEq(float preampDb, const QList<ParametricFilter> &filters) override;
 
     bool sessionIsValid() const override;
     bool audioOutputStalled() const override;

@@ -885,5 +885,34 @@
     "Nach %n Song",
     "Nach %n Songs"
   ],
-  "Crossfade songs of the same album": "Titel desselben Albums überblenden"
+  "Crossfade songs of the same album": "Titel desselben Albums überblenden",
+  "Channels": "Kanäle",
+  "Centre": "Mitte",
+  "L %1": "L %1",
+  "R %1": "R %1",
+  "Mono": "Mono",
+  "Swap left and right": "Links und rechts tauschen",
+  "Headphone crossfeed": "Kopfhörer-Crossfeed",
+  "Off": "Aus",
+  "Natural": "Natürlich",
+  "Moy": "Moy",
+  "Meier": "Meier",
+  "Parametric EQ": "Parametrischer EQ",
+  "%1 · %n filter": [
+    "%1 · %n Filter",
+    "%1 · %n Filter"
+  ],
+  "%1 · %n filters": [
+    "%1 · %n Filter",
+    "%1 · %n Filter"
+  ],
+  "Import a ParametricEQ.txt from AutoEq or an Equalizer APO profile for your headphones.": "Importiere eine ParametricEQ.txt von AutoEq oder ein Equalizer-APO-Profil für deine Kopfhörer.",
+  "Import…": "Importieren…",
+  "Import Equalizer Profile": "Equalizer-Profil importieren",
+  "Equalizer profiles (*.txt)": "Equalizer-Profile (*.txt)",
+  "The file could not be opened.": "Die Datei konnte nicht geöffnet werden.",
+  "The file is too large for an equalizer profile.": "Die Datei ist für ein Equalizer-Profil zu groß.",
+  "The profile has more than %1 filters.": "Das Profil hat mehr als %1 Filter.",
+  "None of the profile's filters can be used.": "Keiner der Filter des Profils ist verwendbar.",
+  "This is not a parametric equalizer profile.": "Dies ist kein parametrisches Equalizer-Profil."
 }

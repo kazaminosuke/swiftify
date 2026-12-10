@@ -13,6 +13,7 @@ Swiftify 本体のライセンスは GPL-3.0-or-later。再利用の方針は [A
 | `spotify-core/src/youtube/catalogue.rs`（ホームの応答構造、時刻付き歌詞、プレイリスト編集） | Caya innertube-rs `8c212db`、ytmapi-rs、ytmusicapi `28e00dd` | MIT | `catalogue-NOTICES.txt` |
 | `spotify-core/src/youtube/resolver_assets/CAYA.js`、`resolver.rs` のプレーヤー判定 | Caya innertube-rs `src/utils/decipher.rs` | MIT | `resolver_assets/NOTICE.md` |
 | `resolver_assets/yt.solver.*.min.js` | yt-dlp/ejs 0.8.0（ytm-rs `90b86ac` 経由、未改変） | Unlicense（同梱の meriyah は ISC、astring は MIT） | `resolver_assets/NOTICE.md` |
+| `spotify-core/src/crossfeed.rs`（ヘッドホンのクロスフィード） | libbs2b 3.1.0 `src/bs2b.c` の `init` と `cross_feed_d`（Boris Mikhaylov） | MIT | ファイル先頭の著作権表示と許諾文、`packaging/licenses/libbs2b.LICENSE` |
 | `spotify-core/src/youtube/lrclib.rs` の `strip_paired_chinese_translations` | MusicBeatSP `NetEaseLyrics.kt` の `removePairedChineseTranslationRows`（2026-12-01） | GPL-3.0-only | 関数のコメントとファイル先頭の SPDX（`GPL-3.0-or-later AND GPL-3.0-only`） |
 
 ## アイデアだけを参考にした機能
@@ -29,6 +30,8 @@ Swiftify 本体のライセンスは GPL-3.0-or-later。再利用の方針は [A
 | キューの残り時間 | `83c2ab1` | RiMusic |
 | スリープタイマーの N 曲後 | `150da6e` | Namida（EULA のため、コードは参照していない） |
 | 同じアルバムの曲同士はクロスフェードしない | 2026-12-10 | Strawberry の `no_crossfade_same_album` |
+| 左右バランス・モノラル・左右入替 | 2026-12-10 | MusicBeatSP、Quod Libet |
+| AutoEq・Equalizer APO のパラメトリック EQ の読み込み（フィルター式は RBJ Audio EQ Cookbook） | 2026-12-10 | MusicBeatSP の AutoEQ と `EelEqParser`、AutoEq の ParametricEQ.txt 形式 |
 
 ## 参照プロジェクトのライセンス
 

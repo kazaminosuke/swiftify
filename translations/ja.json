@@ -917,5 +917,32 @@
   "After %n Songs": [
     "%n 曲後"
   ],
-  "Crossfade songs of the same album": "同じアルバムの曲もクロスフェードする"
+  "Crossfade songs of the same album": "同じアルバムの曲もクロスフェードする",
+  "Channels": "チャンネル",
+  "Centre": "中央",
+  "L %1": "左 %1",
+  "R %1": "右 %1",
+  "Mono": "モノラル",
+  "Swap left and right": "左右を入れ替える",
+  "Headphone crossfeed": "ヘッドホンのクロスフィード",
+  "Off": "オフ",
+  "Natural": "自然",
+  "Moy": "Moy",
+  "Meier": "Meier",
+  "Parametric EQ": "パラメトリック EQ",
+  "%1 · %n filter": [
+    "%1 · フィルター %n 個"
+  ],
+  "%1 · %n filters": [
+    "%1 · フィルター %n 個"
+  ],
+  "Import a ParametricEQ.txt from AutoEq or an Equalizer APO profile for your headphones.": "ヘッドホン用に、AutoEq の ParametricEQ.txt か Equalizer APO のプロファイルを読み込みます。",
+  "Import…": "読み込む…",
+  "Import Equalizer Profile": "イコライザーのプロファイルを読み込む",
+  "Equalizer profiles (*.txt)": "イコライザーのプロファイル (*.txt)",
+  "The file could not be opened.": "ファイルを開けませんでした。",
+  "The file is too large for an equalizer profile.": "イコライザーのプロファイルとしては大きすぎるファイルです。",
+  "The profile has more than %1 filters.": "プロファイルのフィルターが %1 個を超えています。",
+  "None of the profile's filters can be used.": "このプロファイルには使えるフィルターがありません。",
+  "This is not a parametric equalizer profile.": "パラメトリックイコライザーのプロファイルではありません。"
 }
