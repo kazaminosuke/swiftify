@@ -759,7 +759,7 @@ void PlaybackController::preloadNextTrack()
         return;
     }
     try {
-        m_core->preloadTrack(next->uri, m_settings->crossfadeEnabled());
+        m_core->preloadTrack(next->uri, crossfadeEnabled());
     } catch (const SpotifyError &error) {
         qCDebug(lcPlayer) << "Could not preload the next track:" << error.message();
     }
@@ -774,7 +774,36 @@ void PlaybackController::syncMediaSession()
 
 void PlaybackController::play(const Song &song, const QList<Song> &queue, bool fromSearch)
 {
+    setPlayingCollection(nullptr);
     beginPlayback(song, queue, fromSearch);
+}
+
+void PlaybackController::setPlayingCollection(const SongListModel *model)
+{
+    const QString collection = model ? model->collection() : QString();
+    const QString name = model ? model->collectionName() : QString();
+    if (collection == m_playingCollection && name == m_playingCollectionName) return;
+    m_playingCollection = collection;
+    m_playingCollectionName = name;
+    emit playingCollectionChanged();
+}
+
+void PlaybackController::setCrossfadeOverride(int seconds)
+{
+    seconds = std::clamp(seconds, -1, 12);
+    if (seconds == m_crossfadeOverride) return;
+    m_crossfadeOverride = seconds;
+    preloadNextTrack();
+}
+
+bool PlaybackController::crossfadeEnabled() const
+{
+    return m_crossfadeOverride < 0 ? m_settings->crossfadeEnabled() : m_crossfadeOverride > 0;
+}
+
+int PlaybackController::crossfadeSeconds() const
+{
+    return m_crossfadeOverride > 0 ? m_crossfadeOverride : m_settings->crossfadeDurationSeconds();
 }
 
 void PlaybackController::playFromModel(SongListModel *model, int index, bool fromSearch)
@@ -782,6 +811,7 @@ void PlaybackController::playFromModel(SongListModel *model, int index, bool fro
     if (!model || index < 0 || index >= model->count()) {
         return;
     }
+    setPlayingCollection(fromSearch ? nullptr : model);
     beginPlayback(model->songs().at(index), model->songs(), fromSearch);
 }
 
@@ -795,6 +825,7 @@ void PlaybackController::shufflePlay(SongListModel *model)
         emit shuffleChanged();
     }
     const int index = int(QRandomGenerator::global()->bounded(model->count()));
+    setPlayingCollection(model);
     beginPlayback(model->songs().at(index), model->songs(), false);
 }
 
@@ -807,11 +838,13 @@ void PlaybackController::playInOrder(SongListModel *model)
         m_shuffle = false;
         emit shuffleChanged();
     }
+    setPlayingCollection(model);
     beginPlayback(model->songs().at(0), model->songs(), false);
 }
 
 void PlaybackController::playSong(const Song &song)
 {
+    setPlayingCollection(nullptr);
     beginPlayback(song, {song}, false);
 }
 
@@ -823,6 +856,7 @@ void PlaybackController::playLoadingTest()
     song.albumName = QStringLiteral("Debugging");
     song.uri = QString::fromLatin1(kLoadingTestUri);
     song.durationMs = 180'000;
+    setPlayingCollection(nullptr);
     beginPlayback(song, {song}, false);
 }
 
@@ -853,6 +887,7 @@ void PlaybackController::playNext(const Song &song)
 {
     m_resumeQueueAtTail = false;
     if (!m_currentSong || currentQueueIndex() < 0) {
+        setPlayingCollection(nullptr);
         beginPlayback(song, {song}, false);
         return;
     }
@@ -886,6 +921,7 @@ void PlaybackController::playLast(const Song &song)
 {
     m_resumeQueueAtTail = false;
     if (!m_currentSong) {
+        setPlayingCollection(nullptr);
         beginPlayback(song, {song}, false);
         return;
     }
@@ -1736,7 +1772,7 @@ void PlaybackController::pollPlayback()
         seek(m_loopStartMs);
         return;
     }
-    if (m_playing && !m_crossfadeStarted && !m_sleepAtSongEnd && !isLoopActive() && m_settings->crossfadeEnabled() && m_currentSong
+    if (m_playing && !m_crossfadeStarted && !m_sleepAtSongEnd && !isLoopActive() && crossfadeEnabled() && m_currentSong
         && m_durationMs > 0 && !m_seekRequest.isRunning()) {
         std::optional<Song> next;
         bool recordHistory = true;
@@ -1747,7 +1783,7 @@ void PlaybackController::pollPlayback()
             next = upcomingSong();
         }
         if (next && crossfades(*m_currentSong, *next)) {
-            quint32 duration = quint32(m_settings->crossfadeDurationSeconds() * 1000);
+            quint32 duration = quint32(crossfadeSeconds() * 1000);
             duration = std::min(duration, m_durationMs / 2);
             if (next->durationMs > 0) {
                 duration = std::min(duration, quint32(next->durationMs) / 2);

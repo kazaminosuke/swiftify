@@ -77,7 +77,11 @@ pub(crate) struct Crossfeed {
 
 impl Crossfeed {
     pub(crate) fn new(level: CrossfeedLevel, sample_rate: u32) -> Self {
-        let rate = if (2_000..=384_000).contains(&sample_rate) { f64::from(sample_rate) } else { 44_100.0 };
+        let rate = if (2_000..=384_000).contains(&sample_rate) {
+            f64::from(sample_rate)
+        } else {
+            44_100.0
+        };
         let (fc_lo, feed) = level.cut_and_feed();
         let level = feed / 10.0;
         let gb_lo = level * -5.0 / 6.0 - 3.0;
@@ -109,7 +113,9 @@ impl Crossfeed {
             for side in 0..2 {
                 // lowpass for the other ear, highboost for this one
                 self.lo[side] = self.a0_lo * input[side] + self.b1_lo * self.lo[side];
-                self.hi[side] = self.a0_hi * input[side] + self.a1_hi * self.asis[side] + self.b1_hi * self.hi[side];
+                self.hi[side] = self.a0_hi * input[side]
+                    + self.a1_hi * self.asis[side]
+                    + self.b1_hi * self.hi[side];
                 self.asis[side] = input[side];
             }
             // the lowpass costs the bass the allpass sum would have kept
@@ -131,7 +137,10 @@ mod tests {
         let mut samples = vec![0.5_f32; 2 * 48_000];
         feed.process(&mut samples);
         let last = &samples[samples.len() - 2..];
-        assert!((last[0] - 0.5).abs() < 1e-3 && (last[1] - 0.5).abs() < 1e-3, "{last:?}");
+        assert!(
+            (last[0] - 0.5).abs() < 1e-3 && (last[1] - 0.5).abs() < 1e-3,
+            "{last:?}"
+        );
     }
 
     #[test]

@@ -144,6 +144,13 @@ ApplicationWindow {
             const dialog = lyricsTimingDialog.item as LyricsTimingDialog
             dialog.open()
         }
+        function onPlaybackProfileRequested(collection: string, name: string) {
+            profileDialog.active = true
+            const dialog = profileDialog.item as PlaybackProfileDialog
+            dialog.collection = collection
+            dialog.name = name
+            dialog.open()
+        }
         function onDeletePlaylistRequested(playlist: playlist) {
             deleteDialog.active = true
             // through a name: a line opening with a bracket would run on
@@ -933,6 +940,16 @@ ApplicationWindow {
         sourceComponent: LyricsTimingDialog {
             onClosed: Qt.callLater(() => {
                 lyricsTimingDialog.active = false
+            })
+        }
+    }
+
+    Loader {
+        id: profileDialog
+        active: false
+        sourceComponent: PlaybackProfileDialog {
+            onClosed: Qt.callLater(() => {
+                profileDialog.active = false
             })
         }
     }

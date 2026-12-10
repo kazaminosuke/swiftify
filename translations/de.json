@@ -914,5 +914,18 @@
   "The file is too large for an equalizer profile.": "Die Datei ist für ein Equalizer-Profil zu groß.",
   "The profile has more than %1 filters.": "Das Profil hat mehr als %1 Filter.",
   "None of the profile's filters can be used.": "Keiner der Filter des Profils ist verwendbar.",
-  "This is not a parametric equalizer profile.": "Dies ist kein parametrisches Equalizer-Profil."
+  "This is not a parametric equalizer profile.": "Dies ist kein parametrisches Equalizer-Profil.",
+  "Skip silence": "Stille überspringen",
+  "Silences over two seconds, before, inside and after a song, are cut to half a second at either side.": "Stille von mehr als zwei Sekunden vor, in und nach einem Song wird auf je eine halbe Sekunde an beiden Enden gekürzt.",
+  "Silences over two seconds, before, inside and after a song, are cut to half a second at either side. Albums and playlists can choose otherwise in their playback profile.": "Stille von mehr als zwei Sekunden vor, in und nach einem Song wird auf je eine halbe Sekunde an beiden Enden gekürzt. Alben und Playlists können in ihrem Wiedergabeprofil anders wählen.",
+  "Playback Profile": "Wiedergabeprofil",
+  "How “%1” plays. What is left to the settings follows them.": "Wie „%1“ abgespielt wird. Was den Einstellungen überlassen bleibt, folgt ihnen.",
+  "Speed": "Tempo",
+  "Its own": "Eigenes",
+  "On": "An",
+  "Current curve": "Aktuelle Kurve",
+  "While it plays, the equalizer in the sound panel changes this curve.": "Während der Wiedergabe ändert der Equalizer im Klangbereich diese Kurve.",
+  "Remove Profile": "Profil entfernen",
+  "Profile of “%1”": "Profil von „%1“",
+  "Speed and equalizer changes are kept in the profile.": "Änderungen an Tempo und Equalizer werden im Profil gespeichert."
 }

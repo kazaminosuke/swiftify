@@ -21,6 +21,7 @@
 #include "audio/ParametricEq.h"
 
 #include <QList>
+#include <optional>
 #include <QObject>
 #include <QStringList>
 #include <QtQml/qqmlregistration.h>
@@ -72,6 +73,10 @@ class AudioShaping : public QObject {
     Q_PROPERTY(QString parametricName READ parametricName NOTIFY parametricChanged FINAL)
     Q_PROPERTY(int parametricFilterCount READ parametricFilterCount NOTIFY parametricChanged FINAL)
     Q_PROPERTY(bool parametricEnabled READ isParametricEnabled WRITE setParametricEnabled NOTIFY parametricChanged FINAL)
+    /// the speed or the equalizer comes from the playing album's or
+    /// playlist's playback profile: the controls then change the profile
+    Q_PROPERTY(bool tempoFromProfile READ tempoFromProfile NOTIFY layerChanged FINAL)
+    Q_PROPERTY(bool equalizerFromProfile READ equalizerFromProfile NOTIFY layerChanged FINAL)
 
 public:
     static constexpr double kMaximumGain = 12.0;
@@ -87,12 +92,14 @@ public:
 
     QList<qreal> frequencies() const { return m_frequencies; }
     QStringList bandLabels() const;
-    QList<qreal> gains() const { return m_gains; }
+    QList<qreal> gains() const { return m_layerGains ? *m_layerGains : m_gains; }
+    /// the user's own curve, under any profile's
+    QList<qreal> ownGains() const { return m_gains; }
     double preampGain() const { return m_preampGain; }
     void setPreampGain(double gain);
-    bool isEqualizerEnabled() const { return m_equalizerEnabled; }
+    bool isEqualizerEnabled() const { return m_layerGains || m_equalizerEnabled; }
     void setEqualizerEnabled(bool enabled);
-    double tempo() const { return m_tempo; }
+    double tempo() const { return m_layerTempo.value_or(m_tempo); }
     void setTempo(double tempo);
     double pitch() const { return m_pitch; }
     void setPitch(double pitch);
@@ -120,8 +127,18 @@ public:
     Q_INVOKABLE QString importParametricEq(const QUrl &file);
     Q_INVOKABLE void clearParametricEq();
 
+    bool tempoFromProfile() const { return m_layerTempo.has_value(); }
+    bool equalizerFromProfile() const { return m_layerGains.has_value(); }
+    std::optional<double> layerTempo() const { return m_layerTempo; }
+    std::optional<QList<double>> layerGains() const { return m_layerGains; }
+    /// a playback profile's speed and curve over the user's own, which stay
+    /// as they were kept; nullopt follows the user's
+    void setLayer(std::optional<double> tempo, std::optional<QList<double>> gains);
+
     Q_INVOKABLE void setGain(int band, double gain);
     Q_INVOKABLE void applyPreset(const QString &name);
+    /// a preset's curve, empty for no such preset
+    Q_INVOKABLE QList<qreal> presetGains(const QString &name) const;
     /// saving over a name replaces it, the way saving a file does
     Q_INVOKABLE void savePreset(const QString &name);
     Q_INVOKABLE void deletePreset(const QString &name);
@@ -140,6 +157,9 @@ signals:
     void neutralChanged();
     void channelMixChanged();
     void parametricChanged();
+    void layerChanged();
+    /// a control the profile holds was moved: the profile keeps the change
+    void layerEdited();
 
 private:
     void setGains(const QList<double> &gains);
@@ -169,6 +189,8 @@ private:
     QString m_parametricName;
     bool m_parametricEnabled = true;
     QList<EqualizerPreset> m_savedPresets;
+    std::optional<double> m_layerTempo;
+    std::optional<QList<double>> m_layerGains;
 };
 
 } // namespace swiftify

@@ -49,6 +49,7 @@ SongListPage {
 
         actions: [
             TextButton {
+                id: albumPlayButton
                 iconOnly: parent ? parent.compactActions : false
                 compactSize: parent ? parent.actionSize : 48
                 implicitHeight: iconOnly ? compactSize : 48
@@ -80,6 +81,19 @@ SongListPage {
                 busy: Library.collectionBusy
                 enabled: !Library.collectionBusy
                 onClicked: Library.toggleCurrentAlbumSaved()
+            },
+            // its own speed, curve, crossfade and silence skipping
+            TextButton {
+                objectName: "albumProfileButton"
+                readonly property string collection: "album:" + root.album.id
+                visible: root.album.id.length > 0
+                iconOnly: albumPlayButton.iconOnly
+                compactSize: albumPlayButton.compactSize
+                implicitHeight: iconOnly ? compactSize : 48
+                variant: TextButton.Tonal
+                symbol: "tune"
+                text: qsTr("Playback Profile")
+                onClicked: UiState.playbackProfileRequested(collection, root.album.name)
             }
         ]
     }

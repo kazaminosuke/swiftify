@@ -917,6 +917,10 @@ void LibraryStore::selectPlaylist(const Playlist &playlist)
         }
     }
     navigate({Page::Playlist, playlist.id, {}, {}, playlist});
+    // a filtered or sorted view is still the playlist, profile and all
+    for (SongListModel *model : {m_playlistSongs, m_projectedPlaylistSongs}) {
+        model->setCollection(QStringLiteral("playlist:") + playlist.id, playlist.name);
+    }
     if (playlist.isLocal()) {
         // nothing to load: the files are already known
         const QList<Song> openedSongs = alreadyShown ? m_playlistSongs->songs() : opened ? *opened : QList<Song> {};
@@ -1039,6 +1043,7 @@ void LibraryStore::selectAlbum(const Album &album)
     clearDetailCollectionState();
     const QList<Song> *opened = m_openedAlbums.find(album.id);
     navigate({Page::Album, {}, album});
+    m_albumSongs->setCollection(QStringLiteral("album:") + album.id, album.name);
     m_albumSongs->setSongs(opened ? *opened : QList<Song> {});
     if (!m_youtubeMusic && !m_session->hasLibraryToken()) {
         return;

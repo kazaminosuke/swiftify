@@ -235,6 +235,15 @@ Item {
                     checked: Settings.crossfadeWithinAlbums
                     onToggledTo: (checked) => Settings.crossfadeWithinAlbums = checked
                 }
+                ConfigSwitch {
+                    objectName: "skipSilenceSwitch"
+                    text: qsTr("Skip silence")
+                    checked: Settings.skipSilence
+                    onToggledTo: (checked) => Settings.skipSilence = checked
+                }
+                NoteText {
+                    text: qsTr("Silences over two seconds, before, inside and after a song, are cut to half a second at either side. Albums and playlists can choose otherwise in their playback profile.")
+                }
             }
 
             ContentSection {

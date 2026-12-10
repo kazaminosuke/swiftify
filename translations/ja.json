@@ -944,5 +944,18 @@
   "The file is too large for an equalizer profile.": "イコライザーのプロファイルとしては大きすぎるファイルです。",
   "The profile has more than %1 filters.": "プロファイルのフィルターが %1 個を超えています。",
   "None of the profile's filters can be used.": "このプロファイルには使えるフィルターがありません。",
-  "This is not a parametric equalizer profile.": "パラメトリックイコライザーのプロファイルではありません。"
+  "This is not a parametric equalizer profile.": "パラメトリックイコライザーのプロファイルではありません。",
+  "Skip silence": "無音をスキップ",
+  "Silences over two seconds, before, inside and after a song, are cut to half a second at either side.": "曲の前後や途中にある2秒を超える無音を、両端0.5秒ずつに縮めます。",
+  "Silences over two seconds, before, inside and after a song, are cut to half a second at either side. Albums and playlists can choose otherwise in their playback profile.": "曲の前後や途中にある2秒を超える無音を、両端0.5秒ずつに縮めます。アルバムやプレイリストごとに再生プロファイルで変更できます。",
+  "Playback Profile": "再生プロファイル",
+  "How “%1” plays. What is left to the settings follows them.": "「%1」の再生方法です。「設定」のままの項目は、設定画面の値に従います。",
+  "Speed": "速度",
+  "Its own": "個別",
+  "On": "オン",
+  "Current curve": "現在のカーブ",
+  "While it plays, the equalizer in the sound panel changes this curve.": "再生中にサウンドパネルのイコライザーを動かすと、このカーブが変わります。",
+  "Remove Profile": "プロファイルを削除",
+  "Profile of “%1”": "「%1」のプロファイル",
+  "Speed and equalizer changes are kept in the profile.": "速度とイコライザーの変更はプロファイルに保存されます。"
 }

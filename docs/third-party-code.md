@@ -32,6 +32,8 @@ Swiftify 本体のライセンスは GPL-3.0-or-later。再利用の方針は [A
 | 同じアルバムの曲同士はクロスフェードしない | 2026-12-10 | Strawberry の `no_crossfade_same_album` |
 | 左右バランス・モノラル・左右入替 | 2026-12-10 | MusicBeatSP、Quod Libet |
 | AutoEq・Equalizer APO のパラメトリック EQ の読み込み（フィルター式は RBJ Audio EQ Cookbook） | 2026-12-10 | MusicBeatSP の AutoEQ と `EelEqParser`、AutoEq の ParametricEQ.txt 形式 |
+| アルバム・プレイリスト別の再生プロファイル（速度・EQ・クロスフェード・無音スキップ） | 2026-12-10 | MusicBeatSP の `PlaylistPlaybackProfile`（0e17fe79、83f5549） |
+| 無音スキップ（長い無音を両端だけ残して縮め、時計は省いた分だけ進める） | 2026-12-10 | MusicBeatSP が使う Media3 の `SilenceSkippingAudioProcessor`。閾値と保持時間の考え方のみで、コードは Swiftify 独自 |
 
 ## 参照プロジェクトのライセンス
 

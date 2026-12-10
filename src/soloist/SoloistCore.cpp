@@ -1037,6 +1037,11 @@ void SoloistCore::setVolumeNormalization(bool enabled)
     m_fallback->setVolumeNormalization(enabled);
 }
 
+void SoloistCore::setSkipSilence(bool enabled)
+{
+    m_fallback->setSkipSilence(enabled);
+}
+
 void SoloistCore::setReplayGain(bool preferAlbum, float preampDb, float untaggedDb)
 {
     m_fallback->setReplayGain(preferAlbum, preampDb, untaggedDb);

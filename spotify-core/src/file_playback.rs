@@ -37,6 +37,7 @@ use swiftify_native_audio::{
 };
 
 use crate::dsp::{DspProcessor, SharedDsp};
+use crate::silence::SilenceTrimmer;
 use crate::spectrum::{AnalysisWindow, RateConverter, SAMPLE_RATE, SharedSpectrum};
 
 #[derive(Clone)]
@@ -122,6 +123,15 @@ pub(crate) struct LocalTrackSource {
     dsp: DspProcessor,
     processed: VecDeque<f32>,
     drained: bool,
+    /// the recording's frames the DSP has put out so far
+    shaped_media: f64,
+    skip_silence: Arc<AtomicBool>,
+    trimmer: Option<SilenceTrimmer>,
+    /// frames put into `processed`, and taken out of it
+    queued_frames: u64,
+    taken_frames: u64,
+    /// where the trimmer left frames out: after which queued frame, how many
+    gaps: VecDeque<(u64, u64)>,
 }
 
 impl LocalTrackSource {
@@ -135,6 +145,7 @@ impl LocalTrackSource {
         replay_gain: f32,
         normalise: Arc<AtomicBool>,
         analysed: Arc<AtomicBool>,
+        skip_silence: Arc<AtomicBool>,
     ) -> Self {
         Self {
             inner: UniformSourceIterator::new(decoder, 2, sample_rate),
@@ -154,6 +165,40 @@ impl LocalTrackSource {
             dsp: DspProcessor::new(dsp, sample_rate, 2),
             processed: VecDeque::new(),
             drained: false,
+            shaped_media: 0.0,
+            skip_silence,
+            trimmer: None,
+            queued_frames: 0,
+            taken_frames: 0,
+            gaps: VecDeque::new(),
+        }
+    }
+
+    /// what the DSP put out, through the silence trimmer while it is on
+    fn queue(&mut self, samples: Vec<f32>, end: bool) {
+        let skipping = self.skip_silence.load(Ordering::Relaxed);
+        if skipping && self.trimmer.is_none() {
+            self.trimmer = Some(SilenceTrimmer::new(self.sample_rate));
+        }
+        let Some(trimmer) = &mut self.trimmer else {
+            self.queued_frames += (samples.len() / 2) as u64;
+            self.processed.extend(samples);
+            return;
+        };
+        let mut parts = vec![trimmer.push(&samples)];
+        if end || !skipping {
+            // turned off mid-song, the held silence still plays
+            parts.push(if end && skipping { trimmer.finish() } else { trimmer.release() });
+        }
+        if !skipping {
+            self.trimmer = None;
+        }
+        for part in parts {
+            for (at, count) in part.gaps {
+                self.gaps.push_back((self.queued_frames + at as u64, count as u64));
+            }
+            self.queued_frames += (part.frames.len() / 2) as u64;
+            self.processed.extend(part.frames);
         }
     }
 
@@ -164,13 +209,13 @@ impl LocalTrackSource {
             block.truncate(block.len() / 2 * 2);
             if block.is_empty() {
                 self.drained = true;
-                let outstanding = ((self.decoded_frames as f64 - self.media_frames)
+                // what the stretcher still holds
+                let outstanding = ((self.decoded_frames as f64 - self.shaped_media)
                     / self.block_tempo)
-                    .round() as usize;
-                self.processed.extend(
-                    self.dsp
-                        .finish(outstanding.min(self.sample_rate as usize / 4)),
-                );
+                    .round()
+                    .max(0.0) as usize;
+                let tail = self.dsp.finish(outstanding.min(self.sample_rate as usize / 4));
+                self.queue(tail, true);
                 return;
             }
             self.decoded_frames += (block.len() / 2) as u64;
@@ -179,8 +224,10 @@ impl LocalTrackSource {
                     *sample *= self.replay_gain;
                 }
             }
-            self.processed.extend(self.dsp.process(block));
+            let shaped = self.dsp.process(block);
             self.block_tempo = f64::from(self.dsp.tempo());
+            self.shaped_media += (shaped.len() / 2) as f64 * self.block_tempo;
+            self.queue(shaped, false);
         }
     }
 
@@ -196,6 +243,15 @@ impl LocalTrackSource {
             let Some(right) = self.processed.pop_front() else {
                 break;
             };
+            // the clock goes over what the trimmer left out
+            while let Some(&(at, count)) = self.gaps.front()
+                && at <= self.taken_frames
+            {
+                self.media_frames =
+                    (self.media_frames + count as f64 * self.block_tempo).min(self.decoded_frames as f64);
+                self.gaps.pop_front();
+            }
+            self.taken_frames += 1;
             self.media_frames =
                 (self.media_frames + self.block_tempo).min(self.decoded_frames as f64);
             let time = Duration::from_secs_f64(self.media_frames / f64::from(self.sample_rate));
@@ -218,5 +274,79 @@ impl LocalTrackSource {
             }
         }
         count
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RATE: u32 = 48_000;
+
+    /// a 440 Hz tone, starting at its peak, and silence, in seconds, as a wav
+    fn song(path: &std::path::Path, parts: &[(bool, f32)]) {
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: RATE,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut wav = hound::WavWriter::create(path, spec).unwrap();
+        for &(tone, seconds) in parts {
+            for frame in 0..(seconds * RATE as f32) as usize {
+                let level = if tone {
+                    (frame as f32 * 440.0 * std::f32::consts::TAU / RATE as f32).cos() * 0.5
+                } else {
+                    0.0
+                };
+                let sample = (level * f32::from(i16::MAX)) as i16;
+                wav.write_sample(sample).unwrap();
+                wav.write_sample(sample).unwrap();
+            }
+        }
+        wav.finalize().unwrap();
+    }
+
+    fn play(path: &std::path::Path, skip: bool) -> Vec<PcmFrame> {
+        let opened = PlaybackMedia::File(path.to_owned()).open(MediaCancellation::default()).unwrap();
+        let mut source = LocalTrackSource::new(
+            opened.decoder, SharedSpectrum::new(), RATE, Duration::ZERO, SharedDsp::new(), 1.0,
+            Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(skip)),
+        );
+        let mut frames = Vec::new();
+        let mut block = vec![PcmFrame::default(); 1_024];
+        loop {
+            let count = source.read(&mut block);
+            if count == 0 {
+                break;
+            }
+            frames.extend_from_slice(&block[..count]);
+        }
+        frames
+    }
+
+    #[test]
+    fn long_silences_are_skipped_and_the_clock_jumps_over_them() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("gaps.wav");
+        // a second of sound, five of silence, a second, three of silence
+        song(&path, &[(true, 1.0), (false, 5.0), (true, 1.0), (false, 3.0)]);
+
+        let whole = play(&path, false);
+        assert_eq!(whole.len(), 10 * RATE as usize);
+
+        let trimmed = play(&path, true);
+        // half a second either side of the gap, half a second at the end
+        assert_eq!(trimmed.len(), (3.5 * RATE as f32) as usize);
+        let seconds = |frame: &PcmFrame| frame.media_end.as_secs_f64();
+        // the first half second of the gap plays on the recording's clock ...
+        assert!((seconds(&trimmed[(1.5 * RATE as f32) as usize - 1]) - 1.5).abs() < 0.001);
+        // ... then the clock jumps four seconds, to where the gap's end plays
+        assert!((seconds(&trimmed[(1.5 * RATE as f32) as usize]) - 5.5).abs() < 0.001);
+        // the second tone is in its place on the recording's clock, so its
+        // lyrics stay in step
+        let tone = trimmed.iter().position(|frame| frame.stereo[0].abs() > 0.01 && seconds(frame) > 2.0).unwrap();
+        assert!((seconds(&trimmed[tone]) - 6.0).abs() < 0.01, "{}", seconds(&trimmed[tone]));
+        assert!(seconds(trimmed.last().unwrap()) <= 7.5);
     }
 }

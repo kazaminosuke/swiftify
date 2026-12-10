@@ -113,6 +113,9 @@ public:
     virtual float volume() const = 0;
     virtual void setStreamQuality(int kbps) = 0;
     virtual void setVolumeNormalization(bool enabled) = 0;
+    /// silences over two seconds in files and YouTube Music songs are cut to
+    /// half a second at either side; the position skips what is left out
+    virtual void setSkipSilence(bool) {}
     /// which replaygain value the next music file plays at (the album's when
     /// it has one), with a pre-amp and an adjustment for untagged files
     virtual void setReplayGain(bool /*preferAlbum*/, float /*preampDb*/, float /*untaggedDb*/) {}

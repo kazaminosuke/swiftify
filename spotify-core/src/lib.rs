@@ -59,6 +59,7 @@ mod output;
 #[cfg(feature = "spotify")]
 mod playlist;
 mod crossfeed;
+mod silence;
 mod spectrum;
 
 use dsp::{EQ_BAND_COUNT, SharedDsp};
@@ -266,6 +267,8 @@ pub struct SpotifyCore {
     timeline: Arc<Mutex<PlaybackTimeline>>,
     local_playback_active: Arc<AtomicBool>,
     volume_normalization: Arc<AtomicBool>,
+    /// shortens long silences in files and YouTube Music songs
+    skip_silence: Arc<AtomicBool>,
     /// which replaygain value files play at, and the pre-amp and untagged adjustment
     replay_gain_policy: Mutex<local::ReplayGainPolicy>,
     /// shared with every sink this core builds, streaming and files alike.
@@ -305,6 +308,7 @@ impl SpotifyCore {
             timeline: Arc::new(Mutex::new(PlaybackTimeline::default())),
             local_playback_active: Arc::new(AtomicBool::new(false)),
             volume_normalization: Arc::new(AtomicBool::new(false)),
+            skip_silence: Arc::new(AtomicBool::new(false)),
             replay_gain_policy: Mutex::new(local::ReplayGainPolicy::default()),
             output_health: OutputHealth::new(),
             live_analysis: Mutex::new(live_input::LiveAnalysis::new()),
@@ -1155,6 +1159,12 @@ impl SpotifyCore {
         Ok(())
     }
 
+    /// silences over two seconds, before, inside and after a song, are cut
+    /// to half a second at either side. takes effect at once
+    pub fn set_skip_silence(&self, enabled: bool) {
+        self.skip_silence.store(enabled, Ordering::Relaxed);
+    }
+
     pub fn volume_normalization(&self) -> bool {
         self.volume_normalization.load(Ordering::Relaxed)
     }
@@ -1371,7 +1381,7 @@ impl SpotifyCore {
         let rate = sink.rate();
         let mut source = file_playback::LocalTrackSource::new(
             opened.decoder, self.spectrum.clone(), rate, offset, self.dsp.clone(), replay_gain,
-            Arc::clone(&self.volume_normalization), analysed,
+            Arc::clone(&self.volume_normalization), analysed, Arc::clone(&self.skip_silence),
         );
         sink.prepare_media(
             offset, rate as usize / if local { 16 } else { 2 },

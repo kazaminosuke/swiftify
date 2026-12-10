@@ -137,6 +137,19 @@ Item {
                     text: qsTr("Add Tracks")
                     busy: LocalFiles.copying
                     onClicked: trackPicker.pickFiles()
+                },
+                // its own speed, curve, crossfade and silence skipping
+                TextButton {
+                    objectName: "playlistProfileButton"
+                    readonly property string collection: "playlist:" + root.playlist.id
+                    visible: root.playlist.id.length > 0
+                    iconOnly: playButton.iconOnly
+                    compactSize: playButton.compactSize
+                    implicitHeight: iconOnly ? compactSize : 48
+                    variant: TextButton.Tonal
+                    symbol: "tune"
+                    text: qsTr("Playback Profile")
+                    onClicked: UiState.playbackProfileRequested(collection, root.playlist.name)
                 }
             ]
         }

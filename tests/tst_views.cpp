@@ -4006,6 +4006,69 @@ private slots:
         QCOMPARE(rig.player.currentSong().name, QStringLiteral("Apple"));
     }
 
+    // the profile dialog keeps what is chosen in it, and the sound panel
+    // says whose profile plays
+    void aPlaybackProfileIsChosenInItsDialog()
+    {
+        Rig rig;
+        QList<Song> songs;
+        for (const QString &name : {QStringLiteral("one"), QStringLiteral("two")}) {
+            Song song;
+            song.name = name;
+            song.uri = QUrl::fromLocalFile(rig.directory.filePath(name + QStringLiteral(".flac"))).toString();
+            song.durationMs = 200'000;
+            songs.append(song);
+        }
+        SongListModel album;
+        album.setSongs(songs);
+        album.setCollection(QStringLiteral("album:a1"), QStringLiteral("Blue"));
+
+        QQmlComponent component(&rig.engine);
+        component.setData("import QtQuick\nimport Swiftify\nItem { id: host; width: 1280; height: 780\n"
+                          "    property alias dialog: profile\n"
+                          "    PlaybackProfileDialog { id: profile; parent: host } }",
+                          QUrl());
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        qobject_cast<QQuickItem *>(object.get())->setParentItem(rig.window->contentItem());
+        auto *dialog = object->property("dialog").value<QObject *>();
+        QVERIFY(dialog);
+        dialog->setProperty("collection", QStringLiteral("album:a1"));
+        dialog->setProperty("name", QStringLiteral("Blue"));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        Rig::settle();
+        rig.render();
+        // nothing kept yet: every choice follows the settings
+        QCOMPARE(dialog->property("crossfade").toInt(), -1);
+        QVERIFY(!dialog->property("ownTempo").toBool());
+        dialog->setProperty("ownTempo", true);
+        dialog->setProperty("tempo", 1.5);
+        dialog->setProperty("skipSilence", 1);
+        Rig::settle();
+        rig.render();
+        if (qEnvironmentVariableIsSet("SWIFTIFY_DUMP_FRAME")) {
+            QTest::qWait(800);
+            rig.render();
+            rig.render().save(qEnvironmentVariable("SWIFTIFY_DUMP_FRAME"));
+        }
+        QVERIFY(QMetaObject::invokeMethod(dialog, "save"));
+        QCOMPARE(rig.profiles.profile(QStringLiteral("album:a1")).value(QStringLiteral("tempo")).toDouble(), 1.5);
+
+        rig.player.playFromModel(&album, 0);
+        QVERIFY(rig.profiles.isActive());
+        QCOMPARE(rig.sound.tempo(), 1.5);
+        const auto panel = rig.show(QStringLiteral("SoundPanel"));
+        QVERIFY(panel);
+        QQuickItem *card = panel->findChild<QQuickItem *>(QStringLiteral("soundProfileCard"));
+        QVERIFY(card);
+        QVERIFY(card->isVisible());
+        QQuickItem *skip = panel->findChild<QQuickItem *>(QStringLiteral("soundSkipSilence"));
+        QVERIFY(skip);
+        QVERIFY(skip->property("checked").toBool());
+        QVERIFY(!skip->isEnabled());
+    }
+
     void views_data()
     {
         QTest::addColumn<QString>("type");

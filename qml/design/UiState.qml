@@ -144,6 +144,8 @@ QtObject {
     signal settingsRequested()
     /// the playing song's lyrics offset and the one for every song
     signal lyricsTimingRequested()
+    /// the playback profile of an album ("album:<id>") or a playlist
+    signal playbackProfileRequested(string collection, string name)
 
     function showCatchphrase(message: string) {
         toastRequested(message.length > 0 ? message : catchphrase)

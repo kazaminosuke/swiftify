@@ -26,6 +26,7 @@
 #include "app/Translations.h"
 #include "artwork/ArtworkCache.h"
 #include "audio/AudioShaping.h"
+#include "playback/PlaybackProfiles.h"
 #include "core/RustCore.h"
 #include "library/LibraryStore.h"
 #include "library/LocalLibrary.h"
@@ -377,6 +378,9 @@ int main(int argc, char *argv[])
         });
     }
     AudioShaping sound(&core, &settings, &session);
+    // a playlist's or album's own speed, curve, crossfade and silence
+    // skipping, and the skipping the settings choose otherwise
+    PlaybackProfiles profiles(&settings, &sound, &player, &core);
     LocalLibrary localFiles(&settings);
     library.attachLocalFiles(&localFiles);
     if (youtubeMusic) library.showHome();

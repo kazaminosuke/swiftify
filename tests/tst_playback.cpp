@@ -31,6 +31,7 @@
 #include "spotify/SpotifySession.h"
 #if defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
 #include "audio/AudioShaping.h"
+#include "playback/PlaybackProfiles.h"
 #include "system/dbus/Mpris.h"
 #include "system/dbus/SongNotifier.h"
 
@@ -2114,6 +2115,75 @@ private slots:
     // The core bounds tempo, pitch and gains itself, but the panel and MPRIS
     // read these values. A stored tempo of 3 was reported as the rate while
     // the core played at 2, and a NaN reached the D-Bus property.
+    // an album's or playlist's own speed, curve, crossfade and silence
+    // skipping play over the settings while it plays, and only then
+    void aPlaylistPlaysWithItsOwnProfile()
+    {
+        Rig rig;
+        rig.settings.setCrossfadeEnabled(true);
+        rig.settings.setCrossfadeDurationSeconds(4);
+        SongListModel playlist;
+        playlist.setSongs(makeQueue(3));
+        playlist.setCollection(QStringLiteral("playlist:road"), QStringLiteral("Road Trip"));
+        const QString collection = playlist.collection();
+        const QList<double> bright {0, 0, 0, 2, 4, 6};
+        {
+            AudioShaping sound(&rig.core, &rig.settings, &rig.session);
+            PlaybackProfiles profiles(&rig.settings, &sound, &rig.player, &rig.core);
+            sound.setTempo(0.9);
+            profiles.setProfile(collection, QStringLiteral("Road Trip"),
+                                {{QStringLiteral("tempo"), 1.25},
+                                 {QStringLiteral("gains"), QVariantList(bright.begin(), bright.end())},
+                                 {QStringLiteral("crossfade"), 0},
+                                 {QStringLiteral("skipSilence"), 1}});
+            QVERIFY(!profiles.isActive());
+            QCOMPARE(sound.tempo(), 0.9);
+
+            rig.player.playFromModel(&playlist, 0);
+            rig.finishLoading();
+            QCOMPARE(rig.player.playingCollection(), collection);
+            QVERIFY(profiles.isActive());
+            QCOMPARE(profiles.activeName(), QStringLiteral("Road Trip"));
+            QCOMPARE(sound.tempo(), 1.25);
+            QVERIFY(sound.tempoFromProfile());
+            QCOMPARE(sound.gains().mid(0, 6), QList<qreal>(bright.begin(), bright.end()));
+            QVERIFY(rig.core.skipSilence);
+            QVERIFY(!rig.player.crossfadeEnabled());
+
+            // moved while it plays, the profile keeps it and the user's own
+            // speed stays as it was
+            sound.setTempo(1.1);
+            QCOMPARE(profiles.profile(collection).value(QStringLiteral("tempo")).toDouble(), 1.1);
+            QCOMPARE(rig.settings.value(QStringLiteral("audioPlaybackTempo")).toDouble(), 0.9);
+
+            // a song played on its own goes back to the settings
+            rig.player.playSong(makeQueue(1).first());
+            rig.finishLoading();
+            QVERIFY(!profiles.isActive());
+            QCOMPARE(sound.tempo(), 0.9);
+            QVERIFY(!sound.equalizerFromProfile());
+            QVERIFY(!rig.core.skipSilence);
+            QVERIFY(rig.player.crossfadeEnabled());
+            QCOMPARE(rig.player.crossfadeSeconds(), 4);
+            rig.settings.setSkipSilence(true);
+            QVERIFY(rig.core.skipSilence);
+        }
+        // kept with the settings, cleaned of what is out of range
+        rig.settings.setValue(QStringLiteral("playbackProfiles"),
+                              QStringLiteral("{\"album:x\":{\"tempo\":9,\"crossfade\":40,\"skipSilence\":3},"
+                                             "\"album:y\":{\"name\":\"only a name\"}}")
+                                  .toUtf8());
+        AudioShaping sound(&rig.core, &rig.settings, &rig.session);
+        PlaybackProfiles profiles(&rig.settings, &sound, &rig.player, &rig.core);
+        QCOMPARE(profiles.profile(QStringLiteral("album:x")).value(QStringLiteral("tempo")).toDouble(), AudioShaping::kMaximumTempo);
+        QCOMPARE(profiles.profile(QStringLiteral("album:x")).value(QStringLiteral("crossfade")).toInt(), 12);
+        QCOMPARE(profiles.profile(QStringLiteral("album:x")).value(QStringLiteral("skipSilence")).toInt(), -1);
+        QVERIFY(!profiles.hasProfile(QStringLiteral("album:y")));
+        // a profile left to the settings in everything is let go
+        profiles.setProfile(QStringLiteral("album:x"), QStringLiteral("X"), {{QStringLiteral("crossfade"), -1}});
+        QVERIFY(!profiles.hasProfile(QStringLiteral("album:x")));
+    }
+
     void autoEqProfilesAreReadKeptAndBypassed()
     {
         // AutoEq's ParametricEQ.txt, with a comment, a filter switched off,

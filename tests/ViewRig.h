@@ -25,6 +25,7 @@
 #include "app/Settings.h"
 #include "artwork/ArtworkCache.h"
 #include "audio/AudioShaping.h"
+#include "playback/PlaybackProfiles.h"
 #include "library/LibraryStore.h"
 #include "library/LocalLibrary.h"
 #include "playback/PlaybackController.h"
@@ -68,6 +69,7 @@ struct ViewRig {
     DiscordPresence discord {&player, &settings};
     LibraryStore library;
     AudioShaping sound {&core, &settings, &session};
+    PlaybackProfiles profiles {&settings, &sound, &player, &core};
     LocalLibrary localFiles {&settings, nullptr, directory.path()};
     AppController app {nullptr};
     ArtworkCache artwork {&network};

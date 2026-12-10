@@ -114,6 +114,9 @@ void RustCore::open()
     if (m_normalizeVolume) {
         swiftify_string_free(swiftify_core_set_volume_normalization(m_core, true));
     }
+    if (m_skipSilence) {
+        swiftify_string_free(swiftify_core_set_skip_silence(m_core, true));
+    }
     swiftify_string_free(swiftify_core_set_replay_gain(m_core, m_replayGainPreferAlbum, m_replayGainPreampDb,
                                                        m_replayGainUntaggedDb));
     if (!m_cachePath.isEmpty()) {
@@ -369,6 +372,12 @@ void RustCore::setVolumeNormalization(bool enabled)
 {
     m_normalizeVolume = enabled;
     throwIfError(swiftify_core_set_volume_normalization(m_core, enabled));
+}
+
+void RustCore::setSkipSilence(bool enabled)
+{
+    m_skipSilence = enabled;
+    throwIfError(swiftify_core_set_skip_silence(m_core, enabled));
 }
 
 void RustCore::setReplayGain(bool preferAlbum, float preampDb, float untaggedDb)

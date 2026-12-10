@@ -66,6 +66,16 @@ public:
     /// ones that moved (the queue stepping on). anything else is a reset.
     void setSongs(const QList<Song> &songs);
     void clear() { setSongs({}); }
+    /// the album or playlist these songs are, as "album:<id>" or
+    /// "playlist:<id>": what a playback profile is kept under. empty for a
+    /// list that is no collection of its own (search, history)
+    QString collection() const { return m_collection; }
+    QString collectionName() const { return m_collectionName; }
+    void setCollection(const QString &collection, const QString &name)
+    {
+        m_collection = collection;
+        m_collectionName = name;
+    }
     /// moves rows in place, so a drag in the view animates rather than resets
     void moveRows(int from, int count, int to);
     void removeAll(const std::function<bool(const Song &)> &predicate);
@@ -83,6 +93,8 @@ private:
     bool applyAsEdits(const QList<Song> &songs);
 
     QList<Song> m_songs;
+    QString m_collection;
+    QString m_collectionName;
     qint64 m_totalDurationMs = 0;
 };
 

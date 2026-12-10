@@ -228,7 +228,7 @@ QStringList AudioShaping::presetNames() const
 QString AudioShaping::activePresetName() const
 {
     for (const EqualizerPreset &preset : allPresets()) {
-        if (preset.matches(m_gains)) {
+        if (preset.matches(gains())) {
             return preset.name;
         }
     }
@@ -237,12 +237,13 @@ QString AudioShaping::activePresetName() const
 
 bool AudioShaping::isFlat() const
 {
-    return std::all_of(m_gains.begin(), m_gains.end(), [](double gain) { return std::abs(gain) < 0.05; });
+    const QList<double> current = gains();
+    return std::all_of(current.begin(), current.end(), [](double gain) { return std::abs(gain) < 0.05; });
 }
 
 bool AudioShaping::isNeutral() const
 {
-    return isFlat() && std::abs(m_preampGain) < 0.01 && std::abs(m_tempo - 1) < 0.001 && std::abs(m_pitch) < 0.001
+    return isFlat() && std::abs(m_preampGain) < 0.01 && std::abs(tempo() - 1) < 0.001 && std::abs(m_pitch) < 0.001
         && std::abs(m_balance) < 0.001 && !m_mono && !m_swapChannels && m_crossfeed == 0
         && (m_parametric.filters.isEmpty() || !m_parametricEnabled);
 }
@@ -339,6 +340,15 @@ void AudioShaping::clearParametricEq()
 
 void AudioShaping::setGains(const QList<double> &gains)
 {
+    if (m_layerGains) {
+        if (gains == *m_layerGains) return;
+        m_layerGains = gains;
+        applyEqualizer();
+        emit gainsChanged();
+        emit neutralChanged();
+        emit layerEdited();
+        return;
+    }
     if (gains == m_gains) {
         return;
     }
@@ -354,7 +364,7 @@ void AudioShaping::setGain(int band, double gain)
     if (band < 0 || band >= m_gains.size() || !std::isfinite(gain)) {
         return;
     }
-    QList<double> gains = m_gains;
+    QList<double> gains = this->gains();
     gains[band] = std::clamp(gain, -kMaximumGain, kMaximumGain);
     setGains(gains);
 }
@@ -374,7 +384,8 @@ void AudioShaping::setPreampGain(double gain)
 
 void AudioShaping::setEqualizerEnabled(bool enabled)
 {
-    if (m_equalizerEnabled == enabled) {
+    // a profile's curve is on while its collection plays
+    if (m_layerGains || m_equalizerEnabled == enabled) {
         return;
     }
     m_equalizerEnabled = enabled;
@@ -385,7 +396,16 @@ void AudioShaping::setEqualizerEnabled(bool enabled)
 
 void AudioShaping::setTempo(double tempo)
 {
-    tempo = bounded(tempo, kMinimumTempo, kMaximumTempo, m_tempo);
+    tempo = bounded(tempo, kMinimumTempo, kMaximumTempo, this->tempo());
+    if (m_layerTempo) {
+        if (tempo == *m_layerTempo) return;
+        m_layerTempo = tempo;
+        applyShaping();
+        emit shapingChanged();
+        emit neutralChanged();
+        emit layerEdited();
+        return;
+    }
     if (tempo == m_tempo) {
         return;
     }
@@ -430,6 +450,14 @@ void AudioShaping::applyPreset(const QString &name)
     }
 }
 
+QList<qreal> AudioShaping::presetGains(const QString &name) const
+{
+    for (const EqualizerPreset &preset : allPresets()) {
+        if (preset.name == name) return preset.gains;
+    }
+    return {};
+}
+
 void AudioShaping::savePreset(const QString &rawName)
 {
     const QString name = rawName.trimmed();
@@ -437,7 +465,7 @@ void AudioShaping::savePreset(const QString &rawName)
         return;
     }
     m_savedPresets.removeIf([&](const EqualizerPreset &preset) { return preset.name.compare(name, Qt::CaseInsensitive) == 0; });
-    m_savedPresets.append({name, m_gains});
+    m_savedPresets.append({name, gains()});
     QCollator collator;
     std::sort(m_savedPresets.begin(), m_savedPresets.end(),
               [&](const EqualizerPreset &a, const EqualizerPreset &b) { return collator.compare(a.name, b.name) < 0; });
@@ -481,6 +509,36 @@ void AudioShaping::reset()
     setPitch(0);
 }
 
+void AudioShaping::setLayer(std::optional<double> tempo, std::optional<QList<double>> gains)
+{
+    if (tempo) {
+        tempo = bounded(*tempo, kMinimumTempo, kMaximumTempo, 1.0);
+    }
+    if (gains) {
+        // a curve kept for other bands is bent to these, flat where it ends
+        gains->resize(m_frequencies.size(), 0.0);
+        for (double &gain : *gains) {
+            gain = bounded(gain, -kMaximumGain, kMaximumGain, 0.0);
+        }
+    }
+    if (tempo == m_layerTempo && gains == m_layerGains) return;
+    const bool tempoMoved = this->tempo() != tempo.value_or(m_tempo);
+    const bool gainsMoved = this->gains() != (gains ? *gains : m_gains) || m_layerGains.has_value() != gains.has_value();
+    m_layerTempo = tempo;
+    m_layerGains = std::move(gains);
+    if (tempoMoved) {
+        applyShaping();
+        emit shapingChanged();
+    }
+    if (gainsMoved) {
+        applyEqualizer();
+        emit gainsChanged();
+        emit equalizerEnabledChanged();
+    }
+    emit layerChanged();
+    emit neutralChanged();
+}
+
 void AudioShaping::apply()
 {
     applyPreamp();
@@ -520,8 +578,8 @@ void AudioShaping::applyEqualizer()
     // bypassed rather than zeroed: the faders keep their positions, and the
     // core is told there is nothing to do.
     QList<float> gains;
-    for (double gain : m_gains) {
-        gains.append(m_equalizerEnabled ? float(gain) : 0.0f);
+    for (double gain : this->gains()) {
+        gains.append(isEqualizerEnabled() ? float(gain) : 0.0f);
     }
     try {
         m_core->setEqualizer(gains);
@@ -533,7 +591,7 @@ void AudioShaping::applyShaping()
 {
     // pitch is not an independent control while speed is carrying it.
     try {
-        m_core->setPlaybackShaping(float(m_tempo), m_preservesPitch ? float(m_pitch) : 0.0f, m_preservesPitch);
+        m_core->setPlaybackShaping(float(tempo()), m_preservesPitch ? float(m_pitch) : 0.0f, m_preservesPitch);
     } catch (const SpotifyError &) {
     }
 }

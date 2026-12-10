@@ -129,6 +129,60 @@ Item {
         width: Math.min(parent.width, 460)
         spacing: 14
 
+        // the playing album's or playlist's own way of playing
+        Card {
+            objectName: "soundProfileCard"
+            visible: Profiles.active
+            Item {
+                width: parent.width
+                height: Math.max(profileText.implicitHeight, profileEdit.implicitHeight)
+                Column {
+                    id: profileText
+                    anchors.left: parent.left
+                    anchors.right: profileEdit.left
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 2
+                    StyledText {
+                        width: parent.width
+                        text: qsTr("Profile of “%1”").arg(Profiles.activeName)
+                        elide: Text.ElideRight
+                        font.pixelSize: Appearance.fontSize.small
+                        font.weight: Font.DemiBold
+                        color: "white"
+                    }
+                    StyledText {
+                        width: parent.width
+                        visible: Sound.tempoFromProfile || Sound.equalizerFromProfile
+                        text: qsTr("Speed and equalizer changes are kept in the profile.")
+                        wrapMode: Text.Wrap
+                        font.pixelSize: Appearance.fontSize.smaller
+                        color: root.secondaryText
+                    }
+                }
+                RippleButton {
+                    id: profileEdit
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    scheme: root.scheme
+                    implicitHeight: 30
+                    leftPadding: 14
+                    rightPadding: 14
+                    buttonRadius: height / 2
+                    colBackground: Qt.rgba(1, 1, 1, 0.12)
+                    colBackgroundHover: Qt.rgba(1, 1, 1, 0.18)
+                    contentItem: StyledText {
+                        text: qsTr("Edit")
+                        verticalAlignment: Text.AlignVCenter
+                        font.pixelSize: Appearance.fontSize.smaller
+                        font.weight: Font.DemiBold
+                        color: "white"
+                    }
+                    onClicked: UiState.playbackProfileRequested(Player.playingCollection, Player.playingCollectionName)
+                }
+            }
+        }
+
         // the format the service actually delivers for this song
         Card {
             visible: Player.streamFormat.length > 0 || Player.reconnecting
@@ -195,7 +249,9 @@ Item {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     scheme: root.scheme
-                    checked: Settings.crossfadeEnabled
+                    checked: Profiles.crossfadeFromProfile ? Profiles.crossfades : Settings.crossfadeEnabled
+                    enabled: !Profiles.crossfadeFromProfile
+                    opacity: enabled ? 1 : 0.5
                     onToggled: Settings.crossfadeEnabled = checked
                 }
             }
@@ -258,6 +314,43 @@ Item {
                     checked: Settings.normalizeVolume
                     onToggled: Settings.normalizeVolume = checked
                 }
+            }
+        }
+
+        Card {
+            objectName: "soundSkipSilenceCard"
+            Item {
+                width: parent.width
+                height: 32
+                StyledText {
+                    anchors.left: parent.left
+                    anchors.right: skipSilenceSwitch.left
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("Skip silence")
+                    elide: Text.ElideRight
+                    font.pixelSize: Appearance.fontSize.small
+                    font.weight: Font.DemiBold
+                    color: "white"
+                }
+                StyledSwitch {
+                    id: skipSilenceSwitch
+                    objectName: "soundSkipSilence"
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    scheme: root.scheme
+                    checked: Profiles.skipsSilence
+                    enabled: !Profiles.skipSilenceFromProfile
+                    opacity: enabled ? 1 : 0.5
+                    onToggled: Settings.skipSilence = checked
+                }
+            }
+            StyledText {
+                width: parent.width
+                text: qsTr("Silences over two seconds, before, inside and after a song, are cut to half a second at either side.")
+                wrapMode: Text.Wrap
+                font.pixelSize: Appearance.fontSize.smaller
+                color: root.secondaryText
             }
         }
 

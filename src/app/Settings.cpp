@@ -159,6 +159,7 @@ void Settings::load()
         m_songCacheMegabytes = cache == 500 || cache == 2000 ? cache : 1000;
     }
     m_normalizeVolume = stored<bool>(m_store, "normalizeVolume", m_normalizeVolume);
+    m_skipSilence = stored<bool>(m_store, "skipSilence", m_skipSilence);
     m_externalLyricsEnabled = stored<bool>(m_store, "externalLyricsEnabled", m_externalLyricsEnabled);
     m_smoothLyrics = stored<bool>(m_store, "smoothLyrics", m_smoothLyrics);
     m_externalLyricsSecondary = stored<bool>(m_store, "externalLyricsSecondary", m_externalLyricsSecondary);
@@ -387,6 +388,16 @@ void Settings::setNormalizeVolume(bool value)
     m_normalizeVolume = value;
     m_store.setValue(QStringLiteral("normalizeVolume"), value);
     emit normalizeVolumeChanged();
+}
+
+void Settings::setSkipSilence(bool value)
+{
+    if (m_skipSilence == value) {
+        return;
+    }
+    m_skipSilence = value;
+    m_store.setValue(QStringLiteral("skipSilence"), value);
+    emit skipSilenceChanged();
 }
 
 void Settings::setExternalLyricsEnabled(bool value)

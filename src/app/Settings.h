@@ -51,6 +51,7 @@ class Settings : public QObject {
     Q_PROPERTY(double visualizerSensitivity READ visualizerSensitivity WRITE setVisualizerSensitivity NOTIFY visualizerSensitivityChanged FINAL)
     Q_PROPERTY(int streamingQuality READ streamingQuality WRITE setStreamingQuality NOTIFY streamingQualityChanged FINAL)
     Q_PROPERTY(bool normalizeVolume READ normalizeVolume WRITE setNormalizeVolume NOTIFY normalizeVolumeChanged FINAL)
+    Q_PROPERTY(bool skipSilence READ skipSilence WRITE setSkipSilence NOTIFY skipSilenceChanged FINAL)
     Q_PROPERTY(bool externalLyricsEnabled READ externalLyricsEnabled WRITE setExternalLyricsEnabled NOTIFY externalLyricsEnabledChanged FINAL)
     Q_PROPERTY(bool smoothLyrics READ smoothLyrics WRITE setSmoothLyrics NOTIFY smoothLyricsChanged FINAL)
     /// compatibility toggle for legacy callers/tests
@@ -177,6 +178,8 @@ public:
     void setStreamingQuality(int value);
     bool normalizeVolume() const { return m_normalizeVolume; }
     void setNormalizeVolume(bool value);
+    bool skipSilence() const { return m_skipSilence; }
+    void setSkipSilence(bool value);
     bool externalLyricsEnabled() const { return m_externalLyricsEnabled; }
     void setExternalLyricsEnabled(bool value);
     bool smoothLyrics() const { return m_smoothLyrics; }
@@ -310,6 +313,7 @@ signals:
     void visualizerSensitivityChanged();
     void streamingQualityChanged();
     void normalizeVolumeChanged();
+    void skipSilenceChanged();
     void externalLyricsEnabledChanged();
     void smoothLyricsChanged();
     void externalLyricsSecondaryChanged();
@@ -372,6 +376,7 @@ private:
     double m_visualizerSensitivity = 1.0;
     int m_streamingQuality = 160;
     bool m_normalizeVolume = false;
+    bool m_skipSilence = false;
     bool m_externalLyricsEnabled = false;
     bool m_smoothLyrics = true;
     bool m_externalLyricsSecondary = true;

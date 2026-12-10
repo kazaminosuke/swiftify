@@ -115,6 +115,9 @@ void swiftify_core_artist_top_tracks_json(const SwiftifyCore *core, uint64_t req
 /* plays a music file of the person's own from anywhere on disk: mp3, flac,
  * ogg vorbis, wav, aiff, or aac or apple lossless in an m4a. */
 void swiftify_core_play_file(const SwiftifyCore *core, uint64_t request_id, const char *path);
+/* shortens silences over two seconds to half a second at either side, in
+ * files and YouTube Music songs. null on success, else an error to free. */
+char *swiftify_core_set_skip_silence(const SwiftifyCore *core, bool enabled);
 /* balance -1..1, mono, swapped sides, crossfeed 0 off, 1 default, 2 Chu Moy,
  * 3 Jan Meier (libbs2b levels). null on success, else an error to free. */
 char *swiftify_core_set_channel_mix(const SwiftifyCore *core, float balance, bool mono, bool swap,

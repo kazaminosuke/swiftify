@@ -925,5 +925,18 @@
   "The file is too large for an equalizer profile.": "Файл слишком велик для профиля эквалайзера.",
   "The profile has more than %1 filters.": "В профиле больше %1 фильтров.",
   "None of the profile's filters can be used.": "Ни один фильтр профиля нельзя использовать.",
-  "This is not a parametric equalizer profile.": "Это не профиль параметрического эквалайзера."
+  "This is not a parametric equalizer profile.": "Это не профиль параметрического эквалайзера.",
+  "Skip silence": "Пропускать тишину",
+  "Silences over two seconds, before, inside and after a song, are cut to half a second at either side.": "Тишина длиннее двух секунд до, внутри и после трека сокращается до полусекунды с каждой стороны.",
+  "Silences over two seconds, before, inside and after a song, are cut to half a second at either side. Albums and playlists can choose otherwise in their playback profile.": "Тишина длиннее двух секунд до, внутри и после трека сокращается до полусекунды с каждой стороны. Альбомы и плейлисты могут выбрать иначе в своём профиле воспроизведения.",
+  "Playback Profile": "Профиль воспроизведения",
+  "How “%1” plays. What is left to the settings follows them.": "Как воспроизводится «%1». Всё, что оставлено настройкам, следует им.",
+  "Speed": "Скорость",
+  "Its own": "Своё",
+  "On": "Вкл.",
+  "Current curve": "Текущая кривая",
+  "While it plays, the equalizer in the sound panel changes this curve.": "Во время воспроизведения эквалайзер на звуковой панели меняет эту кривую.",
+  "Remove Profile": "Удалить профиль",
+  "Profile of “%1”": "Профиль «%1»",
+  "Speed and equalizer changes are kept in the profile.": "Изменения скорости и эквалайзера сохраняются в профиле."
 }

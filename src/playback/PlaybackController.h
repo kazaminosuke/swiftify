@@ -119,6 +119,10 @@ class PlaybackController : public QObject {
     Q_PROPERTY(int loopEndMs READ loopEndMs NOTIFY loopChanged FINAL)
     /// both marks are set and playback returns to the first at the second
     Q_PROPERTY(bool loopActive READ isLoopActive NOTIFY loopChanged FINAL)
+    /// the album or playlist the queue was started from ("album:<id>",
+    /// "playlist:<id>"), and its name: empty for a song played on its own
+    Q_PROPERTY(QString playingCollection READ playingCollection NOTIFY playingCollectionChanged FINAL)
+    Q_PROPERTY(QString playingCollectionName READ playingCollectionName NOTIFY playingCollectionChanged FINAL)
 
     /// the core is analysing audio for the visualizers
     Q_PROPERTY(bool analysisActive READ isAnalysisActive NOTIFY analysisActiveChanged FINAL)
@@ -220,6 +224,13 @@ public:
     /// plays the list from its first song with shuffle off
     Q_INVOKABLE void playInOrder(swiftify::SongListModel *model);
     Q_INVOKABLE void playSong(const swiftify::Song &song);
+    QString playingCollection() const { return m_playingCollection; }
+    QString playingCollectionName() const { return m_playingCollectionName; }
+    /// a playback profile's crossfade: -1 follows the settings, 0 is off,
+    /// more is its length in seconds
+    void setCrossfadeOverride(int seconds);
+    bool crossfadeEnabled() const;
+    int crossfadeSeconds() const;
     /// debugging: plays a song whose load never finishes, so the loading
     /// animation of every visualizer can be watched for as long as wanted.
     /// it waits as a real load does, until paused, skipped or replaced
@@ -301,6 +312,7 @@ public:
 
 signals:
     void streamFormatChanged();
+    void playingCollectionChanged();
     void currentSongChanged();
     void currentArtworkChanged();
     void youtubeHistoryRecorded(const swiftify::Song &song);
@@ -333,6 +345,7 @@ signals:
 private:
     qsizetype upcomingQueueIndex(const Song &song) const;
     void beginPlayback(const Song &song, const QList<Song> &queue, bool fromSearch);
+    void setPlayingCollection(const SongListModel *model);
     void startPlayback(const Song &song, bool recordHistory = true, bool fromSearch = false,
                        quint32 crossfadeDurationMs = 0, quint32 initialPositionMs = 0);
     QCoro::Task<> runStartPlayback(Song song, CancelToken token, bool fromSearch, bool steppingBack,
@@ -458,6 +471,9 @@ private:
     bool m_localClock = false;
     quint64 m_crossfadeSerial = 0;
     bool m_crossfadeStarted = false;
+    QString m_playingCollection;
+    QString m_playingCollectionName;
+    int m_crossfadeOverride = -1;
     quint32 m_crossfadeMs = 0;
     QDeadlineTimer m_crossfadeDeadline;
     void setStreamFormat(const QString &format);
