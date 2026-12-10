@@ -24,6 +24,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonArray>
+#include <QJsonObject>
 #include <QLocale>
 
 #include <algorithm>
@@ -87,12 +88,16 @@ void Translations::loadCatalog(const QString &resource, Catalog &catalog)
 {
     QFile file(resource);
     if (file.open(QIODevice::ReadOnly)) {
-        catalog.entries = QJsonDocument::fromJson(file.readAll()).object();
+        const QJsonObject entries = QJsonDocument::fromJson(file.readAll()).object();
+        catalog.entries.reserve(entries.size());
+        for (auto it = entries.begin(); it != entries.end(); ++it) {
+            catalog.entries.insert(it.key(), it.value());
+        }
     }
     // Status/error strings can already contain paths, codes or other details
     // when QML receives them. Match catalog templates without translating metadata.
     const QRegularExpression placeholder(QStringLiteral("%([1-9]\\d*)"));
-    for (auto it = catalog.entries.begin(); it != catalog.entries.end(); ++it) {
+    for (auto it = catalog.entries.cbegin(); it != catalog.entries.cend(); ++it) {
         if (!it.value().isString() || !it.key().contains(placeholder)) continue;
         QString pattern = QStringLiteral("\\A");
         qsizetype position = 0;
@@ -110,7 +115,9 @@ void Translations::loadCatalog(const QString &resource, Catalog &catalog)
                                  arguments, it.value().toString()});
     }
     std::sort(catalog.patterns.begin(), catalog.patterns.end(), [](const auto &a, const auto &b) {
-        return a.expression.pattern().size() > b.expression.pattern().size();
+        const QString left = a.expression.pattern();
+        const QString right = b.expression.pattern();
+        return left.size() != right.size() ? left.size() > right.size() : left < right;
     });
 }
 

@@ -18,7 +18,8 @@
 
 #pragma once
 
-#include <QJsonObject>
+#include <QHash>
+#include <QJsonValue>
 #include <QList>
 #include <QLocale>
 #include <QRegularExpression>
@@ -66,7 +67,9 @@ private:
         QString translation;
     };
     struct Catalog {
-        QJsonObject entries;
+        // not the QJsonObject it is read from: that looks its keys up in an
+        // order the Latin-1 and the UTF-16 ones do not agree on, and misses some
+        QHash<QString, QJsonValue> entries;
         QList<MessagePattern> patterns;
     };
     static void loadCatalog(const QString &resource, Catalog &catalog);

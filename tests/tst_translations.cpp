@@ -24,6 +24,7 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QScopeGuard>
@@ -53,6 +54,30 @@ private slots:
                 for (const auto &value : it.value().toArray()) QVERIFY(!value.toString().isEmpty());
             } else {
                 QVERIFY2(!it.value().toString().isEmpty(), qPrintable(it.key()));
+            }
+        }
+    }
+
+    /// what a catalog has, the app says: some of its entries were in it and
+    /// still shown in english
+    void everyEntryIsFound()
+    {
+        QTemporaryDir directory;
+        Settings settings(directory.filePath(QStringLiteral("settings.ini")));
+        Translations translations(&settings);
+        for (const QString &language : {QStringLiteral("ja"), QStringLiteral("de"), QStringLiteral("ru")}) {
+            if (!Translations::isLanguageEnabled(language)) {
+                continue;
+            }
+            settings.setLanguage(language);
+            QFile file(QStringLiteral(":/translations/%1.json").arg(language));
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            const QJsonObject catalog = QJsonDocument::fromJson(file.readAll()).object();
+            QVERIFY(!catalog.isEmpty());
+            for (auto it = catalog.begin(); it != catalog.end(); ++it) {
+                if (it.value().isString()) {
+                    QCOMPARE(QCoreApplication::translate("QML", it.key().toUtf8().constData()), it.value().toString());
+                }
             }
         }
     }
