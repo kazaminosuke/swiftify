@@ -34,6 +34,7 @@ Swiftify 本体のライセンスは GPL-3.0-or-later。再利用の方針は [A
 | AutoEq・Equalizer APO のパラメトリック EQ の読み込み（フィルター式は RBJ Audio EQ Cookbook） | 2026-12-10 | MusicBeatSP の AutoEQ と `EelEqParser`、AutoEq の ParametricEQ.txt 形式 |
 | アルバム・プレイリスト別の再生プロファイル（速度・EQ・クロスフェード・無音スキップ） | 2026-12-10 | MusicBeatSP の `PlaylistPlaybackProfile`（0e17fe79、83f5549） |
 | 無音スキップ（長い無音を両端だけ残して縮め、時計は省いた分だけ進める） | 2026-12-10 | MusicBeatSP が使う Media3 の `SilenceSkippingAudioProcessor`。閾値と保持時間の考え方のみで、コードは Swiftify 独自 |
+| アーティストページの署名・ロゴと外部メタデータ（Wikidata・Wikipedia・Commons） | 2026-12-10 | MusicBeatSP v3.4.3 の `ArtistSignatures.kt`・`AppleArtistLogo.kt`・`AppleArtistArt.kt`（表示の発想のみ。データ源とコードは独自） |
 
 ## 参照プロジェクトのライセンス
 
@@ -54,3 +55,12 @@ Swiftify 本体のライセンスは GPL-3.0-or-later。再利用の方針は [A
 | ライセンスなし | beautiful-lyrics、faraday、ytdlp-jsc | 権利者の許諾がないため、コードは使わない |
 
 モデルやデータはコードと別に扱う。例えば MusicBeatSP の強制アライメント用 ONNX モデルは CC BY-NC 4.0 のため同梱しない。
+
+## 外部データの利用条件
+
+| データ | 使う機能 | 条件と対応 |
+| --- | --- | --- |
+| Wikidata の項目（説明、日付、出身地、ジャンル、リンク、ファイル名） | アーティスト情報（D15） | CC0。表示義務はないが、出典として Wikidata へのリンクを置く |
+| Wikipedia の要約（REST API `page/summary`） | アーティスト情報 | CC BY-SA 4.0。要約の下に「Wikipedia より、CC BY-SA 4.0」と記事へのリンクを表示する。改変せず、長さだけ制限する |
+| Wikimedia Commons の署名・ロゴ・写真 | アーティスト情報 | ファイルごとのライセンス。Commons の `extmetadata` から作者とライセンス名を取り、画像の下に表示し、ファイルページへのリンクを付ける。Commons にない（フェアユースの）ロゴは表示しない |
+| Wikimedia の API 全般 | アーティスト情報 | キー不要。User-Agent ポリシーに従い `Swiftify/<版> (https://github.com/swiftify-org/swiftify) Qt` を送る。1人のアーティストにつき最大6件、結果を30日間保存して再取得を抑える。設定がオフの間は一切送らない |

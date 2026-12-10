@@ -89,6 +89,20 @@ Linux、Windows、macOS、Android の OSS 音楽プレイヤーから、独自�
 | 10 | 波形シークバー、デスクトップ歌詞、ふりがな・ローマ字 | 複数 | 中・大 | 調査と設計の記録を先に残す。ローマ字は上流 PR #172 を確認する |
 | 11 | SponsorBlock の音楽外区間の省略 | SimpMusic | 低〜中・中 | 外部送信を伴うため任意設定。送る情報を最小にする |
 
+## 2026-12-10 の実装状況
+
+上の表の1、2、5、8は2026-12-10に実装した。
+
+| 候補 | 実装 | 判断 |
+| --- | --- | --- |
+| 1 アーティスト署名・ロゴ | Wikidata の署名（P109）とロゴ（P154）を Wikimedia Commons から表示し、Wikipedia の要約、結成・生年、出身、ジャンル、公式サイト、MusicBrainz へのリンクを加えた（`src/library/ArtistInfo.*`） | MusicBeatSP の3ファイルを確認した。`ArtistSignatures.kt` は利用者が設定する第三者 API（既定のサーバーなし）、`AppleArtistLogo.kt` は第三者サービス経由で取得した Apple の Web トークンで `amp-api.music.apple.com` を呼ぶ（他人の開発者トークンの流用で、編集ロゴの権利も不明）、`AppleArtistArt.kt` は iTunes Search API と `music.apple.com` の HTML 内 JSON を使う。いずれも採らず、キー不要で利用条件の明確な Wikimedia を使った。既定でオフ、初回に送る情報を説明して同意を求める。YouTube チャンネル ID（P2397）で照合し、ない場合は MusicBrainz か Discogs の ID を持つ項目の中で名前が一致する一つ（同名が複数なら Wikipedia の記事数で3倍以上離れた一つ）だけを採る。結果は30日（見つからなければ7日）保存。画像は Commons の作者とライセンスを表示し、要約には CC BY-SA 4.0 の出典を付ける |
+| 2 プレイリスト単位の設定 | アルバム・プレイリスト別の速度、EQ カーブ、クロスフェード、無音スキップ | `PlaylistPlaybackProfile`（`0e17fe79`、`83f5549`）の項目のうち、Swiftify の音声経路で意味のあるものを採った。アートワーク表示の切替は対象外 |
+| 5 チャンネル操作・クロスフィード | バランス、モノラル、左右入替、libbs2b のクロスフィード（MIT、移植） | 上記のとおり |
+| 8 クロスフェード | ローカル曲と YouTube Music | 上記のとおり |
+| 無音スキップ | 2秒を超える無音を両端0.5秒ずつに縮め、時計は省いた分だけ進める | MusicBeatSP が使う Media3 `SilenceSkippingAudioProcessor` の考え方。歌詞と再生位置を録音の時刻に保つため、時計の扱いは独自 |
+
+実通信の確認（2026-12-10、CachyOS、`SWIFTIFY_LIVE_WIKIMEDIA=1 tst_artistinfo`）：YOASOBI をチャンネル ID から Q95688943 に特定するまで約3.3秒、Michael Jackson を名前から Q2831 に特定し署名（Commons、パブリックドメイン）を得るまで約3.5秒、2回目はディスクから0 ms。Commons のサムネイルは現在 `thumb.wikimedia.org` から配信され、URL に `utm_` の追跡パラメーターが付くため、取り除いてから使う。
+
 ## MusicBeatSP の次回の調査方針
 
 - 最新のリリース履歴（タグとコミット）と実装コードを照合する。リリースノートの記述だけで判断しない。

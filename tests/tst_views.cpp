@@ -4069,6 +4069,51 @@ private slots:
         QVERIFY(!skip->isEnabled());
     }
 
+    // the artist page offers Wikipedia's About section once, and shows what
+    // was found with its credits
+    void theArtistPageOffersAndShowsItsAboutSection()
+    {
+        Rig rig;
+        Artist artist;
+        artist.id = QStringLiteral("UCvpredjG93ifbCP1Y77JyFA");
+        artist.name = QStringLiteral("YOASOBI");
+        ArtistFacts facts;
+        facts.item = QStringLiteral("Q95688943");
+        facts.description = QStringLiteral("Japanese music duo");
+        facts.summary = QStringLiteral("YOASOBI is a Japanese music duo formed in 2019, made up of the composer Ayase and the singer ikura. ")
+                            .repeated(6);
+        facts.article = QUrl(QStringLiteral("https://ja.wikipedia.org/wiki/YOASOBI"));
+        facts.born = QStringLiteral("2019");
+        facts.group = true;
+        facts.origin = QStringLiteral("Japan");
+        facts.genres = {QStringLiteral("J-pop")};
+        rig.artistInfo.keep(artist.id, QStringLiteral("en"), facts);
+        rig.library.selectArtist(artist);
+        const auto page = rig.show(QStringLiteral("ArtistView"));
+        QVERIFY(page);
+        auto *about = page->findChild<QQuickItem *>(QStringLiteral("artistAbout"));
+        QVERIFY(about);
+        auto *offer = page->findChild<QQuickItem *>(QStringLiteral("artistInfoOffer"));
+        QVERIFY(offer);
+        QVERIFY(offer->isVisible());
+        QVERIFY(!rig.artistInfo.isFound());
+
+        rig.settings.setArtistInfoAsked(true);
+        rig.settings.setArtistInfo(true);
+        Rig::settle();
+        QVERIFY(rig.artistInfo.isFound());
+        QVERIFY(!offer->isVisible());
+        auto *summary = page->findChild<QQuickItem *>(QStringLiteral("artistSummary"));
+        QVERIFY(summary);
+        QVERIFY(summary->isVisible());
+        // five lines, and the rest behind Read More
+        QVERIFY(summary->property("truncated").toBool());
+        page->setProperty("contentY", qMax(0.0, page->property("contentHeight").toReal() - page->height()));
+        Rig::settle();
+        rig.render();
+        if (qEnvironmentVariableIsSet("SWIFTIFY_DUMP_FRAME")) rig.render().save(qEnvironmentVariable("SWIFTIFY_DUMP_FRAME"));
+    }
+
     void views_data()
     {
         QTest::addColumn<QString>("type");

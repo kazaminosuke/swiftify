@@ -238,5 +238,13 @@ Flickable {
                 onClicked: Library.loadAllArtistReleases()
             }
         }
+
+        // Wikipedia, Wikidata and Commons, once the user has asked for them
+        ArtistAbout {
+            objectName: "artistAbout"
+            width: root.width
+            artist: root.artist
+            margin: root.margin
+        }
     }
 }

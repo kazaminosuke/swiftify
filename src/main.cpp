@@ -27,6 +27,7 @@
 #include "artwork/ArtworkCache.h"
 #include "audio/AudioShaping.h"
 #include "playback/PlaybackProfiles.h"
+#include "library/ArtistInfo.h"
 #include "core/RustCore.h"
 #include "library/LibraryStore.h"
 #include "library/LocalLibrary.h"
@@ -381,6 +382,13 @@ int main(int argc, char *argv[])
     // a playlist's or album's own speed, curve, crossfade and silence
     // skipping, and the skipping the settings choose otherwise
     PlaybackProfiles profiles(&settings, &sound, &player, &core);
+    // the artist page's About section, from Wikimedia when it is turned on
+    ArtistInfo artistInfo(&settings, &network, paths::cacheDirectory() + QStringLiteral("/artist-info"));
+    artistInfo.setLanguage(translations.effectiveLanguage());
+    QObject::connect(&translations, &Translations::languageChanged, &artistInfo, [&] {
+        artistInfo.setLanguage(translations.effectiveLanguage());
+        artistInfo.refresh();
+    });
     LocalLibrary localFiles(&settings);
     library.attachLocalFiles(&localFiles);
     if (youtubeMusic) library.showHome();

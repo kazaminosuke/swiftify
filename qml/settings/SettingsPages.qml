@@ -630,6 +630,39 @@ Item {
                     text: qsTr("Searches you confirm with Enter, or play a result from, are kept on this computer only. Turning this off forgets them.")
                 }
             }
+
+            ContentSection {
+                title: qsTr("Artist Information")
+                symbol: "person_book"
+
+                ConfigSwitch {
+                    objectName: "artistInfoSwitch"
+                    text: qsTr("Biography, logo and signature from Wikipedia")
+                    checked: Settings.artistInfo
+                    onToggledTo: (checked) => {
+                        Settings.artistInfoAsked = true
+                        Settings.artistInfo = checked
+                    }
+                }
+                NoteText {
+                    text: qsTr("The artist's name and YouTube channel are sent to Wikidata, Wikipedia and Wikimedia Commons. What they return is kept on this computer for up to 30 days.")
+                }
+                Item {
+                    width: parent.width
+                    height: 44
+                    TextButton {
+                        x: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        variant: TextButton.Text
+                        symbol: "delete_sweep"
+                        text: qsTr("Forget artist information")
+                        onClicked: {
+                            ArtistInfo.clearCache()
+                            UiState.toastRequested(qsTr("Artist information forgotten"))
+                        }
+                    }
+                }
+            }
         }
 
         Page {

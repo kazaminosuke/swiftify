@@ -26,6 +26,7 @@
 #include "artwork/ArtworkCache.h"
 #include "audio/AudioShaping.h"
 #include "playback/PlaybackProfiles.h"
+#include "library/ArtistInfo.h"
 #include "library/LibraryStore.h"
 #include "library/LocalLibrary.h"
 #include "playback/PlaybackController.h"
@@ -70,6 +71,8 @@ struct ViewRig {
     LibraryStore library;
     AudioShaping sound {&core, &settings, &session};
     PlaybackProfiles profiles {&settings, &sound, &player, &core};
+    // nothing is asked of Wikimedia: the setting starts off
+    ArtistInfo artistInfo {&settings, &network, directory.filePath(QStringLiteral("artist-info"))};
     LocalLibrary localFiles {&settings, nullptr, directory.path()};
     AppController app {nullptr};
     ArtworkCache artwork {&network};

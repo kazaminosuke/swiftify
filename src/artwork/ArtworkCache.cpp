@@ -38,6 +38,7 @@
 #include <QtConcurrent>
 
 #include <algorithm>
+#include <atomic>
 #include <utility>
 
 namespace swiftify {
@@ -115,11 +116,26 @@ int ArtworkCache::bucket(int pixels)
     return (std::clamp(pixels, 1, 2048) + 31) / 32 * 32;
 }
 
+namespace {
+std::atomic_bool s_wikimedia {false};
+}
+
+void ArtworkCache::allowWikimedia(bool allowed)
+{
+    s_wikimedia = allowed;
+}
+
+bool ArtworkCache::isWikimediaHost(const QString &host)
+{
+    return host == QLatin1StringView("upload.wikimedia.org") || host == QLatin1StringView("thumb.wikimedia.org");
+}
+
 bool ArtworkCache::allowsRemote(const QUrl &url, Remote remote)
 {
     if (!url.isValid() || url.scheme() != QLatin1StringView("https") || !url.userInfo().isEmpty()
         || url.port(443) != 443 || url.hasFragment() || url.toEncoded().size() > 4096) return false;
     const QString host = url.host();
+    if (s_wikimedia && isWikimediaHost(host)) return true;
     switch (remote) {
     case Remote::YouTube:
         return host == QLatin1StringView("ytimg.com") || host.endsWith(QLatin1StringView(".ytimg.com"))

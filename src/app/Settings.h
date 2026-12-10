@@ -52,6 +52,8 @@ class Settings : public QObject {
     Q_PROPERTY(int streamingQuality READ streamingQuality WRITE setStreamingQuality NOTIFY streamingQualityChanged FINAL)
     Q_PROPERTY(bool normalizeVolume READ normalizeVolume WRITE setNormalizeVolume NOTIFY normalizeVolumeChanged FINAL)
     Q_PROPERTY(bool skipSilence READ skipSilence WRITE setSkipSilence NOTIFY skipSilenceChanged FINAL)
+    Q_PROPERTY(bool artistInfo READ artistInfo WRITE setArtistInfo NOTIFY artistInfoChanged FINAL)
+    Q_PROPERTY(bool artistInfoAsked READ artistInfoAsked WRITE setArtistInfoAsked NOTIFY artistInfoAskedChanged FINAL)
     Q_PROPERTY(bool externalLyricsEnabled READ externalLyricsEnabled WRITE setExternalLyricsEnabled NOTIFY externalLyricsEnabledChanged FINAL)
     Q_PROPERTY(bool smoothLyrics READ smoothLyrics WRITE setSmoothLyrics NOTIFY smoothLyricsChanged FINAL)
     /// compatibility toggle for legacy callers/tests
@@ -180,6 +182,10 @@ public:
     void setNormalizeVolume(bool value);
     bool skipSilence() const { return m_skipSilence; }
     void setSkipSilence(bool value);
+    bool artistInfo() const { return m_artistInfo; }
+    void setArtistInfo(bool value);
+    bool artistInfoAsked() const { return m_artistInfoAsked; }
+    void setArtistInfoAsked(bool value);
     bool externalLyricsEnabled() const { return m_externalLyricsEnabled; }
     void setExternalLyricsEnabled(bool value);
     bool smoothLyrics() const { return m_smoothLyrics; }
@@ -314,6 +320,8 @@ signals:
     void streamingQualityChanged();
     void normalizeVolumeChanged();
     void skipSilenceChanged();
+    void artistInfoChanged();
+    void artistInfoAskedChanged();
     void externalLyricsEnabledChanged();
     void smoothLyricsChanged();
     void externalLyricsSecondaryChanged();
@@ -377,6 +385,8 @@ private:
     int m_streamingQuality = 160;
     bool m_normalizeVolume = false;
     bool m_skipSilence = false;
+    bool m_artistInfo = false;
+    bool m_artistInfoAsked = false;
     bool m_externalLyricsEnabled = false;
     bool m_smoothLyrics = true;
     bool m_externalLyricsSecondary = true;
