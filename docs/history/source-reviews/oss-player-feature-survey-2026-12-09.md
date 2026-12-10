@@ -97,13 +97,13 @@ Linux、Windows、macOS、Android の OSS 音楽プレイヤーから、独自�
 
 ## ライセンスと出典
 
-今回はコードを複製せず、機能の考え方だけを参考に独自実装した。出典は各コミットのメッセージとこの記録に残した。参照先のライセンスは混在するため、将来コードを部分移植する場合は対象ファイルごとに確認し、AGENTS.md に従ってクレジットを残す。
+今回はコードを複製せず、機能の考え方だけを参考に独自実装した。出典は各コミットのメッセージとこの記録に残した。
 
-| ライセンス | 対象 | Swiftify（GPL-3.0-or-later）での扱い |
-| --- | --- | --- |
-| GPL-3.0 | MusicBeatSP、Strawberry、fooyin、Tauon、Feishin、SimpMusic、OuterTune、Metrolist、RiMusic、Auxio、Gramophone、LDDC | 表示を残せば部分移植できる |
-| GPL-2.0-or-later | Quod Libet、cmus | GPL-3 として取り込める |
-| AGPL-3.0 | SPlayer、AMLL | コードを取り込むと配布条件が変わるため、設計の参考にとどめる |
-| BSD-2-Clause・zlib | Audacious、DeaDBeeF（本体） | 表示を残せば利用できる。DeaDBeeF のプラグインは個別に確認する |
-| PolyForm Strict 1.0.0 | Harmonoid | 改変と再配布を認めないため、コードは使わない |
-| 独自の EULA | Namida | コードは使わない。今回の N 曲後の停止は機能の考え方だけを参考にした |
+**2026-12-10 訂正** 当初の表は GPL-3.0-only と GPL-3.0-or-later を区別せず、AGPL-3.0 は結合できないかのように書いていた。ヘッダーとパッケージの宣言を確認し直し、正しい表を [第三者のコードとクレジット](../../third-party-code.md#参照プロジェクトのライセンス) に移した。主な訂正は次のとおり。
+
+| 当初の記述 | 訂正 |
+| --- | --- |
+| MusicBeatSP、Feishin、SimpMusic、OuterTune、Metrolist、RiMusic、LDDC は GPL-3.0 で「表示を残せば部分移植できる」 | 「or later」の表示がないため GPL-3.0-only。取り込めるが、移植部分は GPL-3.0-only と表示する。Strawberry、fooyin、Tauon、Auxio、Gramophone は GPL-3.0-or-later |
+| AGPL-3.0（SPlayer、AMLL）は「コードを取り込むと配布条件が変わるため、設計の参考にとどめる」 | GPL-3.0 第13条で結合できる。取り込んだ部分は AGPL-3.0 のまま残り、その条件も満たす必要がある。AMLL は AGPL-3.0-only |
+| 「BSD-2-Clause・zlib：Audacious、DeaDBeeF（本体）」 | Audacious は BSD-2-Clause、DeaDBeeF 本体と Plugin SDK は zlib。DeaDBeeF のプラグインは GPL-2.0・LGPL-2.1 が混在し、GPL-2.0-only のファイルは取り込めない |
+| PolyForm Strict は「改変と再配布を認めない」 | 記述は正しい。Harmonoid のコードは使わない |

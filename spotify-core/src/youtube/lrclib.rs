@@ -1,4 +1,7 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later AND GPL-3.0-only
+//
+// Swiftify's own code here is GPL-3.0-or-later. `strip_paired_chinese_translations`
+// is GPL-3.0-only: see its comment.
 //
 // External lyrics across keyless providers. The search module considers
 // recording confidence, timing granularity and user-configured priority.
@@ -660,7 +663,13 @@ fn clean_lrc_credits(lrc: &str, drop_title_header: Option<(&str, &str)>) -> Stri
 }
 
 /// Removes paired Han-only Chinese translation rows that share the exact timestamp
-/// of a Japanese kana-containing line (adapted from MusicBeatSP's NetEaseLyrics).
+/// of a Japanese kana-containing line.
+///
+/// Ported from `removePairedChineseTranslationRows` in MusicBeatSP
+/// `app/src/main/java/com/music/bitchord/data/lyrics/NetEaseLyrics.kt`
+/// (https://github.com/Kdroidwin/MusicBeatSP, 2026-12-01),
+/// Copyright (C) Kdroidwin and the MusicBeatSP contributors, GPL-3.0-only.
+/// Rewritten in Rust for Swiftify's LRC rows on 2026-12-01.
 fn strip_paired_chinese_translations(lrc: &str) -> String {
     let mut rows: Vec<(&str, Option<u64>, &str)> = Vec::new();
     let mut japanese_times = BTreeSet::new();

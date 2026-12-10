@@ -104,6 +104,7 @@ animations are fine in two cases
 
 - a new source file starts with the gpl notice every other file has, copy it from one in the same language
 - code in `third_party` and `spotify-core/vendor` keeps its own license, dont put the notice there
+- code ported or adapted from another project keeps that project's terms: name it, its url and revision, its copyright and spdx license, and that it was changed, next to the code, and list it in [docs/third-party-code.md](docs/third-party-code.md). gpl-3.0-only code stays gpl-3.0-only. [policy](AGENTS.md#oss-コードの再利用とライセンス)
 
 ### no filler
 

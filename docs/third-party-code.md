@@ -1,0 +1,50 @@
+# 第三者のコードとクレジット
+
+Swiftify 本体のライセンスは GPL-3.0-or-later。再利用の方針は [AGENTS.md の「OSS コードの再利用とライセンス」](../AGENTS.md#oss-コードの再利用とライセンス) にある。この文書には、移植・翻案したコードと、アイデアだけを参考にした機能を記録する。依存ライブラリのライセンス文は [packaging/licenses](../packaging/licenses/) にある。
+
+## 移植・翻案したコード
+
+コードに依拠した移植。元のライセンスを引き継ぎ、該当箇所に出典、著作権表示、ライセンス、改変した旨を残している。
+
+| Swiftify の箇所 | 元のコード | ライセンス | 表示 |
+| --- | --- | --- | --- |
+| `third_party/material-color-utilities` | Google Material Color Utilities | Apache-2.0 | 同梱の LICENSE |
+| `third_party/rounded-polygon-qmljs` | rounded-polygon-qmljs | Apache-2.0 | 同梱の LICENSE |
+| `spotify-core/src/youtube/catalogue.rs`（ホームの応答構造、時刻付き歌詞、プレイリスト編集） | Caya innertube-rs `8c212db`、ytmapi-rs、ytmusicapi `28e00dd` | MIT | `catalogue-NOTICES.txt` |
+| `spotify-core/src/youtube/resolver_assets/CAYA.js`、`resolver.rs` のプレーヤー判定 | Caya innertube-rs `src/utils/decipher.rs` | MIT | `resolver_assets/NOTICE.md` |
+| `resolver_assets/yt.solver.*.min.js` | yt-dlp/ejs 0.8.0（ytm-rs `90b86ac` 経由、未改変） | Unlicense（同梱の meriyah は ISC、astring は MIT） | `resolver_assets/NOTICE.md` |
+| `spotify-core/src/youtube/lrclib.rs` の `strip_paired_chinese_translations` | MusicBeatSP `NetEaseLyrics.kt` の `removePairedChineseTranslationRows`（2026-12-01） | GPL-3.0-only | 関数のコメントとファイル先頭の SPDX（`GPL-3.0-or-later AND GPL-3.0-only`） |
+
+## アイデアだけを参考にした機能
+
+実装コードは複製せず、Swiftify の構造に合わせて書いた。ライセンス上の義務はないが、出典をコミットとここに残す。
+
+| 機能 | コミット | 参考元 |
+| --- | --- | --- |
+| A-B リピート、シークバーのホバー歌詞 | `3ce1e4e` | Audacious、fooyin、MusicBeatSP、SPlayer |
+| 歌詞タイミングダイアログ、全曲共通オフセット | `aef9488` | SPlayer、MusicBeatSP |
+| 曲ごとのデスクトップ通知 | `9821f26` | Strawberry、Quod Libet、DeaDBeeF、fooyin、Feishin |
+| 長い曲の再開位置（しきい値と保持数は Swiftify 独自） | `5f41f80` | MusicBeatSP `LongTrackResumeStore` |
+| ReplayGain のモードとプリアンプ | `2b63121` | Quod Libet、Auxio、fooyin、Strawberry |
+| キューの残り時間 | `83c2ab1` | RiMusic |
+| スリープタイマーの N 曲後 | `150da6e` | Namida（EULA のため、コードは参照していない） |
+
+## 参照プロジェクトのライセンス
+
+2026-12-10 に `references/` の LICENSE と各ファイルのヘッダー、パッケージの宣言を確認した。「GPL-3.0」とだけ書かれ、ヘッダーに「or any later version」がないものは GPL-3.0-only として扱う。
+
+| ライセンス | プロジェクト | Swiftify での扱い |
+| --- | --- | --- |
+| GPL-3.0-or-later | Strawberry、fooyin、Auxio、Kreate、Tauon、amberol、Gramophone（ほとんどのファイル。一部は BSD-2-Clause） | そのまま取り込める |
+| GPL-3.0-only（版の指定は3のみ） | MusicBeatSP（USB 出力の一部は LGPL-3.0-only）、Metrolist、OuterTune、SimpMusic、RiMusic、Feishin、LDDC、InnerTubeX | 取り込めるが、移植部分は GPL-3.0-only として表示する |
+| GPL-2.0-or-later | Quod Libet、cmus、kew | GPL-3.0 を選んで取り込める |
+| LGPL-2.1・GPL-2.0（DeaDBeeF のプラグイン） | DeaDBeeF のプラグイン | ファイルごとに「or later」を確認する。GPL-2.0-only は取り込めない |
+| AGPL-3.0 | SPlayer（AGPL-3.0）、AMLL（AGPL-3.0-only）、Spotube（AGPL-3.0-or-later） | GPL-3.0 第13条で結合できる。取り込んだ部分は AGPL-3.0 のまま残り、その条件も満たす必要がある。必要性が高い場合に限り、ファイル単位で分けて取り込む |
+| zlib | DeaDBeeF 本体と Plugin SDK | 出所を偽らず、改変を明示すれば取り込める |
+| BSD-2-Clause・BSD-3-Clause | Audacious（BSD-2-Clause）、rmpc（BSD-3-Clause） | 著作権表示と許諾文を残せば取り込める |
+| MIT・Apache-2.0・MPL-2.0・Unlicense | ytmusicapi、YouTube.js、ModernTube、caya innertube-rs、youtui、pear-desktop（MIT）、Lyricify Lyrics Helper、YouLyPlus（Apache-2.0）、Symphonia（MPL-2.0）、ejs（Unlicense） | 許諾文を同梱すれば取り込める。MPL-2.0 はファイル単位で MPL を維持する |
+| PolyForm Strict 1.0.0 | Harmonoid | 改変と再配布を認めないため、コードは使わない |
+| 独自の EULA | Namida | コードは使わない |
+| ライセンスなし | beautiful-lyrics、faraday、ytdlp-jsc | 権利者の許諾がないため、コードは使わない |
+
+モデルやデータはコードと別に扱う。例えば MusicBeatSP の強制アライメント用 ONNX モデルは CC BY-NC 4.0 のため同梱しない。
