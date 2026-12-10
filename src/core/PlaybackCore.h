@@ -73,9 +73,14 @@ public:
     /// bitrate, sampleRate, channels), empty for other sources
     virtual QJsonObject youtubeStreamFormat() const { return {}; }
     virtual void preloadTrack(const QString &spotifyUri, bool preloadStandby) = 0;
+    /// starts a Spotify or YouTube Music song over the one playing, fading
+    /// one out as the other comes in over up to `durationMs`. a YouTube Music
+    /// song overlaps a file or another YouTube Music song
     virtual QCoro::Task<> crossfadeTrack(QString spotifyUri, quint32 durationMs) = 0;
     /// a music file of the person's own, from anywhere on disk
     virtual QCoro::Task<> playFile(QString path) = 0;
+    /// a music file crossfaded from the file or YouTube Music song playing
+    virtual QCoro::Task<> crossfadeFile(QString path, quint32 durationMs) = 0;
     virtual QCoro::Task<> restartAudioOutput() = 0;
     virtual QCoro::Task<QString> youtubeRequest(QString) { co_return QString{}; }
     virtual QCoro::Task<QString> youtubeRequest(QString json, CancelToken token)

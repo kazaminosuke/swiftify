@@ -137,6 +137,11 @@ public:
         co_await await(QStringLiteral("playFile"), path);
         sounding = true;
     }
+    QCoro::Task<> crossfadeFile(QString path, quint32) override
+    {
+        co_await await(QStringLiteral("crossfadeFile"), path);
+        sounding = true;
+    }
     QCoro::Task<> restartAudioOutput() override
     {
         co_await await(QStringLiteral("restartAudioOutput"), {});

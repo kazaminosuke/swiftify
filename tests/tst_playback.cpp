@@ -1084,6 +1084,50 @@ private slots:
         QCOMPARE(rig.settings.replayGainMode(), QStringLiteral("auto"));
     }
 
+    void filesAndYoutubeSongsCrossfadeIntoTheNextButNotWithinAnAlbum()
+    {
+        Rig rig;
+        rig.settings.setCrossfadeEnabled(true);
+        rig.settings.setCrossfadeDurationSeconds(1);
+        QList<Song> queue = makeQueue(2);
+        queue.append(youtubeSong(1));
+        queue.append(youtubeSong(2));
+        queue[3].albumName = queue[2].albumName = QStringLiteral("Record");
+        queue[3].artists = queue[2].artists;
+        rig.player.play(queue[0], queue);
+        rig.finishLoading();
+        rig.core.duration = 200'000;
+
+        // a file into a file, over the last second
+        rig.core.position = 198'500;
+        QTest::qWait(100);
+        QVERIFY(!rig.core.take(QStringLiteral("crossfadeFile")));
+        rig.core.position = 199'100;
+        QTRY_VERIFY_WITH_TIMEOUT(rig.core.log.contains(QStringLiteral("crossfadeFile /music/song1.flac")), 2000);
+        rig.core.take(QStringLiteral("crossfadeFile"))->succeed();
+        Rig::settle();
+        QCOMPARE(rig.player.currentSong().uri, queue[1].uri);
+        QCOMPARE(rig.player.crossfadeMs(), 1000);
+
+        // a YouTube Music song starts sooner, for its stream to open
+        rig.core.position = 0;
+        QTest::qWait(1200);
+        rig.core.position = 197'600;
+        QTRY_VERIFY_WITH_TIMEOUT(rig.core.log.contains(QStringLiteral("crossfadeTrack ") + queue[2].uri), 2000);
+        rig.core.take(QStringLiteral("crossfadeTrack"))->succeed();
+        Rig::settle();
+        QCOMPARE(rig.player.currentSong().uri, queue[2].uri);
+
+        // the next song is of the same album: it follows on its own
+        rig.core.position = 0;
+        QTest::qWait(1200);
+        rig.core.position = 199'500;
+        QTest::qWait(150);
+        QVERIFY(!rig.core.take(QStringLiteral("crossfadeTrack")));
+        rig.settings.setCrossfadeWithinAlbums(true);
+        QTRY_VERIFY_WITH_TIMEOUT(rig.core.log.contains(QStringLiteral("crossfadeTrack ") + queue[3].uri), 2000);
+    }
+
     void seekPreviewNamesTheLineSungThere()
     {
         Rig rig;

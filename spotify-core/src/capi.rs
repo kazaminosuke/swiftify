@@ -40,6 +40,7 @@ use std::{
     future::Future,
     ptr,
     sync::{Arc, Mutex, OnceLock},
+    time::Duration,
 };
 
 use tokio::{runtime::{Builder, Runtime}, sync::{oneshot, watch}};
@@ -423,7 +424,7 @@ async_call!(
 pub unsafe extern "C" fn swiftify_core_play_track(
     core: *const SwiftifyCore, request_id: u64, uri: *const c_char,
 ) {
-    unsafe { play_track(core, request_id, uri, PlayAnswer::Nothing) }
+    unsafe { play_track(core, request_id, uri, PlayAnswer::Nothing, 0) }
 }
 
 /// Plays a YouTube Music track, optionally preferring AAC at the highest offered quality.
@@ -435,7 +436,7 @@ pub unsafe extern "C" fn swiftify_core_youtube_play_track(
     core: *const SwiftifyCore, request_id: u64, uri: *const c_char, prefer_aac: bool,
 ) {
     let quality = if prefer_aac { youtube::Quality::Aac } else { youtube::Quality::Auto };
-    unsafe { play_track(core, request_id, uri, PlayAnswer::Itag(quality)) }
+    unsafe { play_track(core, request_id, uri, PlayAnswer::Itag(quality), 0) }
 }
 
 /// Plays a YouTube Music track with a format preference: 0 automatic (highest
@@ -449,7 +450,22 @@ pub unsafe extern "C" fn swiftify_core_youtube_play_track(
 pub unsafe extern "C" fn swiftify_core_youtube_play(
     core: *const SwiftifyCore, request_id: u64, uri: *const c_char, quality: u32,
 ) {
-    unsafe { play_track(core, request_id, uri, PlayAnswer::Format(youtube::Quality::from_code(quality))) }
+    unsafe { play_track(core, request_id, uri, PlayAnswer::Format(youtube::Quality::from_code(quality)), 0) }
+}
+
+/// Like `swiftify_core_youtube_play`, overlapping the song with the file or
+/// YouTube Music song playing now over up to `fade_ms`: an equal-power
+/// crossfade. Plays it plainly when nothing such is sounding.
+///
+/// # Safety
+/// `core` is null or live; `uri` is null or a valid nul-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_youtube_crossfade(
+    core: *const SwiftifyCore, request_id: u64, uri: *const c_char, quality: u32, fade_ms: u32,
+) {
+    unsafe {
+        play_track(core, request_id, uri, PlayAnswer::Format(youtube::Quality::from_code(quality)), fade_ms)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -460,7 +476,7 @@ enum PlayAnswer {
 }
 
 unsafe fn play_track(
-    core: *const SwiftifyCore, request_id: u64, uri: *const c_char, answer: PlayAnswer,
+    core: *const SwiftifyCore, request_id: u64, uri: *const c_char, answer: PlayAnswer, fade_ms: u32,
 ) {
     let Some(handle) = (unsafe { handle(core) }) else { return };
     let uri = match unsafe { read_str(uri) } {
@@ -477,7 +493,8 @@ unsafe fn play_track(
                 PlayAnswer::Itag(quality) | PlayAnswer::Format(quality) => quality,
                 PlayAnswer::Nothing => youtube::Quality::Auto,
             };
-            let format = core.play_youtube_as(&music, video_id, ticket, quality).await?;
+            let fade = Duration::from_millis(u64::from(fade_ms));
+            let format = core.play_youtube_as(&music, video_id, ticket, quality, fade).await?;
             Ok(match answer {
                 PlayAnswer::Nothing => String::new(),
                 PlayAnswer::Itag(_) => format.itag.to_string(),
@@ -701,9 +718,29 @@ async_call!(
     swiftify_core_play_file(path) => |core| prepare {
         let ticket = core.begin_playback_request();
     } run {
-        core.play_file_as(path, ticket).await.map(|()| Unit)
+        core.play_file_as(path, ticket, Duration::ZERO).await.map(|()| Unit)
     }
 );
+
+/// Plays a music file, overlapping it with the file or YouTube Music song
+/// playing now over up to `fade_ms` (see `swiftify_core_youtube_crossfade`).
+///
+/// # Safety
+/// `core` is null or live; `path` is null or a valid nul-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_crossfade_file(
+    core: *const SwiftifyCore, request_id: u64, path: *const c_char, fade_ms: u32,
+) {
+    let Some(handle) = (unsafe { handle(core) }) else { return };
+    let path = match unsafe { read_str(path) } {
+        Ok(path) => path,
+        Err(error) => return handle.completions.push(request_id, Err(error)),
+    };
+    let ticket = handle.core.begin_playback_request();
+    handle.spawn(request_id, move |core| async move {
+        core.play_file_as(path, ticket, Duration::from_millis(u64::from(fade_ms))).await.map(|()| Unit)
+    });
+}
 async_call!(
     /// completes with the lyrics as json.
     swiftify_core_lyrics_json(spotify_uri) => |core| {
@@ -1170,6 +1207,49 @@ mod tests {
         assert_eq!(request_id, 7);
         assert!(!ok);
         assert!(!payload.is_empty());
+        unsafe { swiftify_core_free(core) };
+    }
+
+    /// two files of steady tones, one crossfaded into the other on the real
+    /// output: run with SWIFTIFY_CROSSFADE_CAPTURE set while the output is
+    /// recorded (experiments/session-2026-12-10/crossfade-capture.py)
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "plays on the default output; run by the capture script"]
+    fn files_crossfade_on_the_output() {
+        let tone = |name: &str, hz: f64, seconds: u32| {
+            let path = std::env::temp_dir().join(format!("swiftify-{name}-{}.wav", std::process::id()));
+            let mut wav = hound::WavWriter::create(&path, hound::WavSpec {
+                channels: 2,
+                sample_rate: 48_000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            }).unwrap();
+            for frame in 0..48_000 * seconds {
+                let value = (f64::from(frame) / 48_000.0 * hz * std::f64::consts::TAU).sin();
+                let sample = (value * 8_000.0) as i16;
+                wav.write_sample(sample).unwrap();
+                wav.write_sample(sample).unwrap();
+            }
+            wav.finalize().unwrap();
+            CString::new(path.to_str().unwrap()).unwrap()
+        };
+        let (first, second) = (tone("a440", 440.0, 6), tone("b880", 880.0, 6));
+        let core = swiftify_core_new();
+        assert!(unsafe { swiftify_core_set_volume(core, 1.0) }.is_null());
+        unsafe { swiftify_core_play_file(core, 1, first.as_ptr()) };
+        let (_, ok, error) = wait_for_completion(core);
+        assert!(ok, "{error}");
+        // 3 s left of the first: the fade runs over what is left of it
+        std::thread::sleep(Duration::from_millis(3_000));
+        unsafe { swiftify_core_crossfade_file(core, 2, second.as_ptr(), 2_500) };
+        let (_, ok, error) = wait_for_completion(core);
+        assert!(ok, "{error}");
+        std::thread::sleep(Duration::from_millis(4_500));
+        let mut clock = SwiftifyPlaybackClock::default();
+        assert!(unsafe { swiftify_core_playback_clock(core, &mut clock) });
+        // the clock is the second song's, from its start
+        assert!((4_000..5_200).contains(&clock.position_ms), "{}", clock.position_ms);
         unsafe { swiftify_core_free(core) };
     }
 

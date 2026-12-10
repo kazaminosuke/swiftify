@@ -92,6 +92,11 @@ void swiftify_core_youtube_play_track(const SwiftifyCore *core, uint64_t request
  * sampleRate and channels of the format actually streamed. */
 void swiftify_core_youtube_play(const SwiftifyCore *core, uint64_t request_id,
                                 const char *uri, uint32_t quality);
+/* like swiftify_core_youtube_play, overlapping the song with the file or
+ * YouTube Music song playing now over up to fade_ms: an equal-power
+ * crossfade, or a plain start when nothing such is sounding. */
+void swiftify_core_youtube_crossfade(const SwiftifyCore *core, uint64_t request_id,
+                                     const char *uri, uint32_t quality, uint32_t fade_ms);
 void swiftify_core_youtube_preload(const SwiftifyCore *core, const char *uri);
 void swiftify_core_youtube_set_locale(const SwiftifyCore *core, const char *language);
 void swiftify_core_restart_audio_output(const SwiftifyCore *core, uint64_t request_id);
@@ -110,6 +115,10 @@ void swiftify_core_artist_top_tracks_json(const SwiftifyCore *core, uint64_t req
 /* plays a music file of the person's own from anywhere on disk: mp3, flac,
  * ogg vorbis, wav, aiff, or aac or apple lossless in an m4a. */
 void swiftify_core_play_file(const SwiftifyCore *core, uint64_t request_id, const char *path);
+/* plays a music file crossfaded from the file or YouTube Music song
+ * playing now, as swiftify_core_youtube_crossfade does. */
+void swiftify_core_crossfade_file(const SwiftifyCore *core, uint64_t request_id, const char *path,
+                                  uint32_t fade_ms);
 
 /* what a music file's tags say, as json: title, artist, album, albumArtist,
  * trackNumber, discNumber, date, genre (each null when the file does not

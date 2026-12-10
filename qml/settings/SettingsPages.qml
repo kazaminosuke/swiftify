@@ -229,6 +229,12 @@ Item {
                     valueText: Settings.crossfadeDurationSeconds + qsTr(" s")
                     onMoved: (value) => Settings.crossfadeDurationSeconds = Math.round(value)
                 }
+                ConfigSwitch {
+                    text: qsTr("Crossfade songs of the same album")
+                    enabled: Settings.crossfadeEnabled
+                    checked: Settings.crossfadeWithinAlbums
+                    onToggledTo: (checked) => Settings.crossfadeWithinAlbums = checked
+                }
             }
 
             ContentSection {

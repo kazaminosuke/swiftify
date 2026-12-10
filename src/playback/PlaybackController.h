@@ -402,6 +402,8 @@ private:
     bool isCurrent(const Song &song) const { return m_currentSong && m_currentSong->isSameInstance(song); }
     static QString managedLocalLyricsBase(const Song &song);
     void setCurrentSong(const std::optional<Song> &song, quint32 crossfadeMs = 0);
+    /// whether the end of `from` fades into `to` when crossfade is on
+    bool crossfades(const Song &from, const Song &to) const;
     void setPlaying(bool playing);
     void setLoading(bool loading);
     void setLivePosition(quint32 positionMs);

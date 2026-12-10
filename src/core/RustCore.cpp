@@ -272,6 +272,15 @@ void RustCore::preloadTrack(const QString &spotifyUri, bool preloadStandby)
 QCoro::Task<> RustCore::crossfadeTrack(QString spotifyUri, quint32 durationMs)
 {
     const QByteArray uri = spotifyUri.toUtf8();
+    if (spotifyUri.startsWith(QLatin1StringView("youtube:track:"))) {
+        m_streamFormat = {};
+        const quint32 quality = quint32(std::clamp(m_youtubeQuality, 0, 2));
+        const QString format = co_await request([&](quint64 id) {
+            swiftify_core_youtube_crossfade(m_core, id, uri.constData(), quality, uint32_t(durationMs));
+        });
+        m_streamFormat = QJsonDocument::fromJson(format.toUtf8()).object();
+        co_return;
+    }
     co_await request([&](quint64 id) {
         swiftify_core_crossfade_track(m_core, id, uri.constData(), uint32_t(durationMs));
     });
@@ -281,6 +290,14 @@ QCoro::Task<> RustCore::playFile(QString path)
 {
     const QByteArray file = path.toUtf8();
     co_await request([&](quint64 id) { swiftify_core_play_file(m_core, id, file.constData()); });
+}
+
+QCoro::Task<> RustCore::crossfadeFile(QString path, quint32 durationMs)
+{
+    const QByteArray file = path.toUtf8();
+    co_await request([&](quint64 id) {
+        swiftify_core_crossfade_file(m_core, id, file.constData(), uint32_t(durationMs));
+    });
 }
 
 QCoro::Task<> RustCore::restartAudioOutput()

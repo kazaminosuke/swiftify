@@ -99,6 +99,19 @@ const QString kPlaybackStateKey = QStringLiteral("lastPlaybackState");
 
 /// a restart is offered after this much of a song has played
 constexpr quint32 kRestartThresholdMs = 3'000;
+/// how much sooner a crossfade into a YouTube Music song starts, for the
+/// stream to open while the last song still plays
+constexpr quint32 kCrossfadeStreamLeadMs = 1'500;
+
+/// one album for crossfading: the same release, or for files without one,
+/// the same album name and artists
+bool sameAlbum(const Song &a, const Song &b)
+{
+    if (!a.albumUri.isEmpty() && !b.albumUri.isEmpty()) return a.albumUri == b.albumUri;
+    if (!a.albumId.isEmpty() && !b.albumId.isEmpty()) return a.albumId == b.albumId;
+    return !a.albumName.isEmpty() && a.albumName.compare(b.albumName, Qt::CaseInsensitive) == 0
+        && a.artists.compare(b.artists, Qt::CaseInsensitive) == 0;
+}
 
 } // namespace
 
@@ -1118,7 +1131,11 @@ QCoro::Task<> PlaybackController::runStartPlayback(Song song, CancelToken token,
             // the one wanted, unless the request was withdrawn
             bool retry = false;
             try {
-                co_await m_core->playFile(song.localPath());
+                if (crossfadeDurationMs > 0) {
+                    co_await m_core->crossfadeFile(song.localPath(), crossfadeDurationMs);
+                } else {
+                    co_await m_core->playFile(song.localPath());
+                }
             } catch (const SpotifyError &error) {
                 if (error.kind() != SpotifyError::Kind::Superseded) {
                     throw;
@@ -1131,7 +1148,11 @@ QCoro::Task<> PlaybackController::runStartPlayback(Song song, CancelToken token,
             }
         } else if (song.isYoutubeMusic()) {
             m_youtubePreload.clear();
-            co_await m_core->playTrack(song.uri);
+            if (crossfadeDurationMs > 0) {
+                co_await m_core->crossfadeTrack(song.uri, crossfadeDurationMs);
+            } else {
+                co_await m_core->playTrack(song.uri);
+            }
         } else {
             co_await m_session->ensureFreshPlaybackConnection();
             // another song may have been chosen while the connection was
@@ -1716,7 +1737,7 @@ void PlaybackController::pollPlayback()
         return;
     }
     if (m_playing && !m_crossfadeStarted && !m_sleepAtSongEnd && !isLoopActive() && m_settings->crossfadeEnabled() && m_currentSong
-        && !m_currentSong->isLocalFile() && !m_currentSong->isYoutubeMusic() && m_durationMs > 0) {
+        && m_durationMs > 0 && !m_seekRequest.isRunning()) {
         std::optional<Song> next;
         bool recordHistory = true;
         if (m_repeatMode == RepeatMode::One) {
@@ -1725,13 +1746,16 @@ void PlaybackController::pollPlayback()
         } else {
             next = upcomingSong();
         }
-        if (next && !next->isLocalFile() && !next->isYoutubeMusic()) {
+        if (next && crossfades(*m_currentSong, *next)) {
             quint32 duration = quint32(m_settings->crossfadeDurationSeconds() * 1000);
             duration = std::min(duration, m_durationMs / 2);
             if (next->durationMs > 0) {
                 duration = std::min(duration, quint32(next->durationMs) / 2);
             }
-            if (duration >= 500 && m_livePositionMs >= m_durationMs - duration) {
+            // a YouTube Music song takes a moment to open; the core fades out
+            // over what is left once it starts
+            const quint32 lead = next->isYoutubeMusic() ? kCrossfadeStreamLeadMs : 0;
+            if (duration >= 500 && qint64(m_livePositionMs) >= qint64(m_durationMs) - duration - lead) {
                 startPlayback(*next, recordHistory, false, duration);
                 return;
             }
@@ -1741,6 +1765,17 @@ void PlaybackController::pollPlayback()
         handleEndOfTrack();
     }
     stopIfAudioOutputStalled();
+}
+
+bool PlaybackController::crossfades(const Song &from, const Song &to) const
+{
+    // files and YouTube Music share one output, Spotify plays on its own pair
+    // of players: a song crossfades into another on the same side
+    const auto native = [](const Song &song) { return song.isLocalFile() || song.isYoutubeMusic(); };
+    if (native(from) != native(to)) return false;
+    // an album played through runs each song into the next, as Strawberry's
+    // "no crossfade within an album" has it
+    return m_settings->crossfadeWithinAlbums() || from.isSameInstance(to) || !sameAlbum(from, to);
 }
 
 void PlaybackController::syncPositionAndDuration(const PlaybackClock &clock)

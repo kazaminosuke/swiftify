@@ -28,6 +28,7 @@ Swiftify 本体のライセンスは GPL-3.0-or-later。再利用の方針は [A
 | ReplayGain のモードとプリアンプ | `2b63121` | Quod Libet、Auxio、fooyin、Strawberry |
 | キューの残り時間 | `83c2ab1` | RiMusic |
 | スリープタイマーの N 曲後 | `150da6e` | Namida（EULA のため、コードは参照していない） |
+| 同じアルバムの曲同士はクロスフェードしない | 2026-12-10 | Strawberry の `no_crossfade_same_album` |
 
 ## 参照プロジェクトのライセンス
 

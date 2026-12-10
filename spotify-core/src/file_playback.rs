@@ -47,6 +47,8 @@ pub(crate) struct LocalPlayback {
     pub(crate) base_position_ms: u64,
     pub(crate) replay_gain: f32,
     pub(crate) revision: u64,
+    /// whether this song feeds the visualizers; off once it fades out
+    pub(crate) analysed: Arc<AtomicBool>,
 }
 
 /// One recording with a reopenable input for seeks and device recovery.
@@ -113,6 +115,7 @@ pub(crate) struct LocalTrackSource {
     block_tempo: f64,
     replay_gain: f32,
     normalise: Arc<AtomicBool>,
+    analysed: Arc<AtomicBool>,
     analysis: AnalysisWindow,
     spectrum_pcm: Vec<f32>,
     spectrum_rate: Option<RateConverter>,
@@ -122,6 +125,7 @@ pub(crate) struct LocalTrackSource {
 }
 
 impl LocalTrackSource {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         decoder: FileSource,
         spectrum: SharedSpectrum,
@@ -130,6 +134,7 @@ impl LocalTrackSource {
         dsp: SharedDsp,
         replay_gain: f32,
         normalise: Arc<AtomicBool>,
+        analysed: Arc<AtomicBool>,
     ) -> Self {
         Self {
             inner: UniformSourceIterator::new(decoder, 2, sample_rate),
@@ -141,6 +146,7 @@ impl LocalTrackSource {
             block_tempo: 1.0,
             replay_gain,
             normalise,
+            analysed,
             analysis: AnalysisWindow::default(),
             spectrum_pcm: Vec::new(),
             spectrum_rate: (sample_rate != SAMPLE_RATE)
@@ -199,7 +205,7 @@ impl LocalTrackSource {
             };
             count += 1;
         }
-        if self.spectrum.is_enabled() {
+        if self.spectrum.is_enabled() && self.analysed.load(Ordering::Relaxed) {
             self.analysis.follow(&self.spectrum);
             self.spectrum_pcm.clear();
             self.spectrum_pcm

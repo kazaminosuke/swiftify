@@ -35,6 +35,13 @@ struct QueueState {
     clock: PresentationClock,
 }
 
+/// How `RenderQueue::render_with` puts its frames into the device buffer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mix {
+    Replace,
+    Add,
+}
+
 #[derive(Clone, Copy)]
 pub struct RenderPosition {
     pub submitted: Duration,
@@ -129,18 +136,38 @@ impl RenderQueue {
     /// Copies into an already silent stereo buffer. Contention produces silence
     /// without advancing media time. This path neither allocates nor waits.
     pub fn render(&self, output: &mut [f32], gain: f32, at: Instant, latency: Option<Duration>) {
+        self.render_with(output, |_| gain, Mix::Replace, at, latency);
+    }
+
+    /// Like `render`, with a gain for each device frame (by its index in
+    /// `output`), either replacing what `output` holds or added to it, so
+    /// two queues can share one buffer in a crossfade. Frames at zero gain
+    /// are consumed without being heard.
+    pub fn render_with(
+        &self,
+        output: &mut [f32],
+        gain: impl Fn(usize) -> f32,
+        mix: Mix,
+        at: Instant,
+        latency: Option<Duration>,
+    ) {
         let Ok(mut state) = self.state.try_lock() else {
             return;
         };
         let (output, _) = output.as_chunks_mut::<2>();
         let count = output.len().min(state.frames.len());
         let mut media_end = None;
-        for (device, frame) in output.iter_mut().zip(state.frames.drain(..count)) {
+        for (index, (device, frame)) in output.iter_mut().zip(state.frames.drain(..count)).enumerate() {
             let [left, right] = frame.stereo;
-            *device = if gain == 0.0 {
+            let gain = gain(index);
+            let played = if gain == 0.0 {
                 [0.0; 2]
             } else {
                 [left * gain, right * gain]
+            };
+            *device = match mix {
+                Mix::Replace => played,
+                Mix::Add => [device[0] + played[0], device[1] + played[1]],
             };
             media_end = Some(frame.media_end);
         }
@@ -316,6 +343,35 @@ mod tests {
             clock.audible(now + Duration::from_millis(100)),
             Some(Duration::from_millis(345))
         );
+    }
+
+    #[test]
+    fn two_queues_mix_into_one_buffer_with_their_own_gains() {
+        let queue = |value: f32| {
+            let queue = RenderQueue::new(1_000, 512, Duration::ZERO);
+            queue.produce(
+                |out| {
+                    for (index, frame) in out.iter_mut().take(4).enumerate() {
+                        *frame = PcmFrame {
+                            stereo: [value, -value],
+                            media_end: frame_time(index as u64 + 1, 1_000),
+                        };
+                    }
+                    4
+                },
+                || None,
+            );
+            queue
+        };
+        let (outgoing, incoming) = (queue(1.0), queue(0.5));
+        let mut output = [0.0; 8];
+        let now = Instant::now();
+        incoming.render_with(&mut output, |index| index as f32 / 4.0, Mix::Replace, now, None);
+        outgoing.render_with(&mut output, |index| 1.0 - index as f32 / 4.0, Mix::Add, now, None);
+        let left: Vec<f32> = output.iter().step_by(2).copied().collect();
+        assert_eq!(left, vec![1.0, 0.875, 0.75, 0.625]);
+        assert_eq!(output[1], -1.0);
+        assert!(outgoing.position(None).exhausted && incoming.position(None).exhausted);
     }
 
     #[test]

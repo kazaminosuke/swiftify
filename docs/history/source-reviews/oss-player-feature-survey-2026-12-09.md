@@ -70,7 +70,7 @@ Linux、Windows、macOS、Android の OSS 音楽プレイヤーから、独自�
 
 ## 調査で見つけた問題
 
-- **クロスフェードが YouTube Music とローカル曲で効かない** `PlaybackController::pollPlayback` がローカル曲と YouTube Music の曲を除外し、Rust の `crossfade_track_as` は Spotify 無効構成でエラーを返す。設定画面には項目が表示されるが、主用途では何も起きない。直すには `spotify-core/src/output.rs` の `LocalOutput` に2つ目の音源スロットを用意し、`LocalShared::fill` で2つの `RenderQueue` を混ぜる必要がある（中〜大）。対応するまで設定を隠すかどうかも判断が必要。
+- **クロスフェードが YouTube Music とローカル曲で効かない** `PlaybackController::pollPlayback` がローカル曲と YouTube Music の曲を除外し、Rust の `crossfade_track_as` は Spotify 無効構成でエラーを返す。設定画面には項目が表示されるが、主用途では何も起きない。直すには `spotify-core/src/output.rs` の `LocalOutput` に2つ目の音源スロットを用意し、`LocalShared::fill` で2つの `RenderQueue` を混ぜる必要がある（中〜大）。対応するまで設定を隠すかどうかも判断が必要。**2026-12-10 に解決**：`LocalOutput` にフェードアウト中の曲のスロットを追加し、デバイスのコールバックで混合する方式で実装した（[機能監査 P15](../../feature-audit.md)）。
 - **曲別の歌詞オフセットの UI が失われていた** 2026-11-30 の歌詞パネル整理で操作が消えていた。`aef9488` で復元した。
 
 ## 未実装の候補（次回）

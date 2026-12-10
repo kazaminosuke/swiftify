@@ -225,6 +225,8 @@ pub const SUPERSEDED: &str = "the request was replaced by a newer one";
 /// what a play request ends with when spotify will not give this account the
 /// track (SWIFTIFY_CORE_UNAVAILABLE in the c header). the front end skips it
 pub const UNAVAILABLE: &str = "Spotify will not play this track.";
+/// a crossfade shorter than this is played as a plain change of song
+const CROSSFADE_SHORTEST: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Copy, Default)]
 #[cfg_attr(not(feature = "capi"), allow(dead_code))]
@@ -660,6 +662,7 @@ impl SpotifyCore {
     #[cfg(feature = "youtube-music")]
     async fn play_youtube_as(
         self: &Arc<Self>, music: &youtube::YoutubeMusic, id: &str, ticket: u64, quality: youtube::Quality,
+        fade: Duration,
     ) -> Result<youtube::StreamFormat, String> {
         let (media, duration, format) = tokio::select! {
             biased;
@@ -674,7 +677,7 @@ impl SpotifyCore {
         let gain = youtube::loudness_gain(format.loudness_db);
         let open = tokio::task::spawn_blocking(move || {
             let opened = media.open(input)?;
-            core.install_media(media, opened, duration, gain, ticket)
+            core.install_media(media, opened, duration, gain, ticket, fade)
         });
         let result = tokio::select! {
             biased;
@@ -1210,10 +1213,12 @@ impl SpotifyCore {
     /// plays a music file of the person's own, from anywhere on disk
     pub async fn play_file(&self, path: String) -> Result<(), String> {
         let ticket = self.begin_playback_request();
-        self.play_file_as(path, ticket).await
+        self.play_file_as(path, ticket, Duration::ZERO).await
     }
 
-    pub async fn play_file_as(&self, path: String, ticket: u64) -> Result<(), String> {
+    /// `fade`, when not zero, overlaps the file with the song playing from a
+    /// file or YouTube Music (see `install_media`)
+    pub async fn play_file_as(&self, path: String, ticket: u64, fade: Duration) -> Result<(), String> {
         if !self.is_latest_request(ticket) {
             return Err(SUPERSEDED.to_owned());
         }
@@ -1221,10 +1226,10 @@ impl SpotifyCore {
         if !path.is_file() {
             return Err(format!("{} is no longer there", path.display()));
         }
-        self.play_path_as(path, ticket)
+        self.play_path_as(path, ticket, fade)
     }
 
-    fn play_path_as(&self, path: PathBuf, ticket: u64) -> Result<(), String> {
+    fn play_path_as(&self, path: PathBuf, ticket: u64, fade: Duration) -> Result<(), String> {
         let media = PlaybackMedia::File(path.clone());
         let opened = media.open(MediaCancellation::default())?;
         let duration_ms = opened.decoder.total_duration()
@@ -1233,11 +1238,30 @@ impl SpotifyCore {
             .unwrap_or(0);
         let policy = *self.replay_gain_policy.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let replay_gain = local::replay_gain(&path, policy);
-        self.install_media(media, opened, duration_ms, replay_gain, ticket)
+        self.install_media(media, opened, duration_ms, replay_gain, ticket, fade)
+    }
+
+    /// how long a crossfade of up to `requested` into the next song runs,
+    /// if the song playing now is a file or a YouTube Music song that is
+    /// still sounding: what is left of it when that is close to `requested`,
+    /// so it fades out to its own end
+    fn crossfade_length(&self, requested: Duration) -> Option<Duration> {
+        if requested.is_zero() {
+            return None;
+        }
+        let clock = self.playback_clock();
+        let sink = self.lock_state().ok()?.local_sink.clone()?;
+        if !clock.local || clock.drained || clock.duration_ms == 0 || !sink.is_playing() {
+            return None;
+        }
+        let left = Duration::from_millis(u64::from(clock.duration_ms.saturating_sub(clock.position_ms)));
+        let length = if left <= requested.saturating_mul(3) / 2 { left } else { requested };
+        (length >= CROSSFADE_SHORTEST).then_some(length)
     }
 
     fn install_media(
         &self, media: PlaybackMedia, opened: OpenedMedia, duration_ms: u64, replay_gain: f32, ticket: u64,
+        fade: Duration,
     ) -> Result<(), String> {
         let duration_ms = if duration_ms == 0 {
             opened.decoder.total_duration().map_or(0, |duration| duration.as_millis() as u64)
@@ -1247,7 +1271,11 @@ impl SpotifyCore {
             return Err(SUPERSEDED.to_owned());
         }
         let sink = self.resolve_live_sink()?;
-        let source = self.prepare_local(&sink, opened, Duration::ZERO, replay_gain, media.is_local())?;
+        let fade = self.crossfade_length(fade);
+        let analysed = Arc::new(AtomicBool::new(true));
+        let source = self.prepare_local(
+            &sink, opened, Duration::ZERO, replay_gain, media.is_local(), Arc::clone(&analysed),
+        )?;
         if !self.is_latest_request(ticket) {
             return Err(SUPERSEDED.to_owned());
         }
@@ -1261,22 +1289,32 @@ impl SpotifyCore {
             }
         }
 
-        sink.pause();
+        if fade.is_none() {
+            sink.pause();
+        }
         self.reset_timeline();
         let previous = {
             let mut state = self.lock_state()?;
             if let Some((_, cancel)) = state.live.take() {
                 cancel.store(true, Ordering::Release);
             }
-            state.local_playback = Some(file_playback::LocalPlayback {
+            let outgoing = state.local_playback.replace(file_playback::LocalPlayback {
                 media,
                 duration_ms,
                 queue: Arc::clone(&source.queue),
                 base_position_ms: 0,
                 replay_gain,
                 revision: self.next_clock_revision(),
+                analysed,
             });
-            sink.install(source)
+            match (fade, outgoing) {
+                (Some(length), Some(outgoing)) => {
+                    // the visualizers follow the song coming in
+                    outgoing.analysed.store(false, Ordering::Relaxed);
+                    sink.crossfade(source, length)
+                }
+                _ => sink.install(source),
+            }
         };
         drop(previous);
 
@@ -1295,11 +1333,12 @@ impl SpotifyCore {
         offset: Duration,
         replay_gain: f32,
         local: bool,
+        analysed: Arc<AtomicBool>,
     ) -> Result<output::OutputSource, String> {
         let rate = sink.rate();
         let mut source = file_playback::LocalTrackSource::new(
             opened.decoder, self.spectrum.clone(), rate, offset, self.dsp.clone(), replay_gain,
-            Arc::clone(&self.volume_normalization),
+            Arc::clone(&self.volume_normalization), analysed,
         );
         sink.prepare_media(
             offset, rate as usize / if local { 16 } else { 2 },
@@ -1629,7 +1668,9 @@ impl SpotifyCore {
             return Err(SUPERSEDED.to_owned());
         }
         let sink = self.resolve_live_sink()?;
-        let source = self.prepare_local(&sink, opened, offset, playback.replay_gain, local)?;
+        let source = self.prepare_local(
+            &sink, opened, offset, playback.replay_gain, local, Arc::clone(&playback.analysed),
+        )?;
         let mut state = self.lock_state()?;
         if !self.current_seek(ticket) || state.local_playback.as_ref()
             .is_none_or(|current| current.revision != playback.revision)
@@ -1988,7 +2029,7 @@ mod tests {
             SUPERSEDED
         );
         assert_eq!(
-            core.play_file_as("/nowhere/song.flac".to_owned(), first)
+            core.play_file_as("/nowhere/song.flac".to_owned(), first, Duration::ZERO)
                 .await
                 .unwrap_err(),
             SUPERSEDED

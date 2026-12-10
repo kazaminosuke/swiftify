@@ -34,7 +34,7 @@ use rodio::{
 };
 use swiftify_native_audio::{
     media::{MediaCancellation, ReadFailure},
-    render::{PcmFrame, RenderPosition, RenderQueue, frame_time},
+    render::{Mix, PcmFrame, RenderPosition, RenderQueue, frame_time},
 };
 
 #[cfg(feature = "spotify")]
@@ -79,8 +79,37 @@ struct LocalShared {
 
 struct Slot {
     source: Option<OutputSource>,
+    /// the song `source` took over from, fading out under it
+    fade: Option<Fade>,
     paused_at: Option<Instant>,
     reported_end: bool,
+}
+
+/// An outgoing song in a crossfade. The device callback counts the frames it
+/// has played, so the curve follows what is heard, pauses included; the
+/// control side drops it once `done`, since dropping joins its worker.
+struct Fade {
+    source: OutputSource,
+    elapsed: u64,
+    length: u64,
+    done: bool,
+}
+
+impl Fade {
+    /// equal power: the two gains' squares sum to one all the way through,
+    /// so uncorrelated songs keep their loudness across the overlap
+    fn gains(&self, frame: usize) -> (f32, f32) {
+        let progress = ((self.elapsed + frame as u64) as f64 / self.length as f64).min(1.0);
+        let angle = progress * std::f64::consts::FRAC_PI_2;
+        (angle.cos() as f32, angle.sin() as f32)
+    }
+}
+
+/// What an install replaced, to be dropped after the slot is released.
+#[must_use]
+pub(crate) struct Retired {
+    _source: Option<OutputSource>,
+    _fade: Option<OutputSource>,
 }
 
 pub(crate) struct OutputSource {
@@ -109,15 +138,66 @@ impl LocalShared {
         if self.lost.load(Ordering::Acquire) {
             return;
         }
-        if let Ok(slot) = self.slot.try_lock()
-            && slot.paused_at.is_none()
-            && let Some(source) = &slot.source
-        {
-            let volume = f32::from_bits(self.volume.load(Ordering::Relaxed));
-            let timestamp = timing.timestamp();
-            let latency = timestamp.playback.duration_since(&timestamp.callback);
-            source.queue.render(out, volume, Instant::now(), latency);
+        let Ok(mut slot) = self.slot.try_lock() else {
+            return;
+        };
+        let volume = f32::from_bits(self.volume.load(Ordering::Relaxed));
+        let timestamp = timing.timestamp();
+        let latency = timestamp.playback.duration_since(&timestamp.callback);
+        slot.render(out, volume, Instant::now(), latency);
+    }
+}
+
+impl Slot {
+    /// the device's buffer, already silent: the song, and under it the one
+    /// it is taking over from while they crossfade
+    fn render(&mut self, out: &mut [f32], volume: f32, now: Instant, latency: Option<Duration>) {
+        if self.paused_at.is_some() {
+            return;
         }
+        let fading = self.fade.as_mut().filter(|fade| !fade.done);
+        match (&self.source, fading) {
+            (Some(source), Some(fade)) => {
+                source.queue.render_with(out, |frame| volume * fade.gains(frame).1, Mix::Replace, now, latency);
+                fade.source.queue.render_with(out, |frame| volume * fade.gains(frame).0, Mix::Add, now, latency);
+                fade.elapsed += (out.len() / 2) as u64;
+                fade.done = fade.elapsed >= fade.length;
+            }
+            (Some(source), None) => source.queue.render(out, volume, now, latency),
+            (None, _) => {}
+        }
+    }
+
+    fn install(&mut self, source: OutputSource) -> Retired {
+        self.reported_end = false;
+        if let Some(paused) = &mut self.paused_at {
+            *paused = Instant::now();
+        }
+        Retired {
+            _fade: self.fade.take().map(|fade| fade.source),
+            _source: self.source.replace(source),
+        }
+    }
+
+    fn crossfade(&mut self, source: OutputSource, frames: u64) -> Retired {
+        self.reported_end = false;
+        let outgoing = self.source.replace(source);
+        let previous = std::mem::replace(
+            &mut self.fade,
+            outgoing.map(|source| Fade { source, elapsed: 0, length: frames.max(1), done: false }),
+        );
+        Retired { _source: None, _fade: previous.map(|fade| fade.source) }
+    }
+}
+
+/// drops what an output let go of off the calling thread: joining a worker
+/// that is reading from the network can take a moment
+fn retire(source: OutputSource) {
+    if let Err(error) = thread::Builder::new()
+        .name("swiftify-retire".to_owned())
+        .spawn(move || drop(source))
+    {
+        drop(error);
     }
 }
 
@@ -128,6 +208,7 @@ impl LocalOutput {
             lost: AtomicBool::new(false),
             slot: Mutex::new(Slot {
                 source: None,
+                fade: None,
                 paused_at: Some(Instant::now()),
                 reported_end: false,
             }),
@@ -171,10 +252,10 @@ impl LocalOutput {
     fn command(&self, slot: &mut Slot, play: bool) {
         let now = Instant::now();
         if play {
-            if let Some(paused) = slot.paused_at.take()
-                && let Some(source) = &slot.source
-            {
-                source.queue.resume(paused, now);
+            if let Some(paused) = slot.paused_at.take() {
+                for source in slot.source.iter().chain(slot.fade.as_ref().map(|fade| &fade.source)) {
+                    source.queue.resume(paused, now);
+                }
             }
         } else {
             slot.paused_at.get_or_insert(now);
@@ -220,13 +301,22 @@ impl LocalOutput {
         })
     }
 
-    pub(crate) fn install(&self, source: OutputSource) -> Option<OutputSource> {
-        let mut slot = self.shared.slot();
-        slot.reported_end = false;
-        if let Some(paused) = &mut slot.paused_at {
-            *paused = Instant::now();
-        }
-        slot.source.replace(source)
+    /// plays `source` in place of what played, and of any fade still running
+    pub(crate) fn install(&self, source: OutputSource) -> Retired {
+        self.shared.slot().install(source)
+    }
+
+    /// starts `source` under what is playing, which fades out over `length`
+    /// as `source` fades in. what was playing becomes the fade, so its
+    /// queue no longer reports a position or an end
+    pub(crate) fn crossfade(&self, source: OutputSource, length: Duration) -> Retired {
+        let frames = (length.as_secs_f64() * f64::from(self.rate)).round() as u64;
+        self.shared.slot().crossfade(source, frames)
+    }
+
+    /// whether the device is playing rather than paused
+    pub(crate) fn is_playing(&self) -> bool {
+        self.shared.slot().paused_at.is_none()
     }
 
     pub(crate) fn append<S>(&self, source: S) -> Result<(), String>
@@ -251,7 +341,8 @@ impl LocalOutput {
             }
             frames.len()
         })?;
-        drop(self.install(prepared));
+        let retired = self.install(prepared);
+        drop(retired);
         Ok(())
     }
 
@@ -259,7 +350,7 @@ impl LocalOutput {
         let previous = {
             let mut slot = self.shared.slot();
             self.command(&mut slot, false);
-            slot.source.take()
+            Retired { _source: slot.source.take(), _fade: slot.fade.take().map(|fade| fade.source) }
         };
         drop(previous);
     }
@@ -293,10 +384,21 @@ impl LocalOutput {
             .is_none_or(|source| source.queue.position(slot.paused_at).drained)
     }
 
+    /// also lets go of a crossfade that has finished
     pub(crate) fn position(&self, queue: &Arc<RenderQueue>) -> Option<RenderPosition> {
-        let slot = self.shared.slot();
-        let source = slot.source.as_ref()?;
-        Arc::ptr_eq(queue, &source.queue).then(|| queue.position(slot.paused_at))
+        let (finished, position) = {
+            let mut slot = self.shared.slot();
+            let finished = slot.fade.take_if(|fade| fade.done);
+            let position = slot.source.as_ref()
+                .filter(|source| Arc::ptr_eq(queue, &source.queue))
+                .map(|_| queue.position(slot.paused_at));
+            (finished, position)
+        };
+        // outside the slot, which the device callback only tries for
+        if let Some(fade) = finished {
+            retire(fade.source);
+        }
+        position
     }
 
     pub(crate) fn take_drained(&self, queue: &Arc<RenderQueue>) -> bool {
@@ -485,7 +587,74 @@ impl LocalStream {
 
 #[cfg(test)]
 mod tests {
-    use super::LocalStream;
+    use super::{Fade, LocalStream, OutputSource, Slot};
+    use std::{sync::Arc, time::{Duration, Instant}};
+    use swiftify_native_audio::{
+        media::MediaCancellation,
+        render::{PcmFrame, RenderQueue, frame_time},
+    };
+
+    /// a song of `frames` frames at `level` on both sides, already decoded
+    fn steady(level: f32, frames: usize) -> OutputSource {
+        // room for the empty block that ends it, as well
+        let queue = Arc::new(RenderQueue::new(1_000, frames + 1_024, Duration::ZERO));
+        let mut made = 0;
+        queue.produce(
+            |out| {
+                let count = out.len().min(frames - made);
+                for frame in &mut out[..count] {
+                    made += 1;
+                    *frame = PcmFrame { stereo: [level; 2], media_end: frame_time(made as u64, 1_000) };
+                }
+                count
+            },
+            || None,
+        );
+        OutputSource { queue, worker: None, cancellation: MediaCancellation::default() }
+    }
+
+    #[test]
+    fn a_crossfade_keeps_the_power_and_hands_over_to_the_new_song() {
+        let mut slot = Slot { source: Some(steady(1.0, 2_048)), fade: None, paused_at: None, reported_end: false };
+        let incoming = steady(1.0, 2_048);
+        let queue = Arc::clone(&incoming.queue);
+        let retired = slot.crossfade(incoming, 400);
+        drop(retired);
+        let mut out = vec![0.0_f32; 2 * 100];
+        let now = Instant::now();
+        let mut left = Vec::new();
+        for _ in 0..5 {
+            out.fill(0.0);
+            slot.render(&mut out, 1.0, now, Some(Duration::ZERO));
+            left.extend(out.iter().step_by(2).copied());
+        }
+        // two uncorrelated songs would add in power; equal ones add in
+        // amplitude, so the sum is cos + sin: 1 at the ends, √2 halfway
+        assert!((left[0] - 1.0).abs() < 1e-3, "{}", left[0]);
+        assert!((left[200] - std::f32::consts::SQRT_2).abs() < 1e-2, "{}", left[200]);
+        assert!((left[450] - 1.0).abs() < 1e-6);
+        let Fade { elapsed, done, .. } = slot.fade.as_ref().unwrap();
+        assert!(*done && *elapsed == 400);
+        // the new song's clock started with it
+        assert_eq!(queue.position(None).submitted, Duration::from_millis(500));
+        // a pause holds both
+        slot.paused_at = Some(now);
+        out.fill(0.0);
+        slot.render(&mut out, 1.0, now, None);
+        assert!(out.iter().all(|sample| *sample == 0.0));
+    }
+
+    #[test]
+    fn installing_a_song_ends_a_crossfade() {
+        let mut slot = Slot { source: Some(steady(1.0, 1_024)), fade: None, paused_at: None, reported_end: false };
+        drop(slot.crossfade(steady(0.5, 1_024), 1_000));
+        assert!(slot.fade.is_some());
+        drop(slot.install(steady(0.25, 1_024)));
+        assert!(slot.fade.is_none());
+        let mut out = vec![0.0_f32; 8];
+        slot.render(&mut out, 1.0, Instant::now(), None);
+        assert_eq!(out[0], 0.25);
+    }
 
     fn stream(samples: Vec<f32>, channels: usize, from: u32, to: u32) -> LocalStream {
         LocalStream::new(Box::new(samples.into_iter()), channels, from, to)
