@@ -511,6 +511,7 @@ FocusScope {
             metadataWidth: Math.min(root.metadataWidth, root.nowPlayingWidth)
             scheme: root.scheme
             controlsOpacity: root.controlsOpacity
+            playingWidth: root.nowPlayingWidth
             width: root.nowPlayingWidth
             x: (content.width - root.rowWidth) / 2
             anchors.verticalCenter: parent.verticalCenter

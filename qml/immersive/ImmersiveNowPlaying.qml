@@ -30,6 +30,8 @@ Item {
 
     required property ImmersiveLayout layout
     property real metadataWidth: 300
+    /// what it is given; its own width goes by the artwork's until it is
+    property real playingWidth: 500
     /// the panel is coming or going, so sizes ease rather than jump
     property MaterialScheme scheme: PlayerStyle.darkScheme
     property real controlsOpacity: 1
@@ -39,7 +41,7 @@ Item {
     /// round inside the ring, or round on its own with visualizers off
     readonly property bool roundCover: showsRing || ((!Settings.visualizersEnabled || !Settings.immersiveVisualizer) && Settings.roundArtwork)
     readonly property bool compactHorizontal: layout.contentHeight < 460
-    property real artworkSize: compactHorizontal ? Math.min(240, Math.max(0, layout.contentHeight - 16), width * 0.36)
+    property real artworkSize: compactHorizontal ? Math.min(240, Math.max(0, layout.contentHeight - 16), playingWidth * 0.36)
                                                  : layout.artworkSize
     readonly property real innerSize: showsRing ? artworkSize * ring.innerRadiusRatio : artworkSize
     readonly property real artworkRadius: Math.max(18, innerSize * 0.055)
