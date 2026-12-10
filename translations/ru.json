@@ -966,5 +966,14 @@
   "Spread Artists": "Разносить исполнителей",
   "Songs you have played often, and lately, tend to come sooner. Every song still comes.": "Треки, которые вы часто и недавно слушали, чаще идут раньше. Прозвучат все треки.",
   "Each artist's songs are spread across the queue instead of coming together.": "Треки одного исполнителя распределяются по очереди, а не идут подряд.",
-  "Every order is as likely as any other.": "Любой порядок равновероятен."
+  "Every order is as likely as any other.": "Любой порядок равновероятен.",
+  "Pause History": "Пауза истории",
+  "While history is paused, what you play isn't counted in your stats or added to your YouTube Music history, and searches aren't remembered.": "Пока история на паузе, прослушанное не учитывается в статистике и не попадает в историю YouTube Music, а поиски не сохраняются.",
+  "History is paused until %1.": "История на паузе до %1.",
+  "History is paused until you resume it.": "История на паузе, пока вы её не возобновите.",
+  "Pause for an Hour": "Пауза на час",
+  "Pause Until I Resume": "Пауза до возобновления",
+  "Resume History": "Возобновить историю",
+  "Add songs I play to my YouTube Music history": "Добавлять прослушанное в историю YouTube Music",
+  "Pause History for an Hour": "Приостановить историю на час"
 }

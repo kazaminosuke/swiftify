@@ -19,6 +19,7 @@
 #include "app/Settings.h"
 #include "FakeCore.h"
 #include "spotify/SpotifySession.h"
+#include "stats/HistoryPause.h"
 #include "stats/PlayHistory.h"
 #include "stats/StatsAggregator.h"
 #include "stats/StatsFmClient.h"
@@ -413,6 +414,60 @@ private slots:
         QVERIFY(!store.isLoading());
         store.setUsername(QStringLiteral("not a name"));
         QVERIFY(store.username().isEmpty());
+    }
+
+    // a pause stops the tracker for a while, outlives a restart, ends on
+    // its own and leaves the tracking setting alone
+    void aPauseStopsTheHistoryForAWhile()
+    {
+        QTemporaryDir directory;
+        Settings settings(directory.filePath(QStringLiteral("swiftify.conf")));
+        PlayHistory history(QString {});
+        PlayTracker tracker(nullptr, &history);
+        StatsStore store(&settings, nullptr, nullptr, &history, &tracker);
+        HistoryPause pause(&settings);
+        QVERIFY(!pause.isPaused());
+        QVERIFY(tracker.isEnabled());
+
+        QSignalSpy changed(&pause, &HistoryPause::changed);
+        pause.pauseFor(60);
+        QVERIFY(pause.isPaused());
+        QCOMPARE(changed.count(), 1);
+        QVERIFY(!tracker.isEnabled());
+        QVERIFY(settings.trackListening());
+        QVERIFY(std::abs(pause.until().secsTo(QDateTime::currentDateTime()) + 3600) < 5);
+        pause.resume();
+        QVERIFY(!pause.isPaused());
+        QVERIFY(tracker.isEnabled());
+
+        // until turned back on, across a restart
+        pause.pauseFor(0);
+        QVERIFY(pause.isPaused());
+        QVERIFY(!pause.until().isValid());
+        {
+            Settings again(directory.filePath(QStringLiteral("swiftify.conf")));
+            HistoryPause later(&again);
+            QVERIFY(later.isPaused());
+        }
+        // a pause that ran out while Swiftify was closed is over
+        settings.setHistoryPausedUntil(QDateTime::currentMSecsSinceEpoch() - 1000);
+        {
+            Settings again(directory.filePath(QStringLiteral("swiftify.conf")));
+            HistoryPause later(&again);
+            QVERIFY(!later.isPaused());
+            QCOMPARE(again.historyPausedUntil(), 0);
+        }
+        // and one that runs out while it is open ends on time
+        settings.setHistoryPausedUntil(QDateTime::currentMSecsSinceEpoch() + 150);
+        QVERIFY(pause.isPaused());
+        QVERIFY(!tracker.isEnabled());
+        QTRY_VERIFY_WITH_TIMEOUT(!pause.isPaused() && settings.historyPausedUntil() == 0, 2000);
+        QVERIFY(tracker.isEnabled());
+        // tracking stays off when it was off before the pause ended
+        store.setTracking(false);
+        pause.pauseFor(5);
+        pause.resume();
+        QVERIFY(!tracker.isEnabled());
     }
 
     void youtubeArtistArtworksPopulateLocalStats()

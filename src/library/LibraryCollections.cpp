@@ -544,7 +544,7 @@ QCoro::Task<> LibraryStore::loadYoutubeAccount(quint64 generation)
 
 void LibraryStore::recordRecentSearch(const QString &term)
 {
-    if (!m_settings->saveSearchHistory()) return;
+    if (!m_settings->saveSearchHistory() || m_settings->historyPaused()) return;
     const QString clean = cleanTerm(term);
     if (clean.isEmpty() || searchIsLink() || searchIsCatchphrase()) return;
     QStringList terms = m_recentSearches;

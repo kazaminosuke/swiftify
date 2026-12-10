@@ -955,5 +955,14 @@
   "Spread Artists": "Künstler verteilen",
   "Songs you have played often, and lately, tend to come sooner. Every song still comes.": "Songs, die du oft und kürzlich gehört hast, kommen eher früher. Jeder Song kommt trotzdem an die Reihe.",
   "Each artist's songs are spread across the queue instead of coming together.": "Die Songs eines Künstlers werden über die Warteschlange verteilt, statt nacheinander zu kommen.",
-  "Every order is as likely as any other.": "Jede Reihenfolge ist gleich wahrscheinlich."
+  "Every order is as likely as any other.": "Jede Reihenfolge ist gleich wahrscheinlich.",
+  "Pause History": "Verlauf pausieren",
+  "While history is paused, what you play isn't counted in your stats or added to your YouTube Music history, and searches aren't remembered.": "Solange der Verlauf pausiert ist, zählt das Gehörte nicht in deiner Statistik, landet nicht in deinem YouTube-Music-Verlauf, und Suchen werden nicht gespeichert.",
+  "History is paused until %1.": "Der Verlauf ist bis %1 pausiert.",
+  "History is paused until you resume it.": "Der Verlauf ist pausiert, bis du ihn fortsetzt.",
+  "Pause for an Hour": "Eine Stunde pausieren",
+  "Pause Until I Resume": "Bis zum Fortsetzen pausieren",
+  "Resume History": "Verlauf fortsetzen",
+  "Add songs I play to my YouTube Music history": "Gespielte Songs zum YouTube-Music-Verlauf hinzufügen",
+  "Pause History for an Hour": "Verlauf eine Stunde pausieren"
 }

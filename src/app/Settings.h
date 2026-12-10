@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <QDateTime>
 #include <QObject>
 #include <QSettings>
 #include <QString>
@@ -69,6 +70,8 @@ class Settings : public QObject {
     Q_PROPERTY(int crossfadeDurationSeconds READ crossfadeDurationSeconds WRITE setCrossfadeDurationSeconds NOTIFY crossfadeDurationSecondsChanged FINAL)
     Q_PROPERTY(bool crossfadeWithinAlbums READ crossfadeWithinAlbums WRITE setCrossfadeWithinAlbums NOTIFY crossfadeWithinAlbumsChanged FINAL)
     Q_PROPERTY(QString shuffleMode READ shuffleMode WRITE setShuffleMode NOTIFY shuffleModeChanged FINAL)
+    Q_PROPERTY(qint64 historyPausedUntil READ historyPausedUntil WRITE setHistoryPausedUntil NOTIFY historyPausedUntilChanged FINAL)
+    Q_PROPERTY(bool youtubeHistory READ youtubeHistory WRITE setYoutubeHistory NOTIFY youtubeHistoryChanged FINAL)
     /// what a music file without replaygain tags plays at, from -15 to 15 dB
     Q_PROPERTY(double replayGainUntaggedDb READ replayGainUntaggedDb WRITE setReplayGainUntaggedDb NOTIFY replayGainUntaggedDbChanged FINAL)
     /// added to a file's replaygain tag, from -15 to 15 dB (never past its peak)
@@ -221,6 +224,17 @@ public:
     void setCrossfadeWithinAlbums(bool value);
     QString shuffleMode() const { return m_shuffleMode; }
     void setShuffleMode(const QString &value);
+    /// when listening and search history resume, in ms since the epoch:
+    /// 0 when they are not paused, -1 until turned back on
+    qint64 historyPausedUntil() const { return m_historyPausedUntil; }
+    /// nothing played or searched is kept or sent to YouTube Music
+    bool historyPaused() const
+    {
+        return m_historyPausedUntil < 0 || m_historyPausedUntil > QDateTime::currentMSecsSinceEpoch();
+    }
+    void setHistoryPausedUntil(qint64 value);
+    bool youtubeHistory() const { return m_youtubeHistory; }
+    void setYoutubeHistory(bool value);
     double replayGainUntaggedDb() const { return m_replayGainUntaggedDb; }
     void setReplayGainUntaggedDb(double value);
     double replayGainPreampDb() const { return m_replayGainPreampDb; }
@@ -336,6 +350,8 @@ signals:
     void crossfadeDurationSecondsChanged();
     void crossfadeWithinAlbumsChanged();
     void shuffleModeChanged();
+    void historyPausedUntilChanged();
+    void youtubeHistoryChanged();
     void replayGainUntaggedDbChanged();
     void replayGainPreampDbChanged();
     void replayGainModeChanged();
@@ -403,6 +419,8 @@ private:
     int m_crossfadeDurationSeconds = 5;
     bool m_crossfadeWithinAlbums = false;
     QString m_shuffleMode = QStringLiteral("random");
+    qint64 m_historyPausedUntil = 0;
+    bool m_youtubeHistory = true;
     double m_replayGainUntaggedDb = 0.0;
     double m_replayGainPreampDb = 0.0;
     QString m_replayGainMode = QStringLiteral("auto");

@@ -4114,6 +4114,42 @@ private slots:
         if (qEnvironmentVariableIsSet("SWIFTIFY_DUMP_FRAME")) rig.render().save(qEnvironmentVariable("SWIFTIFY_DUMP_FRAME"));
     }
 
+    void historyIsPausedFromTheSettings()
+    {
+        Rig rig;
+        const auto pages = rig.show(QStringLiteral("SettingsPages"));
+        QVERIFY(pages);
+        QQuickItem *state = nullptr;
+        for (int page = 0; page < 8 && !(state && state->isVisible()); ++page) {
+            pages->setProperty("page", page);
+            Rig::settle();
+            state = pages->findChild<QQuickItem *>(QStringLiteral("historyPauseState"));
+        }
+        QVERIFY(state && state->isVisible());
+        auto *hour = pages->findChild<QQuickItem *>(QStringLiteral("pauseHistoryHourButton"));
+        auto *resume = pages->findChild<QQuickItem *>(QStringLiteral("resumeHistoryButton"));
+        QVERIFY(hour && resume);
+        QVERIFY(hour->isVisible());
+        QVERIFY(!resume->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(hour, "clicked"));
+        Rig::settle();
+        QVERIFY(rig.historyPause.isPaused());
+        QVERIFY(!hour->isVisible());
+        QVERIFY(resume->isVisible());
+        const QString until = QLocale().toString(rig.historyPause.until().time(), QLocale::ShortFormat);
+        QVERIFY2(state->property("text").toString().contains(until), qPrintable(state->property("text").toString()));
+        rig.render();
+        if (qEnvironmentVariableIsSet("SWIFTIFY_DUMP_FRAME")) {
+            // the page is taller than the window: lift it to the section
+            pages->setY(-qMax(0.0, state->mapToItem(pages.get(), QPointF()).y() - 120));
+            Rig::settle();
+            rig.render().save(qEnvironmentVariable("SWIFTIFY_DUMP_FRAME"));
+        }
+        QVERIFY(QMetaObject::invokeMethod(resume, "clicked"));
+        Rig::settle();
+        QVERIFY(!rig.historyPause.isPaused());
+    }
+
     void views_data()
     {
         QTest::addColumn<QString>("type");

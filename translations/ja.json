@@ -985,5 +985,14 @@
   "Spread Artists": "アーティストを分散",
   "Songs you have played often, and lately, tend to come sooner. Every song still comes.": "よく聴く曲や最近聴いた曲が先に来やすくなります。すべての曲が再生されることに変わりはありません。",
   "Each artist's songs are spread across the queue instead of coming together.": "同じアーティストの曲が続かないよう、キュー全体に散らばります。",
-  "Every order is as likely as any other.": "どの順序も同じ確率で選ばれます。"
+  "Every order is as likely as any other.": "どの順序も同じ確率で選ばれます。",
+  "Pause History": "履歴の一時停止",
+  "While history is paused, what you play isn't counted in your stats or added to your YouTube Music history, and searches aren't remembered.": "一時停止中は、再生した曲が統計に数えられず、YouTube Music の履歴にも追加されません。検索も記録されません。",
+  "History is paused until %1.": "%1 まで履歴を一時停止しています。",
+  "History is paused until you resume it.": "再開するまで履歴を一時停止しています。",
+  "Pause for an Hour": "1時間停止",
+  "Pause Until I Resume": "再開するまで停止",
+  "Resume History": "履歴を再開",
+  "Add songs I play to my YouTube Music history": "再生した曲を YouTube Music の履歴に追加",
+  "Pause History for an Hour": "履歴を1時間停止"
 }

@@ -37,6 +37,7 @@ Swiftify 本体のライセンスは GPL-3.0-or-later。再利用の方針は [A
 | 無音スキップ（長い無音を両端だけ残して縮め、時計は省いた分だけ進める） | 2026-12-10 | MusicBeatSP が使う Media3 の `SilenceSkippingAudioProcessor`。閾値と保持時間の考え方のみで、コードは Swiftify 独自 |
 | アーティストページの署名・ロゴと外部メタデータ（Wikidata・Wikipedia・Commons） | 2026-12-10 | MusicBeatSP v3.4.3 の `ArtistSignatures.kt`・`AppleArtistLogo.kt`・`AppleArtistArt.kt`（表示の発想のみ。データ源とコードは独自） |
 | アーティストを分散するシャッフル（アーティストごとに等間隔へ配置） | 2026-12-10 | Martin Fiedler「The art of shuffling music」（2009）の balanced shuffle の考え方。コードは独自 |
+| 履歴の一時停止（ローカル統計・YouTube Music の履歴・検索を同時に止める） | 2026-12-10 | Metrolist の `pauseListenHistory`・`pauseSearchHistory`、RiMusic、OuterTune（発想のみ。期限付きの停止、停止中に始まった曲の扱いは独自） |
 
 ## 参照プロジェクトのライセンス
 

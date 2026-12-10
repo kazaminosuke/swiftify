@@ -1026,6 +1026,12 @@ private slots:
         QCOMPARE(settings.recentSearches(), store.recentSearches());
         store.removeRecentSearch(QStringLiteral("DECO*27"));
         QCOMPARE(store.recentSearches(), QStringList {QStringLiteral("初音ミク")});
+        // nothing is remembered while history is paused
+        settings.setHistoryPausedUntil(-1);
+        store.setSearchQuery(QStringLiteral("ずっと真夜中でいいのに。"));
+        store.commitSearch();
+        QCOMPARE(store.recentSearches(), QStringList {QStringLiteral("初音ミク")});
+        settings.setHistoryPausedUntil(0);
         settings.setSaveSearchHistory(false);
         QVERIFY(store.recentSearches().isEmpty());
         QVERIFY(settings.recentSearches().isEmpty());

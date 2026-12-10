@@ -118,13 +118,16 @@ StatsStore::StatsStore(Settings *settings, SpotifySession *session, QNetworkAcce
             emit sourceChanged();
             if (usesStatsFm()) refresh();
         });
-        connect(m_settings, &Settings::trackListeningChanged, this, [this] {
-            if (m_tracker) m_tracker->setEnabled(m_settings->trackListening());
+        // a pause stops the tracker without turning tracking off
+        const auto followTracking = [this] {
+            if (m_tracker) m_tracker->setEnabled(m_settings->trackListening() && !m_settings->historyPaused());
+        };
+        connect(m_settings, &Settings::trackListeningChanged, this, [this, followTracking] {
+            followTracking();
             emit trackingChanged();
         });
-        if (m_tracker) {
-            m_tracker->setEnabled(m_settings->trackListening());
-        }
+        connect(m_settings, &Settings::historyPausedUntilChanged, this, followTracking);
+        followTracking();
     }
     if (m_session) {
         // the genres of the local stats come through the library login

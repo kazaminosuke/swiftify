@@ -33,6 +33,7 @@
 #include "audio/AudioShaping.h"
 #include "playback/PlaybackProfiles.h"
 #include "playback/Shuffle.h"
+#include "stats/HistoryPause.h"
 #include "system/dbus/Mpris.h"
 #include "system/dbus/SongNotifier.h"
 
@@ -2728,6 +2729,52 @@ private slots:
         rig.player.resume();
         QTest::qWait(40);
         QCOMPARE(historyRecorded.count(), 1);
+    }
+
+    // nothing heard while history is paused, or with it turned off, goes
+    // to YouTube Music, not even once it resumes before the song ends
+    void youtubeHistoryWaitsOutAPause()
+    {
+        RadioRig rig;
+        rig.player.setYoutubeSignedIn(true);
+        rig.player.setYoutubeHistoryDelayMs(25);
+        HistoryPause pause(&rig.settings);
+        QSignalSpy historyRecorded(&rig.player, &PlaybackController::youtubeHistoryRecorded);
+        const auto sentHistory = [&rig] {
+            return std::any_of(rig.core.pending.cbegin(), rig.core.pending.cend(), [](const auto &call) {
+                return call->name == QLatin1StringView("youtubeRequest")
+                    && call->argument.contains(QLatin1StringView("recordHistory"));
+            });
+        };
+        const auto start = [&rig](const Song &song) {
+            rig.player.play(song, {song});
+            if (auto lyrics = rig.core.take(QStringLiteral("youtubeRequest"))) lyrics->succeed(QStringLiteral("{}"));
+            const auto playCall = rig.core.take(QStringLiteral("playTrack"));
+            QVERIFY(playCall);
+            playCall->succeed();
+            Rig::settle();
+        };
+
+        pause.pauseFor(60);
+        start(youtubeSong(1));
+        QTest::qWait(80);
+        QVERIFY(!sentHistory());
+        // resumed before the song ends: this play still stays out
+        pause.resume();
+        QTest::qWait(80);
+        QVERIFY(!sentHistory());
+
+        // turned off in the settings: the same
+        rig.settings.setYoutubeHistory(false);
+        start(youtubeSong(2));
+        QTest::qWait(80);
+        QVERIFY(!sentHistory());
+        QCOMPARE(historyRecorded.count(), 0);
+
+        // back on, the next song is sent as before
+        rig.settings.setYoutubeHistory(true);
+        start(youtubeSong(3));
+        QTRY_VERIFY(sentHistory());
     }
 
     void incrementalPlaylistAppendScalesCleanly()

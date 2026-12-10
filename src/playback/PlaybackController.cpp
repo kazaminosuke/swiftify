@@ -210,6 +210,8 @@ PlaybackController::PlaybackController(PlaybackCore *core, SpotifySession *sessi
     connect(this, &PlaybackController::currentSongChanged, this, &PlaybackController::updateSleepAhead);
     connect(this, &PlaybackController::repeatModeChanged, this, &PlaybackController::updateSleepAhead);
     connect(this, &PlaybackController::shuffleChanged, this, &PlaybackController::schedulePlaybackSave);
+    connect(m_settings, &Settings::historyPausedUntilChanged, this, &PlaybackController::updateYoutubeHistoryTimer);
+    connect(m_settings, &Settings::youtubeHistoryChanged, this, &PlaybackController::updateYoutubeHistoryTimer);
     // another kind of shuffle reorders what is still to come
     connect(m_settings, &Settings::shuffleModeChanged, this, [this] {
         if (!m_shuffle || m_queue.size() < 2) return;
@@ -2641,6 +2643,12 @@ void PlaybackController::setYoutubeHistoryDelayMs(int delayMs)
 
 void PlaybackController::updateYoutubeHistoryTimer()
 {
+    // a play heard while history is paused, or with it turned off, is
+    // never sent, even once history resumes before the song ends
+    if (m_currentSong && m_currentSong->isYoutubeMusic() && m_playing && !m_youtubeHistoryInFlight
+        && (!m_settings->youtubeHistory() || m_settings->historyPaused())) {
+        m_youtubeHistoryRecorded = true;
+    }
     const bool eligible = m_youtubeMusic && m_youtubeSignedIn && m_currentSong
         && m_currentSong->isYoutubeMusic() && !m_currentSong->spotifyId().isEmpty()
         && m_playing && !m_loading && !m_youtubeHistoryRecorded && !m_youtubeHistoryInFlight;
@@ -2671,7 +2679,8 @@ void PlaybackController::updateYoutubeHistoryTimer()
 void PlaybackController::triggerYoutubeHistoryReport()
 {
     if (!m_youtubeMusic || !m_youtubeSignedIn || !m_currentSong || !m_currentSong->isYoutubeMusic()
-        || !m_playing || m_loading || m_youtubeHistoryRecorded || m_youtubeHistoryInFlight) {
+        || !m_playing || m_loading || m_youtubeHistoryRecorded || m_youtubeHistoryInFlight
+        || !m_settings->youtubeHistory() || m_settings->historyPaused()) {
         return;
     }
     if (m_ytHeardElapsed.isValid()) {

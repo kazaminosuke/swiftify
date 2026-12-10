@@ -643,6 +643,57 @@ Item {
             }
 
             ContentSection {
+                title: qsTr("Pause History")
+                symbol: "history_toggle_off"
+
+                NoteText {
+                    objectName: "historyPauseState"
+                    text: !HistoryPause.paused
+                        ? qsTr("While history is paused, what you play isn't counted in your stats or added to your YouTube Music history, and searches aren't remembered.")
+                        : HistoryPause.until.getTime() > 0
+                        ? qsTr("History is paused until %1.").arg(HistoryPause.until.toLocaleTimeString(Qt.locale(), Locale.ShortFormat))
+                        : qsTr("History is paused until you resume it.")
+                }
+                Flow {
+                    x: 8
+                    width: parent.width - 16
+                    spacing: 8
+                    topPadding: 4
+
+                    TextButton {
+                        objectName: "pauseHistoryHourButton"
+                        visible: !HistoryPause.paused
+                        variant: TextButton.Tonal
+                        symbol: "timer"
+                        text: qsTr("Pause for an Hour")
+                        onClicked: HistoryPause.pauseFor(60)
+                    }
+                    TextButton {
+                        objectName: "pauseHistoryButton"
+                        visible: !HistoryPause.paused
+                        variant: TextButton.Tonal
+                        symbol: "pause"
+                        text: qsTr("Pause Until I Resume")
+                        onClicked: HistoryPause.pauseFor(0)
+                    }
+                    TextButton {
+                        objectName: "resumeHistoryButton"
+                        visible: HistoryPause.paused
+                        symbol: "play_arrow"
+                        text: qsTr("Resume History")
+                        onClicked: HistoryPause.resume()
+                    }
+                }
+                ConfigSwitch {
+                    objectName: "youtubeHistorySwitch"
+                    visible: Library.youtubeMusic
+                    text: qsTr("Add songs I play to my YouTube Music history")
+                    checked: Settings.youtubeHistory
+                    onToggledTo: (checked) => Settings.youtubeHistory = checked
+                }
+            }
+
+            ContentSection {
                 visible: Library.youtubeMusic
                 title: qsTr("Search History")
                 symbol: "manage_search"

@@ -98,6 +98,12 @@ StyledMenu {
     }
     StyledMenuSeparator {}
     StyledMenuItem {
+        objectName: "historyPauseItem"
+        text: HistoryPause.paused ? qsTr("Resume History") : qsTr("Pause History for an Hour")
+        symbol: HistoryPause.paused ? "history" : "history_toggle_off"
+        onTriggered: HistoryPause.paused ? HistoryPause.resume() : HistoryPause.pauseFor(60)
+    }
+    StyledMenuItem {
         text: qsTr("Settings…")
         symbol: "settings"
         onTriggered: UiState.settingsRequested()

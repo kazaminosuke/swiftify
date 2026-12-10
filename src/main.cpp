@@ -28,6 +28,7 @@
 #include "audio/AudioShaping.h"
 #include "playback/PlaybackProfiles.h"
 #include "library/ArtistInfo.h"
+#include "stats/HistoryPause.h"
 #include "core/RustCore.h"
 #include "library/LibraryStore.h"
 #include "library/LocalLibrary.h"
@@ -404,6 +405,7 @@ int main(int argc, char *argv[])
     SpectrumSource spectrum(&core, &player);
     PlayHistory listeningHistory(PlayHistory::defaultPath());
     PlayTracker listeningTracker(&player, &listeningHistory);
+    HistoryPause historyPause(&settings);
     // the Favourites shuffle leans on what was heard most, and lately
     player.setPlayCounts([&listeningHistory] { return listeningHistory.songPlays(); });
     StatsStore stats(&settings, &session, &network, &listeningHistory, &listeningTracker);
