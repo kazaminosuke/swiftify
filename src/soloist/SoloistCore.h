@@ -78,7 +78,9 @@ public:
     void preloadTrack(const QString &spotifyUri, bool preloadStandby) override;
     QCoro::Task<> crossfadeTrack(QString spotifyUri, quint32 durationMs) override;
     QCoro::Task<> playFile(QString path) override;
+    QCoro::Task<> crossfadeFile(QString path, quint32 durationMs) override;
     QCoro::Task<> restartAudioOutput() override;
+    QCoro::Task<QByteArray> hear(QString song, CancelToken token) override;
     QCoro::Task<QString> lyricsJson(QString spotifyUri) override;
     QCoro::Task<QString> playlistJson(QString playlistUri) override;
     QCoro::Task<QString> artistTopTracksJson(QString artistUri) override;

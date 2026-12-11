@@ -450,6 +450,13 @@ private slots:
         QCoro::waitFor(file);
         m_fallback->duration = 1234;
         QCOMPARE(m_core->playbackDurationMs(), 1234u);
+        // one file fades into the next there
+        auto next = m_core->crossfadeFile(QStringLiteral("/music/next.flac"), 3000);
+        const auto fade = m_fallback->take(QStringLiteral("crossfadeFile"));
+        QVERIFY(fade);
+        QCOMPARE(fade->argument, QStringLiteral("/music/next.flac"));
+        fade->succeed();
+        QCoro::waitFor(next);
         m_core->pause();
         QVERIFY(m_fallback->log.contains(QStringLiteral("pause")));
     }

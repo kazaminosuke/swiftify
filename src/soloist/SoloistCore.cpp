@@ -853,6 +853,17 @@ QCoro::Task<> SoloistCore::playFile(QString path)
     co_await m_fallback->playFile(path);
 }
 
+QCoro::Task<> SoloistCore::crossfadeFile(QString path, quint32 durationMs)
+{
+    // only a file plays where another can fade in over it
+    if (!m_localActive) {
+        co_await playFile(path);
+        co_return;
+    }
+    ++m_requests;
+    co_await m_fallback->crossfadeFile(path, durationMs);
+}
+
 QCoro::Task<> SoloistCore::restartAudioOutput()
 {
     if (m_localActive || m_routed) {
@@ -1010,6 +1021,11 @@ void SoloistCore::reset()
 quint64 SoloistCore::generation() const
 {
     return m_fallback->generation();
+}
+
+QCoro::Task<QByteArray> SoloistCore::hear(QString song, CancelToken token)
+{
+    co_return co_await m_fallback->hear(song, token);
 }
 
 QCoro::Task<QString> SoloistCore::lyricsJson(QString spotifyUri)
