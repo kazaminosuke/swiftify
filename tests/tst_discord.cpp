@@ -501,7 +501,7 @@ private slots:
         FakeCore core;
         SpotifySession session(&core, &credentials, &network, &errors);
         PlaybackController player(&core, &session, &settings, &errors);
-        DiscordPresence presence(&player, &settings, nullptr, [&] { return QStringList {server.fullServerName()}; }, 100);
+        DiscordPresence presence(&player, &settings, nullptr, [&] { return QStringList {server.fullServerName()}; }, 1000);
 
         settings.setDiscordApplicationId(QStringLiteral("123456789012345678"));
         settings.setDiscordEnabled(true);
