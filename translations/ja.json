@@ -1104,5 +1104,7 @@
   "For local files too": "ローカルファイルにも使う",
   "Asks for lyrics of music files that have none beside them, by the title and artist in their tags.": "歌詞ファイルのない音楽ファイルの歌詞を、タグの曲名とアーティスト名で探します。",
   "Words only: vocal synthesizer songs": "同期なしの歌詞（ボカロ曲など）",
-  "Songs in the folders you add appear here. You can also drop them onto the window.": "追加したフォルダーの曲がここに表示されます。ウィンドウへのドラッグ＆ドロップでも追加できます。"
+  "Songs in the folders you add appear here. You can also drop them onto the window.": "追加したフォルダーの曲がここに表示されます。ウィンドウへのドラッグ＆ドロップでも追加できます。",
+  "Turn Off Karaoke": "カラオケをオフ",
+  "Turns down the singer, and whatever else is in the middle of the recording.": "ボーカルなど、左右の中央で鳴っている音を小さくします。"
 }

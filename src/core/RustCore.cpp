@@ -437,6 +437,11 @@ void RustCore::setEqualizer(const QList<float> &gainsDb)
     throwIfError(swiftify_core_set_equalizer(m_core, gainsDb.constData(), size_t(gainsDb.size())));
 }
 
+void RustCore::setVocalReduction(float strength)
+{
+    throwIfError(swiftify_core_set_vocal_reduction(m_core, strength));
+}
+
 void RustCore::setChannelMix(float balance, bool mono, bool swap, int crossfeed)
 {
     throwIfError(swiftify_core_set_channel_mix(m_core, balance, mono, swap, uint32_t(std::clamp(crossfeed, 0, 3))));

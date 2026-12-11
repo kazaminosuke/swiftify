@@ -1098,6 +1098,11 @@ void SoloistCore::setChannelMix(float balance, bool mono, bool swap, int crossfe
     m_fallback->setChannelMix(balance, mono, swap, crossfeed);
 }
 
+void SoloistCore::setVocalReduction(float strength)
+{
+    m_fallback->setVocalReduction(strength);
+}
+
 void SoloistCore::setParametricEq(float preampDb, const QList<ParametricFilter> &filters)
 {
     m_fallback->setParametricEq(preampDb, filters);

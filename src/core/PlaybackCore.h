@@ -143,6 +143,8 @@ public:
     virtual void setEqualizer(const QList<float> &gainsDb) = 0;
     /// balance -1..1, mono, swapped sides, crossfeed 0 off or a libbs2b level 1..3
     virtual void setChannelMix(float, bool, bool, int) {}
+    /// karaoke: how much of the voice is taken out of songs, 0 to 1
+    virtual void setVocalReduction(float) {}
     /// a parametric profile after the equalizer; no filters clears it
     virtual void setParametricEq(float, const QList<ParametricFilter> &) {}
 

@@ -995,6 +995,8 @@ pub unsafe extern "C" fn swiftify_core_analysis(core: *const SwiftifyCore) -> *m
         .to_string(),
     )
 }
+fallible_call!(swiftify_core_set_vocal_reduction(strength: f32)
+    => |core| core.set_vocal_reduction(strength));
 fallible_call!(swiftify_core_set_channel_mix(balance: f32, mono: bool, swap: bool, crossfeed: u32)
     => |core| core.set_channel_mix(balance, mono, swap, crossfeed.min(255) as u8));
 

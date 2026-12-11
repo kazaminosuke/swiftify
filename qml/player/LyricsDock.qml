@@ -59,7 +59,26 @@ Item {
         onTriggered: LyricsTools.dismiss()
     }
 
+    // while it is on it stays, to be found again
     IconButton {
+        objectName: "lyricsKaraokeButton"
+        anchors.right: tools.left
+        anchors.bottom: parent.bottom
+        anchors.margins: 10
+        anchors.rightMargin: 4
+        Reveal.shown: (root.toolsShown || Sound.karaoke) && !root.open && Player.hasSong && Player.hasLyrics
+        scheme: root.scheme
+        size: 40
+        iconSize: 21
+        variant: root.glass ? IconButton.Standard : IconButton.Tonal
+        symbol: "mic"
+        toggled: Sound.karaoke
+        tooltip: Sound.karaoke ? qsTr("Turn Off Karaoke") : qsTr("Karaoke")
+        onClicked: Sound.karaoke = !Sound.karaoke
+    }
+
+    IconButton {
+        id: tools
         objectName: "lyricsToolsButton"
         anchors.right: parent.right
         anchors.bottom: parent.bottom

@@ -62,6 +62,7 @@ mod output;
 #[cfg(feature = "spotify")]
 mod playlist;
 mod crossfeed;
+mod karaoke;
 mod silence;
 mod spectrum;
 
@@ -581,6 +582,14 @@ impl SpotifyCore {
             swap,
             crossfeed: crossfeed::CrossfeedLevel::from_code(crossfeed),
         };
+        self.dsp.set(settings);
+        Ok(())
+    }
+
+    /// karaoke: how much of the voice is taken out of songs, 0 to 1
+    pub fn set_vocal_reduction(&self, strength: f32) -> Result<(), String> {
+        let mut settings = self.dsp.get();
+        settings.vocal_reduction = strength;
         self.dsp.set(settings);
         Ok(())
     }

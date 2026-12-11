@@ -67,6 +67,9 @@ class AudioShaping : public QObject {
     Q_PROPERTY(double balance READ balance WRITE setBalance NOTIFY channelMixChanged FINAL)
     Q_PROPERTY(bool mono READ isMono WRITE setMono NOTIFY channelMixChanged FINAL)
     Q_PROPERTY(bool swapChannels READ swapsChannels WRITE setSwapChannels NOTIFY channelMixChanged FINAL)
+    /// karaoke takes the voice out of songs, or `vocalReduction` (0 to 1) of it
+    Q_PROPERTY(bool karaoke READ isKaraoke WRITE setKaraoke NOTIFY karaokeChanged FINAL)
+    Q_PROPERTY(double vocalReduction READ vocalReduction WRITE setVocalReduction NOTIFY karaokeChanged FINAL)
     /// headphone crossfeed: 0 off, 1 default, 2 Chu Moy, 3 Jan Meier (libbs2b)
     Q_PROPERTY(int crossfeed READ crossfeed WRITE setCrossfeed NOTIFY channelMixChanged FINAL)
     /// the imported parametric profile's file name, empty without one
@@ -115,6 +118,10 @@ public:
     void setMono(bool mono);
     bool swapsChannels() const { return m_swapChannels; }
     void setSwapChannels(bool swap);
+    bool isKaraoke() const { return m_karaoke; }
+    void setKaraoke(bool karaoke);
+    double vocalReduction() const { return m_vocalReduction; }
+    void setVocalReduction(double strength);
     int crossfeed() const { return m_crossfeed; }
     void setCrossfeed(int level);
     QString parametricName() const { return m_parametricName; }
@@ -156,6 +163,7 @@ signals:
     void presetsChanged();
     void neutralChanged();
     void channelMixChanged();
+    void karaokeChanged();
     void parametricChanged();
     void layerChanged();
     /// a control the profile holds was moved: the profile keeps the change
@@ -167,6 +175,7 @@ private:
     void applyEqualizer();
     void applyShaping();
     void applyChannelMix();
+    void applyKaraoke();
     void applyParametric();
     void storeChannelMix();
     void storePresets();
@@ -185,6 +194,8 @@ private:
     bool m_mono = false;
     bool m_swapChannels = false;
     int m_crossfeed = 0;
+    bool m_karaoke = false;
+    double m_vocalReduction = 1;
     ParametricProfile m_parametric;
     QString m_parametricName;
     bool m_parametricEnabled = true;

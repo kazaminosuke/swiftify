@@ -193,12 +193,14 @@ public:
     {
         channelMix = QStringLiteral("%1 %2 %3 %4").arg(balance).arg(mono).arg(swap).arg(crossfeed);
     }
+    void setVocalReduction(float strength) override { vocalReduction = strength; }
     void setParametricEq(float preampDb, const QList<ParametricFilter> &filters) override
     {
         parametricPreamp = preampDb;
         parametric = filters;
     }
     QString channelMix;
+    float vocalReduction = 0;
     float parametricPreamp = 0;
     QList<ParametricFilter> parametric;
 

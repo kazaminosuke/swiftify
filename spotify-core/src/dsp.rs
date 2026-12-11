@@ -28,6 +28,7 @@ use std::{
 };
 
 use crate::crossfeed::{Crossfeed, CrossfeedLevel};
+use crate::karaoke::VocalReducer;
 use crate::spectrum::NUM_CHANNELS;
 #[cfg(test)]
 use crate::spectrum::SAMPLE_RATE;
@@ -128,6 +129,8 @@ pub(crate) struct DspSettings {
     pub parametric_count: usize,
     pub parametric_preamp_db: f32,
     pub channels: ChannelMix,
+    /// karaoke: how much of the voice is taken out, 0 to 1
+    pub vocal_reduction: f32,
     /// duration factor: 0.5 plays the track in twice the time.
     pub tempo: f32,
     pub pitch_semitones: f32,
@@ -145,6 +148,7 @@ impl Default for DspSettings {
             parametric_count: 0,
             parametric_preamp_db: 0.0,
             channels: ChannelMix::default(),
+            vocal_reduction: 0.0,
             tempo: 1.0,
             pitch_semitones: 0.0,
             preserves_pitch: true,
@@ -187,6 +191,11 @@ impl DspSettings {
             self.channels.balance = 0.0;
         }
         self.channels.balance = self.channels.balance.clamp(-1.0, 1.0);
+        self.vocal_reduction = if self.vocal_reduction.is_finite() {
+            self.vocal_reduction.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         self.pitch_semitones = if self.pitch_semitones.is_finite() {
             self.pitch_semitones.clamp(-12.0, 12.0)
         } else {
@@ -276,6 +285,8 @@ pub(crate) struct DspProcessor {
     /// one chain of the profile's filters for each channel
     parametric: Vec<Vec<Biquad>>,
     crossfeed: Option<Crossfeed>,
+    /// there while the voice is being taken out
+    reducer: Option<VocalReducer>,
     resampler: Resampler,
     stretch: TimeStretch,
 }
@@ -291,6 +302,7 @@ impl DspProcessor {
                 .collect(),
             parametric: parametric_chains(&settings, sample_rate, channels),
             crossfeed: settings.channels.crossfeed.map(|level| Crossfeed::new(level, sample_rate)),
+            reducer: None,
             resampler: Resampler::default(),
             stretch: TimeStretch::new(),
             settings,
@@ -302,14 +314,35 @@ impl DspProcessor {
     /// be overlap-added onto the head of the next.
     #[cfg(feature = "spotify")]
     pub(crate) fn reset(&mut self) {
+        self.reducer = None;
         self.resampler = Resampler::default();
         self.stretch = TimeStretch::new();
     }
 
     pub(crate) fn process(&mut self, samples: Vec<f32>) -> Vec<f32> {
         self.refresh();
+        let samples = self.reduce_vocals(samples);
+        self.shape(samples)
+    }
 
-        let mut samples = samples;
+    fn reduce_vocals(&mut self, mut samples: Vec<f32>) -> Vec<f32> {
+        let strength = self.settings.vocal_reduction;
+        if self.reducer.is_none() && strength > 0.0 && self.equalizers.len() == 2 {
+            self.reducer = Some(VocalReducer::new(self.sample_rate));
+        }
+        let Some(reducer) = &mut self.reducer else {
+            return samples;
+        };
+        reducer.set_strength(strength);
+        samples = reducer.process(&samples);
+        // off, and faded out: what it held back follows, and it is gone
+        if let Some(reducer) = self.reducer.take_if(|reducer| reducer.is_resting()) {
+            samples.extend(reducer.finish());
+        }
+        samples
+    }
+
+    fn shape(&mut self, mut samples: Vec<f32>) -> Vec<f32> {
         let preamp = self.settings.preamp_factor();
         if (preamp - 1.0).abs() > 1e-4 {
             for sample in &mut samples {
@@ -342,15 +375,18 @@ impl DspProcessor {
         self.settings.tempo
     }
 
-    /// Emit the pending overlap at local-file EOF. Limit the padding to the
+    /// Emit what is held back at local-file EOF. Limit the padding to the
     /// requested output length so zero input does not extend the recording.
     pub(crate) fn finish(&mut self, frames: usize) -> Vec<f32> {
+        let mut tail = match self.reducer.take() {
+            Some(reducer) => self.shape(reducer.finish()),
+            None => Vec::new(),
+        };
         let stretch = self.settings.stretch_factor();
-        if frames == 0 || (stretch - 1.0).abs() <= 1e-4 {
-            return Vec::new();
+        if frames > 0 && (stretch - 1.0).abs() > 1e-4 {
+            let padding = (frames as f64 / f64::from(stretch)).ceil() as usize + FRAME + 2 * SEARCH as usize;
+            tail.extend(self.stretch.process(&vec![0.0; padding * CHANNELS], stretch));
         }
-        let padding = (frames as f64 / f64::from(stretch)).ceil() as usize + FRAME + 2 * SEARCH as usize;
-        let mut tail = self.stretch.process(&vec![0.0; padding * CHANNELS], stretch);
         tail.truncate(frames * CHANNELS);
         tail
     }

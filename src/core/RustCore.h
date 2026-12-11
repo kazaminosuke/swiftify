@@ -83,6 +83,7 @@ public:
     void setPreampGain(float gainDb) override;
     void setEqualizer(const QList<float> &gainsDb) override;
     void setChannelMix(float balance, bool mono, bool swap, int crossfeed) override;
+    void setVocalReduction(float strength) override;
     void setParametricEq(float preampDb, const QList<ParametricFilter> &filters) override;
 
     bool sessionIsValid() const override;

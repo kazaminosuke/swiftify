@@ -575,6 +575,35 @@ Item {
         }
 
         Card {
+            objectName: "soundKaraokeCard"
+            SwitchLine {
+                objectName: "soundKaraoke"
+                text: qsTr("Karaoke")
+                checked: Sound.karaoke
+                onToggled: (checked) => Sound.karaoke = checked
+            }
+            StyledText {
+                width: parent.width
+                text: qsTr("Turns down the singer, and whatever else is in the middle of the recording.")
+                wrapMode: Text.Wrap
+                font.pixelSize: Appearance.fontSize.smaller
+                color: root.secondaryText
+            }
+            ControlRow {
+                objectName: "soundVocalReduction"
+                visible: Sound.karaoke
+                symbol: "mic_off"
+                from: 0.1
+                to: 1
+                stepSize: 0.05
+                value: Sound.vocalReduction
+                modified: true
+                valueText: "−" + Math.round(Sound.vocalReduction * 100) + "%"
+                onMoved: (value) => Sound.vocalReduction = value
+            }
+        }
+
+        Card {
             objectName: "soundChannelsCard"
             StyledText {
                 text: qsTr("Channels")

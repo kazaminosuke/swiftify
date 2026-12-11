@@ -48,6 +48,8 @@ const QString kPresetsKey = QStringLiteral("audioEqualizerPresets");
 const QString kTempoKey = QStringLiteral("audioPlaybackTempo");
 const QString kPitchKey = QStringLiteral("audioPlaybackPitch");
 const QString kPreservesPitchKey = QStringLiteral("audioPreservesPitch");
+const QString kKaraokeKey = QStringLiteral("karaoke");
+const QString kVocalReductionKey = QStringLiteral("vocalReduction");
 const QString kChannelMixKey = QStringLiteral("audioChannelMix");
 const QString kParametricKey = QStringLiteral("audioParametricProfile");
 const QString kParametricNameKey = QStringLiteral("audioParametricName");
@@ -161,6 +163,8 @@ AudioShaping::AudioShaping(PlaybackCore *core, Settings *settings, SpotifySessio
     m_balance = bounded(mix.value(QStringLiteral("balance")).toDouble(), -1.0, 1.0, 0.0);
     m_mono = mix.value(QStringLiteral("mono")).toBool();
     m_swapChannels = mix.value(QStringLiteral("swap")).toBool();
+    m_karaoke = m_settings->value(kKaraokeKey).toBool();
+    m_vocalReduction = bounded(m_settings->value(kVocalReductionKey, 1.0).toDouble(), 0.1, 1.0, 1.0);
     m_crossfeed = std::clamp(mix.value(QStringLiteral("crossfeed")).toInt(), 0, 3);
     const QString profile = m_settings->value(kParametricKey).toString();
     if (!profile.isEmpty()) {
@@ -244,7 +248,7 @@ bool AudioShaping::isFlat() const
 bool AudioShaping::isNeutral() const
 {
     return isFlat() && std::abs(m_preampGain) < 0.01 && std::abs(tempo() - 1) < 0.001 && std::abs(m_pitch) < 0.001
-        && std::abs(m_balance) < 0.001 && !m_mono && !m_swapChannels && m_crossfeed == 0
+        && std::abs(m_balance) < 0.001 && !m_mono && !m_swapChannels && m_crossfeed == 0 && !m_karaoke
         && (m_parametric.filters.isEmpty() || !m_parametricEnabled);
 }
 
@@ -278,6 +282,26 @@ void AudioShaping::setCrossfeed(int level)
     if (level == m_crossfeed) return;
     m_crossfeed = level;
     storeChannelMix();
+}
+
+void AudioShaping::setKaraoke(bool karaoke)
+{
+    if (karaoke == m_karaoke) return;
+    m_karaoke = karaoke;
+    m_settings->setValue(kKaraokeKey, karaoke);
+    applyKaraoke();
+    emit karaokeChanged();
+    emit neutralChanged();
+}
+
+void AudioShaping::setVocalReduction(double strength)
+{
+    strength = bounded(strength, 0.1, 1.0, m_vocalReduction);
+    if (strength == m_vocalReduction) return;
+    m_vocalReduction = strength;
+    m_settings->setValue(kVocalReductionKey, strength);
+    applyKaraoke();
+    emit karaokeChanged();
 }
 
 void AudioShaping::storeChannelMix()
@@ -545,7 +569,16 @@ void AudioShaping::apply()
     applyEqualizer();
     applyShaping();
     applyChannelMix();
+    applyKaraoke();
     applyParametric();
+}
+
+void AudioShaping::applyKaraoke()
+{
+    try {
+        m_core->setVocalReduction(m_karaoke ? float(m_vocalReduction) : 0.0f);
+    } catch (const SpotifyError &) {
+    }
 }
 
 void AudioShaping::applyChannelMix()

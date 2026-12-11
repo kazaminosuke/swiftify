@@ -219,7 +219,7 @@ impl LocalTrackSource {
                 if let Some(mut tap) = self.analysis_tap.take() {
                     tap.finish(true);
                 }
-                // what the stretcher still holds
+                // what the stretcher and the karaoke still hold
                 let outstanding = ((self.decoded_frames as f64 - self.shaped_media)
                     / self.block_tempo)
                     .round()
@@ -324,9 +324,13 @@ mod tests {
     }
 
     fn play(path: &std::path::Path, skip: bool) -> Vec<PcmFrame> {
+        play_through(path, skip, SharedDsp::new())
+    }
+
+    fn play_through(path: &std::path::Path, skip: bool, dsp: SharedDsp) -> Vec<PcmFrame> {
         let opened = PlaybackMedia::File(path.to_owned()).open(MediaCancellation::default()).unwrap();
         let mut source = LocalTrackSource::new(
-            opened.decoder, SharedSpectrum::new(), RATE, Duration::ZERO, SharedDsp::new(), 1.0,
+            opened.decoder, SharedSpectrum::new(), RATE, Duration::ZERO, dsp, 1.0,
             Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(skip)), None,
         );
         let mut frames = Vec::new();
@@ -339,6 +343,27 @@ mod tests {
             frames.extend_from_slice(&block[..count]);
         }
         frames
+    }
+
+    #[test]
+    fn karaoke_keeps_the_length_and_the_clock() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("song.wav");
+        song(&path, &[(true, 1.0), (false, 1.0), (true, 1.0)]);
+        for tempo in [1.0, 1.25] {
+            let dsp = SharedDsp::new();
+            dsp.set(crate::dsp::DspSettings { vocal_reduction: 1.0, tempo, ..Default::default() });
+            let frames = play_through(&path, false, dsp);
+            let length = 3.0 * RATE as f32 / tempo;
+            assert!((frames.len() as f32 - length).abs() < RATE as f32 * 0.03, "{} of {length}", frames.len());
+            assert!((frames.last().unwrap().media_end.as_secs_f64() - 3.0).abs() < 0.03);
+            // the second tone is where the recording has it
+            let tone = frames.iter()
+                .position(|frame| frame.stereo[0].abs() > 0.05 && frame.media_end.as_secs_f64() > 1.5)
+                .unwrap();
+            let at = frames[tone].media_end.as_secs_f64();
+            assert!((at - 2.0).abs() < 0.03, "{at}");
+        }
     }
 
     #[test]

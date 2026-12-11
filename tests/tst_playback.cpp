@@ -2533,14 +2533,20 @@ private slots:
             sound.setCrossfeed(7);
             sound.setMono(true);
             QCOMPARE(rig.core.channelMix, QStringLiteral("-0.5 1 0 3"));
+            QCOMPARE(rig.core.vocalReduction, 0.0f);
+            sound.setKaraoke(true);
+            QCOMPARE(rig.core.vocalReduction, 1.0f);
+            sound.setVocalReduction(0.75);
             QVERIFY(!sound.importParametricEq(QUrl::fromLocalFile(rig.directory.filePath(QStringLiteral("none.txt")))).isEmpty());
         }
         // a new start plays through what was chosen
         rig.core.parametric.clear();
         rig.core.channelMix.clear();
+        rig.core.vocalReduction = 0;
         AudioShaping restored(&rig.core, &rig.settings, &rig.session);
         QCOMPARE(rig.core.parametric.size(), 3);
         QCOMPARE(rig.core.channelMix, QStringLiteral("-0.5 1 0 3"));
+        QCOMPARE(rig.core.vocalReduction, 0.75f);
         QVERIFY(restored.parametricName().startsWith(QLatin1StringView("HD 600 ParametricEQ")));
         restored.clearParametricEq();
         QVERIFY(rig.core.parametric.isEmpty());

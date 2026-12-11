@@ -1091,5 +1091,7 @@
   "For local files too": "И для локальных файлов",
   "Asks for lyrics of music files that have none beside them, by the title and artist in their tags.": "Ищет тексты для файлов без своего текста по названию и исполнителю из тегов.",
   "Words only: vocal synthesizer songs": "Только слова: песни с вокалоидами",
-  "Songs in the folders you add appear here. You can also drop them onto the window.": "Здесь появятся песни из добавленных папок. Их можно и перетащить в окно."
+  "Songs in the folders you add appear here. You can also drop them onto the window.": "Здесь появятся песни из добавленных папок. Их можно и перетащить в окно.",
+  "Turn Off Karaoke": "Выключить караоке",
+  "Turns down the singer, and whatever else is in the middle of the recording.": "Приглушает вокал и всё остальное, что звучит по центру записи."
 }

@@ -134,6 +134,9 @@ char *swiftify_core_analysis(const SwiftifyCore *core);
  * 3 Jan Meier (libbs2b levels). null on success, else an error to free. */
 char *swiftify_core_set_channel_mix(const SwiftifyCore *core, float balance, bool mono, bool swap,
                                     uint32_t crossfeed);
+/* karaoke: how much of the voice to take out of songs, 0 to 1. null on
+ * success, else an error to free. */
+char *swiftify_core_set_vocal_reduction(const SwiftifyCore *core, float strength);
 /* a parametric equalizer: count filters of (kind, Hz, dB, Q); kind 0 peaking,
  * 1 low shelf, 2 high shelf, 3 low pass, 4 high pass. count 0 clears it. */
 char *swiftify_core_set_parametric_eq(const SwiftifyCore *core, float preamp_db, const float *bands,
