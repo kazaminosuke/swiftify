@@ -47,6 +47,7 @@ T.AbstractButton {
     hoverEnabled: true
     // click focus would let other mouse buttons grab and press it
     focusPolicy: Qt.TabFocus
+    Accessible.name: qsTranslate("Genres", name)
     scale: down ? 0.95 : (hovered ? 1.03 : 1)
 
     Behavior on scale {

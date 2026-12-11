@@ -821,6 +821,8 @@ ApplicationWindow {
         id: appWindowControls
         parent: viewport
         objectName: "appWindowControls"
+        // over the immersive player, which fills the window under them
+        z: 1
         x: Settings.windowControlsOnRight ? parent.width - width - 12 : 12
         y: 8
         visible: window.inAppWindowControls && window.visibility !== Window.FullScreen

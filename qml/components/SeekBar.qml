@@ -55,6 +55,12 @@ Item {
     implicitHeight: 24
     enabled: Player.hasSong && durationMs > 0
 
+    Accessible.role: Accessible.Slider
+    Accessible.name: qsTr("Playback position")
+    Accessible.description: Format.playbackTime(positionMs) + " / " + Format.playbackTime(durationMs)
+    Accessible.onIncreaseAction: Player.seekBy(5000)
+    Accessible.onDecreaseAction: Player.seekBy(-5000)
+
     onPositionMsChanged: {
         positionAnchorMs = positionMs
         clockAnchor = progressClock.value

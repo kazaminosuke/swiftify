@@ -92,10 +92,7 @@ Flickable {
             titleSize: 38
 
             actions: [
-                TextButton {
-                    iconOnly: parent ? parent.compactActions : false
-                    compactSize: parent ? parent.actionSize : 48
-                    implicitHeight: iconOnly ? compactSize : 48
+                HeroButton {
                     wavy: true
                     symbol: "play_arrow"
                     burst: "play"
@@ -103,11 +100,8 @@ Flickable {
                     enabled: Library.artistTopSongs.count > 0 || root.hasVideos
                     onClicked: Player.playFromModel(Library.artistTopSongs.count > 0 ? Library.artistTopSongs : Library.artistVideos, 0)
                 },
-                TextButton {
+                HeroButton {
                     visible: Library.youtubeSignedIn && Library.currentArtistSubscribeKnown
-                    iconOnly: parent ? parent.compactActions : false
-                    compactSize: parent ? parent.actionSize : 48
-                    implicitHeight: iconOnly ? compactSize : 48
                     variant: Library.currentArtistSubscribed ? TextButton.Outlined : TextButton.Tonal
                     symbol: Library.currentArtistSubscribed ? "how_to_reg" : "person_add"
                     text: Library.currentArtistSubscribed ? qsTr("Subscribed") : qsTr("Subscribe")

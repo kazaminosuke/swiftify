@@ -414,9 +414,10 @@ FocusScope {
             anchors.leftMargin: 24
             y: Math.max(18, (Settings.windowControlsOnRight ? 0 : root.titleBarInset) + 6)
             scheme: root.scheme
-            symbol: "close"
+            // down, back into the player bar: the window has its own cross
+            symbol: "keyboard_arrow_down"
             size: 34
-            iconSize: 18
+            iconSize: 22
             iconColor: "white"
             colBackground: Qt.rgba(1, 1, 1, 0.12)
             colBackgroundHover: Qt.rgba(1, 1, 1, 0.2)
@@ -470,7 +471,7 @@ FocusScope {
             segments: [
                 Segment { symbol: "image"; tooltip: qsTr("Artwork") },
                 Segment { symbol: "lyrics"; tooltip: qsTr("Lyrics"); enabled: root.lyricsAvailable },
-                Segment { symbol: "queue_music"; tooltip: qsTr("Playing Next") },
+                Segment { symbol: "queue_music"; tooltip: qsTr("Queue") },
                 Segment { symbol: "bedtime"; tooltip: qsTr("Sleep Timer") },
                 Segment { symbol: "tune"; tooltip: qsTr("Sound") }
             ]

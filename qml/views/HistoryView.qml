@@ -54,10 +54,7 @@ SongListPage {
             }
         }
         actions: [
-            TextButton {
-                iconOnly: parent ? parent.compactActions : false
-                compactSize: parent ? parent.actionSize : 48
-                implicitHeight: iconOnly ? compactSize : 48
+            HeroButton {
                 wavy: true
                 symbol: "play_arrow"
                 burst: "play"
@@ -65,10 +62,7 @@ SongListPage {
                 enabled: root.songs.count > 0
                 onClicked: Player.playFromModel(root.songs, 0)
             },
-            TextButton {
-                iconOnly: parent ? parent.compactActions : false
-                compactSize: parent ? parent.actionSize : 48
-                implicitHeight: iconOnly ? compactSize : 48
+            HeroButton {
                 variant: TextButton.Tonal
                 symbol: "refresh"
                 text: qsTr("Refresh")

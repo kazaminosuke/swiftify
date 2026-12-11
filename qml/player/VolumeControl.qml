@@ -60,6 +60,7 @@ Item {
         }
 
         StyledSlider {
+            Accessible.name: qsTr("Volume")
             anchors.left: parent.left
             anchors.leftMargin: 12
             anchors.right: button.left

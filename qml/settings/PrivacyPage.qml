@@ -30,13 +30,12 @@ SettingsPage {
 
         SettingRow {
             objectName: "historyPauseState"
-            readonly property string state: !HistoryPause.paused
+            note: !HistoryPause.paused
                 ? qsTr("While history is paused, what you play isn't counted in your stats or added to your YouTube Music history, and searches aren't remembered.")
                 : HistoryPause.until.getTime() > 0
                 ? qsTr("History is paused until %1.").arg(HistoryPause.until.toLocaleTimeString(Qt.locale(), Locale.ShortFormat))
                 : qsTr("History is paused until you resume it.")
             text: HistoryPause.paused ? qsTr("History is paused") : qsTr("History is on")
-            note: state
 
             Flow {
                 width: parent.width

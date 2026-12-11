@@ -43,7 +43,7 @@ SongListPage {
     hero: CollectionHero {
         kind: "PLAYLIST"
         title: Library.likedView ? qsTr("Liked Songs") : (Library.youtubeMusic ? qsTr("Library Songs") : qsTr("Favourite Songs"))
-        facts: Format.joined([Format.songCount(root.collection.count), Format.totalDuration(root.collection.totalDurationMs)], "  •  ")
+        facts: root.signedOut ? "" : Format.joined([Format.songCount(root.collection.count), Format.totalDuration(root.collection.totalDurationMs)], "  •  ")
 
         artwork: Rectangle {
             anchors.fill: parent
@@ -70,21 +70,17 @@ SongListPage {
         }
 
         actions: [
-            TextButton {
-                iconOnly: parent ? parent.compactActions : false
-                compactSize: parent ? parent.actionSize : 48
-                implicitHeight: iconOnly ? compactSize : 48
+            HeroButton {
+                // nothing to play before an account is connected
+                visible: !root.signedOut
                 wavy: true
                 symbol: "play_arrow"
                 burst: "play"
                 text: qsTr("Play")
                 enabled: root.songs.count > 0
                 onClicked: Player.playFromModel(root.songs, 0)
-            }, TextButton {
+            }, HeroButton {
                 visible: Library.youtubeMusic && Library.youtubeSignedIn
-                iconOnly: parent ? parent.compactActions : false
-                compactSize: parent ? parent.actionSize : 48
-                implicitHeight: iconOnly ? compactSize : 48
                 symbol: "refresh"
                 text: qsTr("Refresh Library")
                 enabled: !Library.loadingSavedSongs

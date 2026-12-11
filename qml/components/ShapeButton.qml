@@ -47,6 +47,7 @@ T.AbstractButton {
     hoverEnabled: true
     // click focus would let other mouse buttons grab and press it
     focusPolicy: Qt.TabFocus
+    Accessible.name: text.length > 0 ? text : tooltip
     opacity: enabled ? 1 : 0.38
     scale: down ? 0.88 : 1
 

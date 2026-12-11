@@ -27,6 +27,7 @@ import Swiftify
 Item {
     id: root
 
+    property string label
     property real value: 0
     property real from: -12
     property real to: 12
@@ -49,6 +50,12 @@ Item {
     implicitWidth: 44
     implicitHeight: 132
     activeFocusOnTab: true
+    Accessible.role: Accessible.Slider
+    Accessible.focusable: true
+    Accessible.name: label
+    Accessible.description: value.toFixed(1)
+    Accessible.onIncreaseAction: step(1)
+    Accessible.onDecreaseAction: step(-1)
     opacity: enabled ? 1 : 0.4
 
     Behavior on displacement {

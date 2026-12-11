@@ -57,7 +57,7 @@ Rectangle {
         currentIndex: root.panels.indexOf(root.shown)
         segments: [
             Segment { symbol: "lyrics"; tooltip: qsTr("Lyrics") },
-            Segment { symbol: "queue_music"; tooltip: qsTr("Playing Next") },
+            Segment { symbol: "queue_music"; tooltip: qsTr("Queue") },
             Segment { symbol: "bedtime"; tooltip: qsTr("Sleep Timer") },
             Segment { symbol: "tune"; tooltip: qsTr("Sound") }
         ]

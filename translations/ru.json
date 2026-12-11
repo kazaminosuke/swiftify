@@ -250,7 +250,6 @@
   "Playback connected": "Воспроизведение подключено",
   "Playback is connected. Now connect your library to see your music.": "Воспроизведение подключено. Подключите медиатеку, чтобы увидеть свою музыку.",
   "Played from Search": "Прослушано из поиска",
-  "Playing Next": "Далее в очереди",
   "Playlist": "Плейлист",
   "Playlist Order": "Порядок плейлиста",
   "Playlist Unavailable": "Плейлист недоступен",
@@ -1036,5 +1035,7 @@
   "They appear when the song plays.": "Он появится, когда заиграет песня.",
   "Play a song to see its lyrics.": "Включите песню, чтобы увидеть её текст.",
   "Delete": "Удалить",
-  "Readings of Japanese lyrics": "Чтения японских текстов"
+  "Readings of Japanese lyrics": "Чтения японских текстов",
+  "Playback position": "Позиция воспроизведения",
+  "Volume": "Громкость"
 }

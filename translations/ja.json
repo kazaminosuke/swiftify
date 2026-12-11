@@ -246,7 +246,6 @@
   "Playback connected": "再生に接続済み",
   "Playback is connected. Now connect your library to see your music.": "再生に接続しました。保存済みの音楽を表示するにはライブラリも接続してください。",
   "Played from Search": "検索結果から再生",
-  "Playing Next": "次に再生",
   "Playlist": "プレイリスト",
   "Playlist Order": "プレイリスト順",
   "Playlist Unavailable": "プレイリストを表示できません",
@@ -1053,5 +1052,7 @@
   "They appear when the song plays.": "曲を再生すると表示されます。",
   "Play a song to see its lyrics.": "曲を再生すると、ここに歌詞が表示されます。",
   "Delete": "削除",
-  "Readings of Japanese lyrics": "日本語の歌詞の読みがな"
+  "Readings of Japanese lyrics": "日本語の歌詞の読みがな",
+  "Playback position": "再生位置",
+  "Volume": "音量"
 }

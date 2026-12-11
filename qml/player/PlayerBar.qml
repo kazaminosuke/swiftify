@@ -482,7 +482,7 @@ Item {
             size: root.buttonSize
             iconSize: root.tiny ? 18 : 20
             toggled: Player.showingQueue
-            tooltip: qsTr("Playing Next")
+            tooltip: qsTr("Queue")
             onClicked: Player.toggleQueuePanel()
         }
         // while one runs, what is left of it is a click away

@@ -30,6 +30,8 @@ ShapeButton {
     property color iconColor: Appearance.colors.onPrimary
     property real iconSize: Math.round(width * 0.52)
 
+    Accessible.name: tooltip.length > 0 ? tooltip : playing ? qsTr("Pause") : qsTr("Play")
+
     shape: "softCookie"
     morphTo: "cookie9"
     morphed: playing

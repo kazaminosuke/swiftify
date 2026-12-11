@@ -63,6 +63,7 @@ Rectangle {
 
     TextInput {
         id: input
+        Accessible.name: root.placeholder
         x: icon.x + icon.width + 10
         width: Math.max(0, (clear.visible ? clear.x : root.width) - 12 - x)
         anchors.verticalCenter: parent.verticalCenter

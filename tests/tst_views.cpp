@@ -3659,7 +3659,7 @@ private slots:
             rig.render();
             int actions = 0;
             for (QQuickItem *item : page->findChildren<QQuickItem *>()) {
-                if (!QString::fromLatin1(item->metaObject()->className()).startsWith(QLatin1StringView("TextButton_QMLTYPE"))) continue;
+                if (!QString::fromLatin1(item->metaObject()->className()).startsWith(QLatin1StringView("HeroButton_QMLTYPE"))) continue;
                 const QString label = item->property("text").toString();
                 if (label != QStringLiteral("Play") && label != QStringLiteral("Shuffle") && label != QStringLiteral("Add Tracks")) continue;
                 ++actions;

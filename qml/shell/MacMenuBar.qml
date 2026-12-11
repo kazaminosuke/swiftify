@@ -146,7 +146,7 @@ Platform.MenuBar {
             onTriggered: Player.toggleLyricsPanel()
         }
         Platform.MenuItem {
-            text: qsTr("Playing Next")
+            text: qsTr("Queue")
             shortcut: "Ctrl+Alt+Q"
             checkable: true
             checked: Player.showingQueue

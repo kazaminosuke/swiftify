@@ -34,6 +34,8 @@ Item {
     implicitWidth: Math.min(560, row.implicitWidth + 32)
     implicitHeight: row.implicitHeight + 24
     visible: opacity > 0
+    Accessible.role: Accessible.AlertMessage
+    Accessible.name: message
     opacity: shown ? 1 : 0
     scale: shown ? 1 : 0.94
 

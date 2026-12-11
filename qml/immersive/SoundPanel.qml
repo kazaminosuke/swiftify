@@ -324,6 +324,7 @@ Item {
                         spacing: 10
 
                         VerticalFader {
+                            label: Sound.bandLabels[band.index] + "Hz"
                             anchors.horizontalCenter: parent.horizontalCenter
                             value: band.gain
                             from: -12

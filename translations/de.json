@@ -248,7 +248,6 @@
   "Playback connected": "Wiedergabe verbunden",
   "Playback is connected. Now connect your library to see your music.": "Die Wiedergabe ist verbunden. Verbinde jetzt deine Bibliothek, um deine Musik zu sehen.",
   "Played from Search": "Aus der Suche abgespielt",
-  "Playing Next": "Als Nächstes",
   "Playlist": "Playlist",
   "Playlist Order": "Playlist-Reihenfolge",
   "Playlist Unavailable": "Playlist nicht verfügbar",
@@ -1024,5 +1023,7 @@
   "They appear when the song plays.": "Sie erscheinen, sobald der Song läuft.",
   "Play a song to see its lyrics.": "Spiele einen Song, um seinen Text zu sehen.",
   "Delete": "Löschen",
-  "Readings of Japanese lyrics": "Lesungen japanischer Songtexte"
+  "Readings of Japanese lyrics": "Lesungen japanischer Songtexte",
+  "Playback position": "Wiedergabeposition",
+  "Volume": "Lautstärke"
 }

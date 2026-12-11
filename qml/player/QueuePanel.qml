@@ -46,7 +46,7 @@ Item {
         id: header
         x: 18
         y: 16
-        text: qsTr("Playing Next")
+        text: qsTr("Queue")
         font.pixelSize: Appearance.fontSize.normal
         font.weight: Font.DemiBold
         color: root.scheme.onSurfaceVariant

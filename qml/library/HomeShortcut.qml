@@ -36,6 +36,7 @@ T.AbstractButton {
     hoverEnabled: true
     // click focus would let other mouse buttons grab and press it
     focusPolicy: Qt.TabFocus
+    Accessible.name: Format.joined([title, subtitle], ", ")
     scale: down ? 0.95 : (hovered ? 1.02 : 1)
 
     Behavior on scale {

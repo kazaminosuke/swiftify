@@ -68,14 +68,11 @@ SongListPage {
         }
 
         actions: [
-            TextButton {
+            HeroButton {
                 id: playButton
                 // a little wider than its words, and as wide as shuffle
                 // beside it, whose words are longer
                 width: iconOnly ? compactSize : Math.max(naturalWidth + 28, shuffleButton.naturalWidth)
-                iconOnly: parent ? parent.compactActions : false
-                compactSize: parent ? parent.actionSize : 48
-                implicitHeight: iconOnly ? compactSize : 48
                 wavy: true
                 symbol: "play_arrow"
                 burst: "play"
@@ -84,12 +81,9 @@ SongListPage {
                 onClicked: Player.playFromModel(LocalFiles.songs, 0)
             },
             // play's twin in the primary's softer tone
-            TextButton {
+            HeroButton {
                 id: shuffleButton
                 width: playButton.width
-                iconOnly: parent ? parent.compactActions : false
-                compactSize: parent ? parent.actionSize : 48
-                implicitHeight: iconOnly ? compactSize : 48
                 wavy: true
                 symbol: "shuffle"
                 burst: "play"
@@ -101,10 +95,7 @@ SongListPage {
                 enabled: LocalFiles.songs.count > 0
                 onClicked: Player.shufflePlay(LocalFiles.songs)
             },
-            TextButton {
-                iconOnly: parent ? parent.compactActions : false
-                compactSize: parent ? parent.actionSize : 48
-                implicitHeight: iconOnly ? compactSize : 48
+            HeroButton {
                 variant: TextButton.Outlined
                 symbol: "create_new_folder"
                 text: qsTr("Add Folder")

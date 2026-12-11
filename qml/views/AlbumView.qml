@@ -48,11 +48,8 @@ SongListPage {
         facts: Format.joined([Library.currentAlbumFacts.length > 0 ? Library.currentAlbumFacts : root.album.releaseDate, Format.songCount(Library.albumSongs.count), Format.totalDuration(Library.albumSongs.totalDurationMs)], "  •  ")
 
         actions: [
-            TextButton {
+            HeroButton {
                 id: albumPlayButton
-                iconOnly: parent ? parent.compactActions : false
-                compactSize: parent ? parent.actionSize : 48
-                implicitHeight: iconOnly ? compactSize : 48
                 wavy: true
                 symbol: "play_arrow"
                 burst: "play"
@@ -60,21 +57,15 @@ SongListPage {
                 enabled: Library.albumSongs.count > 0
                 onClicked: Player.playFromModel(Library.albumSongs, 0)
             },
-            TextButton {
-                iconOnly: parent ? parent.compactActions : false
-                compactSize: parent ? parent.actionSize : 48
-                implicitHeight: iconOnly ? compactSize : 48
+            HeroButton {
                 variant: TextButton.Tonal
                 symbol: "shuffle"
                 text: qsTr("Shuffle")
                 enabled: Library.albumSongs.count > 0
                 onClicked: Player.shufflePlay(Library.albumSongs)
             },
-            TextButton {
+            HeroButton {
                 visible: Library.youtubeSignedIn && Library.currentAlbumSaveKnown
-                iconOnly: parent ? parent.compactActions : false
-                compactSize: parent ? parent.actionSize : 48
-                implicitHeight: iconOnly ? compactSize : 48
                 variant: TextButton.Tonal
                 symbol: Library.currentAlbumSaved ? "library_add_check" : "library_add"
                 text: Library.currentAlbumSaved ? qsTr("Saved to Library") : qsTr("Save to Library")

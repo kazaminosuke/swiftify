@@ -80,15 +80,12 @@ Item {
             facts: Format.joined([root.playlist.ownerDisplayName, Format.songCount(root.playlist.songCount), Format.totalDuration(Library.playlistSongs.totalDurationMs)], "  •  ")
 
             actions: [
-                TextButton {
+                HeroButton {
                     id: playButton
                     objectName: "playButton"
                     // a little wider than its words, and as wide as shuffle
                     // beside it, whose words are longer
                     width: iconOnly ? compactSize : Math.max(naturalWidth + 28, shuffleButton.naturalWidth)
-                    iconOnly: parent ? parent.compactActions : false
-                    compactSize: parent ? parent.actionSize : 48
-                    implicitHeight: iconOnly ? compactSize : 48
                     wavy: true
                     symbol: "play_arrow"
                     burst: "play"
@@ -97,13 +94,10 @@ Item {
                     onClicked: Player.playInOrder(Library.displayedPlaylistSongs)
                 },
                 // play's twin in the primary's softer tone
-                TextButton {
+                HeroButton {
                     id: shuffleButton
                     objectName: "shuffleButton"
                     width: playButton.width
-                    iconOnly: parent ? parent.compactActions : false
-                    compactSize: parent ? parent.actionSize : 48
-                    implicitHeight: iconOnly ? compactSize : 48
                     wavy: true
                     symbol: "shuffle"
                     burst: "play"
@@ -118,11 +112,8 @@ Item {
                 // a playlist made here takes tracks from anywhere: copies,
                 // so the originals can move or go
                 // someone else's playlist, kept in (or taken out of) the library
-                TextButton {
+                HeroButton {
                     visible: Library.canSaveSelectedPlaylist
-                    iconOnly: parent ? parent.compactActions : false
-                    compactSize: parent ? parent.actionSize : 48
-                    implicitHeight: iconOnly ? compactSize : 48
                     variant: TextButton.Tonal
                     symbol: Library.selectedPlaylistSaved ? "library_add_check" : "library_add"
                     text: Library.selectedPlaylistSaved ? qsTr("Saved to Library") : qsTr("Save to Library")
@@ -130,11 +121,8 @@ Item {
                     enabled: !Library.collectionBusy
                     onClicked: Library.toggleSelectedPlaylistSaved()
                 },
-                TextButton {
+                HeroButton {
                     visible: root.playlist.isLocal
-                    iconOnly: parent ? parent.compactActions : false
-                    compactSize: parent ? parent.actionSize : 48
-                    implicitHeight: iconOnly ? compactSize : 48
                     variant: TextButton.Tonal
                     symbol: "add"
                     text: qsTr("Add Tracks")
