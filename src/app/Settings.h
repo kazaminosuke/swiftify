@@ -60,6 +60,8 @@ class Settings : public QObject {
     Q_PROPERTY(bool artistInfo READ artistInfo WRITE setArtistInfo NOTIFY artistInfoChanged FINAL)
     Q_PROPERTY(bool artistInfoAsked READ artistInfoAsked WRITE setArtistInfoAsked NOTIFY artistInfoAskedChanged FINAL)
     Q_PROPERTY(bool externalLyricsEnabled READ externalLyricsEnabled WRITE setExternalLyricsEnabled NOTIFY externalLyricsEnabledChanged FINAL)
+    /// how large lyrics are, beside their usual size
+    Q_PROPERTY(qreal lyricsTextScale READ lyricsTextScale WRITE setLyricsTextScale NOTIFY lyricsTextScaleChanged FINAL)
     Q_PROPERTY(bool smoothLyrics READ smoothLyrics WRITE setSmoothLyrics NOTIFY smoothLyricsChanged FINAL)
     /// compatibility toggle for legacy callers/tests
     Q_PROPERTY(bool externalLyricsSecondary READ externalLyricsSecondary WRITE setExternalLyricsSecondary NOTIFY externalLyricsSecondaryChanged FINAL)
@@ -202,6 +204,8 @@ public:
     void setArtistInfoAsked(bool value);
     bool externalLyricsEnabled() const { return m_externalLyricsEnabled; }
     void setExternalLyricsEnabled(bool value);
+    qreal lyricsTextScale() const { return m_lyricsTextScale; }
+    void setLyricsTextScale(qreal value);
     bool smoothLyrics() const { return m_smoothLyrics; }
     void setSmoothLyrics(bool value);
     bool externalLyricsSecondary() const { return m_externalLyricsSecondary; }
@@ -354,6 +358,7 @@ signals:
     void artistInfoChanged();
     void artistInfoAskedChanged();
     void externalLyricsEnabledChanged();
+    void lyricsTextScaleChanged();
     void smoothLyricsChanged();
     void externalLyricsSecondaryChanged();
     void externalLyricsProvidersChanged();
@@ -425,6 +430,7 @@ private:
     bool m_artistInfo = false;
     bool m_artistInfoAsked = false;
     bool m_externalLyricsEnabled = false;
+    qreal m_lyricsTextScale = 1;
     bool m_smoothLyrics = true;
     bool m_externalLyricsSecondary = true;
     QStringList m_externalLyricsOrder;

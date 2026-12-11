@@ -485,16 +485,15 @@ Item {
             tooltip: qsTr("Queue")
             onClicked: Player.toggleQueuePanel()
         }
-        // while one runs, what is left of it is a click away
         IconButton {
             objectName: "playerBarSleep"
             anchors.verticalCenter: parent.verticalCenter
-            visible: !root.tiny && (Player.sleepTimerRunning || Player.sidePanel === "sleep")
+            visible: !root.tiny && (!root.compact || Player.sleepTimerRunning || Player.sidePanel === "sleep")
             scheme: root.scheme
             symbol: "bedtime"
             size: root.buttonSize
             iconSize: 20
-            toggled: true
+            toggled: Player.sleepTimerRunning || Player.sidePanel === "sleep"
             tooltip: qsTr("Sleep Timer")
             onClicked: Player.toggleSidePanel("sleep")
         }

@@ -4595,7 +4595,7 @@ private slots:
         lyrics.close();
         Song song;
         song.uri = QUrl::fromLocalFile(rig.directory.filePath(QStringLiteral("duet.flac"))).toString();
-        song.durationMs = 200'000;
+        song.durationMs = 100'000;
         rig.player.play(song, {song});
         Rig::settle();
         QVERIFY(rig.player.lyricsSynchronized());
@@ -4633,6 +4633,15 @@ private slots:
             };
             QCOMPARE(alignment(first), Qt::Alignment(Qt::AlignLeft));
             QCOMPARE(alignment(second), Qt::Alignment(Qt::AlignRight));
+            // after the last line there is nothing but the music
+            QCOMPARE(list->property("count").toInt(), 4);
+            QMetaObject::invokeMethod(list, "positionViewAtEnd");
+            Rig::settle();
+            auto *end = lineAt(3);
+            QVERIFY(end);
+            QVERIFY(end->findChild<QQuickItem *>(QStringLiteral("lyricRest"))->isVisible());
+            QVERIFY(!end->findChild<QQuickItem *>(QStringLiteral("lyricText"))->isVisible());
+            QVERIFY(!first->findChild<QQuickItem *>(QStringLiteral("lyricRest"))->isVisible());
         }
     }
 

@@ -95,6 +95,9 @@ class PlaybackController : public QObject {
     Q_PROPERTY(bool lyricsAwaitPlay READ lyricsAwaitPlay NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(QString lyricsMessage READ lyricsMessage NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(int activeLyricIndex READ activeLyricIndex NOTIFY activeLyricIndexChanged FINAL)
+    /// the lines being sung, which are more than one when singers overlap
+    Q_PROPERTY(int firstSungLyric READ firstSungLyric NOTIFY sungLyricsChanged FINAL)
+    Q_PROPERTY(int lastSungLyric READ lastSungLyric NOTIFY sungLyricsChanged FINAL)
     Q_PROPERTY(int activeLyricWord READ activeLyricWord NOTIFY activeLyricWordChanged FINAL)
     Q_PROPERTY(bool canEditLyrics READ canEditLyrics NOTIFY lyricsChanged FINAL)
     /// a YouTube Music song can take a lyrics file of the person's own
@@ -189,6 +192,8 @@ public:
     bool lyricsAwaitPlay() const { return m_currentSong && !m_lyrics && !m_loadingLyrics && m_lyricsMessage.isEmpty(); }
     QString lyricsMessage() const { return m_lyricsMessage; }
     int activeLyricIndex() const { return m_activeLyricIndex; }
+    int firstSungLyric() const { return m_sungLyrics.first; }
+    int lastSungLyric() const { return m_sungLyrics.second; }
     int activeLyricWord() const { return m_activeLyricWord; }
     bool lyricsOriginalVersion() const { return m_lyrics && m_lyrics->originalVersion; }
     Q_INVOKABLE qreal lyricPlayheadMs() const;
@@ -353,6 +358,7 @@ signals:
     void queueChanged();
     void lyricsChanged();
     void activeLyricIndexChanged();
+    void sungLyricsChanged();
     void activeLyricWordChanged();
     void lyricsDelayChanged();
     void panelsChanged();
@@ -530,6 +536,7 @@ private:
     bool m_loadingLyrics = false;
     QString m_lyricsMessage;
     int m_activeLyricIndex = -1;
+    std::pair<int, int> m_sungLyrics {-1, -1};
     int m_activeLyricWord = -1;
     int m_lyricsDelayMs = 0;
     QString m_sidePanel = QStringLiteral("lyrics");

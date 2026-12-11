@@ -55,6 +55,20 @@ SettingsPage {
             onActivated: (index) => Settings.smoothLyrics = index === 0
         }
         ConfigSelection {
+            objectName: "lyricsTextSize"
+            readonly property list<real> sizes: [0.85, 1, 1.2, 1.4]
+            text: qsTr("Text size")
+            currentIndex: sizes.reduce((best, size, index) => Math.abs(size - Settings.lyricsTextScale)
+                < Math.abs(sizes[best] - Settings.lyricsTextScale) ? index : best, 0)
+            segments: [
+                Segment { text: qsTr("Small") },
+                Segment { text: qsTr("Normal") },
+                Segment { text: qsTr("Large") },
+                Segment { text: qsTr("Larger") }
+            ]
+            onActivated: (index) => Settings.lyricsTextScale = sizes[index]
+        }
+        ConfigSelection {
             available: LyricsTools.available
             text: qsTr("Readings of Japanese lyrics")
             currentIndex: LyricsTools.reading

@@ -25,6 +25,7 @@
 #include <QtQml/qqmlregistration.h>
 
 #include <optional>
+#include <utility>
 
 namespace swiftify {
 
@@ -77,6 +78,9 @@ struct Lyrics {
     /// the line playing at `positionMs`, by binary search. -1 before the first
     /// line, and always for unsynchronised lyrics.
     int lineIndex(qint64 positionMs) const;
+    /// the first and last of the lines being sung when `index` is the line at
+    /// `positionMs`: those begun along with it, and any it was begun over
+    std::pair<int, int> sungLines(int index, qint64 positionMs) const;
     int wordIndex(int line, qint64 positionMs) const;
 };
 

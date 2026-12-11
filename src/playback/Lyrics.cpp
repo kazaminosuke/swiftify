@@ -881,6 +881,23 @@ int Lyrics::lineIndex(qint64 positionMs) const
     return int(coincident - lines.cbegin());
 }
 
+std::pair<int, int> Lyrics::sungLines(int index, qint64 positionMs) const
+{
+    if (index < 0 || index >= lines.size()) return {-1, -1};
+    const quint32 start = lines.at(index).startTimeMs;
+    int last = index;
+    while (last + 1 < lines.size() && lines.at(last + 1).startTimeMs == start && start <= positionMs) ++last;
+    // a line that runs on a little past the next one's start was only timed loosely
+    constexpr qint64 overlap = 700;
+    int first = index;
+    for (int row = index - 1; row >= std::max(0, index - 2); --row) {
+        const auto &line = lines.at(row);
+        if (line.rest || !line.hasKnownEnd) break;
+        if (line.endTimeMs > positionMs && line.endTimeMs >= start + overlap) first = row;
+    }
+    return {first, last};
+}
+
 int Lyrics::wordIndex(int row, qint64 positionMs) const
 {
     if (row < 0 || row >= lines.size()) {

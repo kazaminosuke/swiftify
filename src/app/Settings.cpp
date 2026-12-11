@@ -172,6 +172,7 @@ void Settings::load()
     m_artistInfoAsked = stored<bool>(m_store, "artistInfoAsked", m_artistInfoAsked);
     m_externalLyricsEnabled = stored<bool>(m_store, "externalLyricsEnabled", m_externalLyricsEnabled);
     m_smoothLyrics = stored<bool>(m_store, "smoothLyrics", m_smoothLyrics);
+    m_lyricsTextScale = bounded(stored<double>(m_store, "lyricsTextScale", m_lyricsTextScale), 0.7, 1.6, 1);
     m_externalLyricsSecondary = stored<bool>(m_store, "externalLyricsSecondary", m_externalLyricsSecondary);
     {
         const QStringList all = allExternalLyricsProviders();
@@ -493,6 +494,15 @@ QStringList Settings::defaultExternalLyricsProviders()
         QStringLiteral("qqmusic"),
         QStringLiteral("kugou"),
     };
+}
+
+void Settings::setLyricsTextScale(qreal raw)
+{
+    const qreal value = bounded(raw, 0.7, 1.6, m_lyricsTextScale);
+    if (qFuzzyCompare(m_lyricsTextScale, value)) return;
+    m_lyricsTextScale = value;
+    m_store.setValue(QStringLiteral("lyricsTextScale"), value);
+    emit lyricsTextScaleChanged();
 }
 
 void Settings::setSmoothLyrics(bool value)

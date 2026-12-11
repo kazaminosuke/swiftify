@@ -93,7 +93,28 @@ FocusScope {
         onTriggered: root.controlsHidden = true
     }
 
+    // in a window too, the controls at the top leave a song being followed to
+    // itself once the pointer has rested for a while
+    property bool pointerRests: false
+    readonly property bool topBarShown: distractionFree || !pointerRests || !Player.playing
+        || topBarHover.hovered || immersiveClose.activeFocus || immersiveDistractionFree.activeFocus || switcher.activeFocus
+    property real topBarOpacity: topBarShown ? 1 : 0
+
+    Behavior on topBarOpacity {
+        NumberAnimation { duration: Appearance.duration(root.topBarShown ? 160 : 500); easing.type: Easing.OutCubic }
+    }
+
+    Timer {
+        id: restTimer
+        objectName: "immersiveRestTimer"
+        interval: 4000
+        running: root.visible && !root.pointerRests
+        onTriggered: root.pointerRests = true
+    }
+
     function registerActivity() {
+        pointerRests = false
+        restTimer.restart()
         if (!distractionFree) {
             return
         }
@@ -386,10 +407,11 @@ FocusScope {
         id: topBar
         width: parent.width
         height: Math.max(immersiveLayout.topBarHeight, immersiveClose.y + immersiveClose.height + 2)
-        opacity: root.controlsOpacity
+        opacity: root.controlsOpacity * root.topBarOpacity
         visible: opacity > 0
         enabled: opacity > 0
 
+        HoverHandler { id: topBarHover }
         DragHandler {
             target: null
             grabPermissions: PointerHandler.CanTakeOverFromAnything

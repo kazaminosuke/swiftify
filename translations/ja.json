@@ -942,7 +942,6 @@
   "Shown in the sound panel.": "解析したテンポをサウンドパネルに表示します。",
   "beats per minute": "テンポ ビート 拍 速さ",
   "Side panel width": "サイドパネルの幅",
-  "Close Panel": "パネルを閉じる",
   "Player Screen": "再生画面",
   "History and Privacy": "履歴とプライバシー",
   "Between Songs": "曲のつなぎ方",
@@ -1079,5 +1078,10 @@
   "%n line moved": "%n行を補正",
   "%n lines moved": "%n行を補正",
   "timed by the word": "単語ごとの同期を追加",
-  "%1. Keep it?": "補正の結果：%1"
+  "%1. Keep it?": "補正の結果：%1",
+  "Small": "小",
+  "Large": "大",
+  "Larger": "特大",
+  "Text size": "文字の大きさ",
+  "Instrumental": "間奏"
 }

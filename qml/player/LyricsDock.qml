@@ -28,6 +28,8 @@ Item {
     property MaterialScheme scheme: Appearance.colors
     /// over the immersive player's picture rather than a panel
     property bool glass: false
+    /// the button to the tools, there while the pointer is over the lyrics
+    property bool toolsShown: true
 
     readonly property bool working: LyricsTools.job !== LyricsTools.None
     readonly property string message: {
@@ -62,8 +64,7 @@ Item {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 10
-        visible: Player.hasSong && !Player.loadingLyrics
-        Reveal.shown: !root.open
+        Reveal.shown: root.toolsShown && !root.open && Player.hasSong && !Player.loadingLyrics
         scheme: root.scheme
         size: 40
         iconSize: 21

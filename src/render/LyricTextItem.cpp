@@ -22,6 +22,7 @@
 #include <QSGGeometry>
 #include <QSGNode>
 #include <QSGTextNode>
+#include <QFontInfo>
 #include <QFontMetricsF>
 #include <QTextOption>
 
@@ -45,9 +46,9 @@ public:
         appendChildNode(clip);
     }
 
-    void reveal(const QRectF &rect)
+    void reveal(const QRectF &rect, qreal opacity = 1)
     {
-        setOpacity(rect.isEmpty() ? 0 : 1);
+        setOpacity(rect.isEmpty() ? 0 : opacity);
         if (rect.isEmpty() || rect == clip->clipRect()) return;
         clip->setClipRect(rect);
         QSGGeometry::updateRectGeometry(clip->geometry(), rect);
@@ -57,10 +58,14 @@ public:
     QSGClipNode *clip = new QSGClipNode;
 };
 
+/// the sweep's edge is this many steps from bright to not
+constexpr int EdgeSteps = 7;
+
 struct TextNodes : QSGNode {
     explicit TextNodes(quint64 generation) : revision(generation) {}
     quint64 revision;
-    QList<SweepClip *> rows;
+    /// for each row what is sung of it, then the steps of the edge
+    QList<SweepClip *> sweeps;
 };
 
 } // namespace
@@ -301,29 +306,42 @@ QSGNode *LyricTextItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
         nodes->appendChildNode(base);
         if (timed) {
             for (int index = 0; index < m_rows.size(); ++index) {
-                auto *row = new SweepClip;
-                auto *bright = window()->createTextNode();
-                bright->setColor(m_color);
-                bright->addTextLayout({}, &m_layout, -1, -1, index, 1);
                 // the kana over the row are sung with it
                 const qreal above = index > 0 ? m_rows.at(index - 1).y + m_rows.at(index - 1).height : 0;
-                for (const auto &kana : std::as_const(m_kana)) {
-                    if (kana.at.y() >= above - 1 && kana.at.y() < m_rows.at(index).y) bright->addTextLayout(kana.at, kana.layout.get());
+                for (int step = 0; step <= EdgeSteps; ++step) {
+                    auto *sweep = new SweepClip;
+                    auto *bright = window()->createTextNode();
+                    bright->setColor(m_color);
+                    bright->addTextLayout({}, &m_layout, -1, -1, index, 1);
+                    for (const auto &kana : std::as_const(m_kana)) {
+                        if (kana.at.y() >= above - 1 && kana.at.y() < m_rows.at(index).y) bright->addTextLayout(kana.at, kana.layout.get());
+                    }
+                    sweep->clip->appendChildNode(bright);
+                    nodes->appendChildNode(sweep);
+                    nodes->sweeps.append(sweep);
                 }
-                row->clip->appendChildNode(bright);
-                nodes->appendChildNode(row);
-                nodes->rows.append(row);
             }
         }
     }
     const qreal sung = sungAdvance();
-    for (qsizetype index = 0; index < nodes->rows.size(); ++index) {
+    const qreal softness = QFontInfo(m_font).pixelSize() * 0.8;
+    for (qsizetype index = 0; index * (EdgeSteps + 1) < nodes->sweeps.size(); ++index) {
+        auto *const *sweep = nodes->sweeps.constData() + index * (EdgeSteps + 1);
         const auto &row = m_rows.at(index);
-        const qreal sungHere = sung - row.advanceBefore;
-        // Include glyph overhang at the outer edges of a fully sung row.
-        const qreal fill = sungHere >= row.advance ? width() - row.x + 2 : sungHere;
+        const qreal sungHere = std::clamp(sung - row.advanceBefore, qreal(0), row.advance);
         const qreal top = index > 0 ? m_rows.at(index - 1).y + m_rows.at(index - 1).height : 0;
-        nodes->rows.at(index)->reveal(sungHere > 0 ? QRectF(row.x - 2, top, fill + 2, row.y + row.height - top) : QRectF{});
+        const qreal height = row.y + row.height - top;
+        // the edge is soft, drawing in to nothing at either end of the row
+        const qreal edge = std::min({softness, 2 * sungHere, 2 * (row.advance - sungHere)});
+        const qreal from = row.x + sungHere - edge / 2;
+        // Include glyph overhang at the outer edges of a fully sung row.
+        const qreal bright = sungHere >= row.advance ? width() - row.x + 2 : sungHere - edge / 2;
+        (*sweep)->reveal(sungHere > 0 ? QRectF(row.x - 2, top, bright + 2, height) : QRectF{});
+        for (int step = 0; step < EdgeSteps; ++step) {
+            const bool shown = sungHere > 0 && sungHere < row.advance && edge > 0.5;
+            sweep[step + 1]->reveal(shown ? QRectF(from + edge * step / EdgeSteps, top, edge / EdgeSteps, height) : QRectF{},
+                         1 - (step + 0.5) / EdgeSteps);
+        }
     }
     return nodes;
 }

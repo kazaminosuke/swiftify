@@ -923,7 +923,6 @@
   "Shown in the sound panel.": "Показывается на панели звука.",
   "beats per minute": "удары в минуту ритм скорость",
   "Side panel width": "Ширина боковой панели",
-  "Close Panel": "Закрыть панель",
   "Player Screen": "Экран плеера",
   "History and Privacy": "История и приватность",
   "Between Songs": "Между треками",
@@ -1066,5 +1065,10 @@
     "сдвинуто %n строк"
   ],
   "timed by the word": "добавлены метки слов",
-  "%1. Keep it?": "%1. Сохранить?"
+  "%1. Keep it?": "%1. Сохранить?",
+  "Small": "Мелкий",
+  "Large": "Крупный",
+  "Larger": "Очень крупный",
+  "Text size": "Размер текста",
+  "Instrumental": "Проигрыш"
 }

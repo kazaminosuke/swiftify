@@ -18,7 +18,6 @@
 
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Effects
 import Swiftify
 
 // the immersive lyrics (FullscreenLyrics): large bold lines, the sung one
@@ -80,180 +79,10 @@ Item {
         }
 
 
-        delegate: Item {
-            id: line
-
-            required property int index
-            required property string words
-            required property bool hasWordTimings
-            required property string background
-            required property bool hasBackgroundTimings
-            required property bool alternate
-            required property string translation
-            required property string romaji
-            required property var ruby
-            readonly property bool active: !Player.lyricsSynchronized || Player.activeLyricIndex === index
-            property bool highlighted: false
-            property real glowStrength: active ? 1 : 0
-
-            Behavior on glowStrength {
-                NumberAnimation { duration: Appearance.duration(320); easing.type: Easing.InOutQuad }
-            }
-
-            width: Math.max(0, list.width - list.leftMargin - list.rightMargin)
-            height: label.implicitHeight + 44 + (backing.visible ? backing.implicitHeight + 4 : 0)
-                    + (notes.visible ? notes.implicitHeight + 6 : 0)
-
-            property real lag: 0
-            transform: Translate { y: line.lag }
-
-            Connections {
-                target: list
-                function onStepped(delta: real) {
-                    line.lag += delta
-                    settle.restart()
-                }
-            }
-            SequentialAnimation {
-                id: settle
-                // a gentle ripple: a short stagger and a small overshoot
-                PauseAnimation { duration: Math.min(Math.abs(line.index - Player.activeLyricIndex), 8) * 16 }
-                NumberAnimation { target: line; property: "lag"; to: 0; duration: 560; easing.type: Easing.OutBack; easing.overshoot: 0.6 }
-            }
-
-            // the sung line swells a touch, on a spring, or with reduced
-            // motion on the plain ease out the column scrolls with
-            property real springing: active ? 1 : 0.96
-            property real eased: active ? 1 : 0.96
-            scale: Appearance.reduceMotion ? eased : springing
-            // a duet's other singer answers from the far side
-            transformOrigin: alternate ? Item.Right : Item.Left
-
-            Behavior on springing {
-                enabled: !Appearance.reduceMotion
-                Bounce {}
-            }
-            Behavior on eased {
-                enabled: Appearance.reduceMotion && !Appearance.performanceMode
-                NumberAnimation { duration: 420; easing.type: Easing.OutCubic }
-            }
-
-
-            // the sung line sits on a scalloped pill
-            WavyPill {
-                objectName: "lyricHighlight"
-                anchors.fill: parent
-                cornerRadius: 32
-                color: Qt.rgba(1, 1, 1, line.active && Player.lyricsSynchronized ? 0.07 : 0)
-
-                Behavior on color {
-                    ColorAnimation { duration: Appearance.duration(320); easing.type: Easing.InOutQuad }
-                }
-            }
-
-            Rectangle {
-                anchors.fill: parent
-                radius: 20
-                color: Qt.rgba(1, 1, 1, line.highlighted ? 0.13 : 0)
-
-                Behavior on color {
-                    ColorAnimation { duration: Appearance.duration(180); easing.type: Easing.OutQuad }
-                }
-            }
-
-            LyricText {
-                id: label
-                objectName: "lyricText"
-                width: Math.max(0, parent.width - 48)
-                x: 24
-                y: 22
-                horizontalAlignment: line.alternate ? Qt.AlignRight : Qt.AlignLeft
-                text: line.words.length > 0 || !Player.lyricsSynchronized ? line.words : "♪"
-                model: wordHighlight ? Player.lyrics : null
-                timedRow: Settings.smoothLyrics && Player.lyricsSynchronized && line.active && line.hasWordTimings
-                          ? line.index : -1
-                inViewport: wordHighlight && line.y + line.height >= list.contentY && line.y <= list.contentY + list.height
-                upcomingColor: Qt.rgba(1, 1, 1, 0.45)
-                font.pixelSize: 30
-                ruby: LyricsTools.reading === LyricsTools.Furigana ? line.ruby : []
-                color: "white"
-                opacity: line.active ? 1 : 0.28
-
-                Behavior on opacity {
-                    NumberAnimation { duration: Appearance.duration(320); easing.type: Easing.InOutQuad }
-                }
-
-                layer.enabled: Player.lyricsSynchronized && line.glowStrength > 0.01
-                layer.effect: MultiEffect {
-                    shadowEnabled: true
-                    shadowColor: root.glow
-                    shadowOpacity: line.glowStrength
-                    shadowBlur: 1
-                    blurMax: 24
-                    shadowHorizontalOffset: 0
-                    shadowVerticalOffset: 0
-                }
-            }
-
-            // the backing vocal, smaller beneath the lead and swept on its own timing
-            LyricText {
-                id: backing
-                objectName: "lyricBackground"
-                visible: line.background.length > 0
-                width: label.width
-                x: label.x
-                y: label.y + label.implicitHeight + 4
-                horizontalAlignment: label.horizontalAlignment
-                text: line.background
-                model: wordHighlight ? Player.lyrics : null
-                background: true
-                timedRow: Settings.smoothLyrics && Player.lyricsSynchronized && line.active
-                          && line.hasBackgroundTimings ? line.index : -1
-                inViewport: label.inViewport
-                upcomingColor: label.upcomingColor
-                font.pixelSize: 21
-                font.weight: Font.DemiBold
-                color: "white"
-                opacity: line.active ? 0.8 : 0.24
-
-                Behavior on opacity {
-                    NumberAnimation { duration: Appearance.duration(320); easing.type: Easing.InOutQuad }
-                }
-            }
-
-            LyricNotes {
-                id: notes
-                width: label.width
-                x: label.x
-                y: parent.height - 22 - height
-                romaji: LyricsTools.reading === LyricsTools.Romaji ? line.romaji : ""
-                translation: line.translation
-                alignment: label.horizontalAlignment
-                size: 18
-                color: "white"
-                opacity: line.active ? 0.8 : 0.26
-
-                Behavior on opacity {
-                    NumberAnimation { duration: Appearance.duration(320); easing.type: Easing.InOutQuad }
-                }
-            }
-
-            Timer {
-                id: flash
-                interval: 80
-                onTriggered: line.highlighted = false
-            }
-
-            MouseArea {
-                anchors.fill: parent
-                enabled: Player.lyricsSynchronized
-                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                onClicked: {
-                    line.highlighted = true
-                    flash.restart()
-                    list.seekToLine(line.index)
-                }
-            }
+        delegate: LyricLineView {
+            grand: true
+            ink: "white"
+            glow: root.glow
         }
 
         footer: StyledText {
@@ -269,7 +98,10 @@ Item {
         }
     }
 
+    HoverHandler { id: hover }
+
     LyricsDock {
+        toolsShown: hover.hovered
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom

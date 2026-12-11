@@ -2205,12 +2205,17 @@ void PlaybackController::updateActiveLyricLine()
     const qint64 position = qint64(m_livePositionMs) - lyricsOffsetMs();
     const int index = m_lyrics ? m_lyrics->lineIndex(position) : -1;
     const int word = m_lyrics ? m_lyrics->wordIndex(index, position) : -1;
+    const auto sung = m_lyrics ? m_lyrics->sungLines(index, position) : std::pair{-1, -1};
+    const bool changedSung = std::exchange(m_sungLyrics, sung) != sung;
     const bool changedLine = index != m_activeLyricIndex;
     const bool changedWord = word != m_activeLyricWord;
     m_activeLyricIndex = index;
     m_activeLyricWord = word;
     if (changedLine) {
         emit activeLyricIndexChanged();
+    }
+    if (changedSung) {
+        emit sungLyricsChanged();
     }
     if (changedWord) {
         emit activeLyricWordChanged();

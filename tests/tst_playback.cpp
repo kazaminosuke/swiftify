@@ -1624,6 +1624,29 @@ private slots:
         QCOMPARE(rests(*slow), Rests{});
     }
 
+    void linesSungOverOneAnotherAreSungTogether()
+    {
+        auto lyrics = Lyrics::fromTtml(QStringLiteral(
+            "<tt><body><div>"
+            "<p begin=\"1s\" end=\"6s\">one</p>"
+            "<p begin=\"3s\" end=\"5s\">two</p>"
+            "<p begin=\"8s\" end=\"10s\">three</p>"
+            "<p begin=\"9.8s\" end=\"12s\">four</p>"
+            "<p begin=\"13s\" end=\"14s\">five</p>"
+            "<p begin=\"13s\" end=\"14s\">six</p>"
+            "</div></body></tt>"));
+        QVERIFY(lyrics);
+        const auto sung = [&](qint64 at) { return lyrics->sungLines(lyrics->lineIndex(at), at); };
+        QCOMPARE(sung(500), (std::pair{-1, -1}));
+        QCOMPARE(sung(2000), (std::pair{0, 0}));
+        QCOMPARE(sung(4000), (std::pair{0, 1}));
+        // the first ended, and the second is the last begun
+        QCOMPARE(sung(6500), (std::pair{1, 1}));
+        // running on a little is only loose timing
+        QCOMPARE(sung(9900), (std::pair{3, 3}));
+        QCOMPARE(sung(13'500), (std::pair{4, 5}));
+    }
+
     void wordsWithNoEndHaveNoTimes()
     {
         const auto missingEnd = Lyrics::fromTtml(QStringLiteral(

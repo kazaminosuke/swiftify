@@ -912,7 +912,6 @@
   "Shown in the sound panel.": "Wird im Klangbereich angezeigt.",
   "beats per minute": "Schläge pro Minute Takt Geschwindigkeit",
   "Side panel width": "Breite der Seitenleiste",
-  "Close Panel": "Leiste schließen",
   "Player Screen": "Player-Ansicht",
   "History and Privacy": "Verlauf und Datenschutz",
   "Between Songs": "Zwischen Titeln",
@@ -1050,5 +1049,10 @@
   "%n line moved": "%n Zeile verschoben",
   "%n lines moved": "%n Zeilen verschoben",
   "timed by the word": "nach Wörtern abgestimmt",
-  "%1. Keep it?": "%1. Behalten?"
+  "%1. Keep it?": "%1. Behalten?",
+  "Small": "Klein",
+  "Large": "Groß",
+  "Larger": "Größer",
+  "Text size": "Schriftgröße",
+  "Instrumental": "Instrumental"
 }
