@@ -5351,6 +5351,7 @@ Apache License 2.0, for
     regex-lite 0.1.9
     regex-syntax 0.8.12
     regex 1.13.2
+    rtrb 0.4.1
     rustix 1.1.6
     rustls-native-certs 0.8.5
     rustls 0.23.48

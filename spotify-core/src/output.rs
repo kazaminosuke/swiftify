@@ -34,7 +34,7 @@ use rodio::{
 };
 use swiftify_native_audio::{
     media::{MediaCancellation, ReadFailure},
-    render::{Mix, PcmFrame, RenderPosition, RenderQueue, frame_time},
+    render::{Mix, PcmFrame, RenderPosition, RenderQueue, frame_time, lock_soon},
 };
 
 #[cfg(feature = "spotify")]
@@ -72,17 +72,28 @@ pub(crate) struct LocalOutput {
 }
 
 struct LocalShared {
+    /// what the rest of the app knows of playback. locked before `slot`
+    control: Mutex<Control>,
+    /// what the device plays. its callback needs this one, so others hold it
+    /// only to put something in or take it out
     slot: Mutex<Slot>,
+    /// a crossfade in `slot` is over
+    faded: AtomicBool,
     volume: AtomicU32,
     lost: AtomicBool,
+}
+
+struct Control {
+    queue: Option<Arc<RenderQueue>>,
+    paused_at: Option<Instant>,
+    reported_end: bool,
 }
 
 struct Slot {
     source: Option<OutputSource>,
     /// the song `source` took over from, fading out under it
     fade: Option<Fade>,
-    paused_at: Option<Instant>,
-    reported_end: bool,
+    paused: bool,
 }
 
 /// An outgoing song in a crossfade. The device callback counts the frames it
@@ -129,6 +140,10 @@ impl Drop for OutputSource {
 }
 
 impl LocalShared {
+    fn control(&self) -> MutexGuard<'_, Control> {
+        self.control.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn slot(&self) -> MutexGuard<'_, Slot> {
         self.slot.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -138,13 +153,16 @@ impl LocalShared {
         if self.lost.load(Ordering::Acquire) {
             return;
         }
-        let Ok(mut slot) = self.slot.try_lock() else {
+        let Some(mut slot) = lock_soon(&self.slot) else {
             return;
         };
         let volume = f32::from_bits(self.volume.load(Ordering::Relaxed));
         let timestamp = timing.timestamp();
         let latency = timestamp.playback.duration_since(&timestamp.callback);
         slot.render(out, volume, Instant::now(), latency);
+        if slot.fade.as_ref().is_some_and(|fade| fade.done) {
+            self.faded.store(true, Ordering::Release);
+        }
     }
 }
 
@@ -152,7 +170,7 @@ impl Slot {
     /// the device's buffer, already silent: the song, and under it the one
     /// it is taking over from while they crossfade
     fn render(&mut self, out: &mut [f32], volume: f32, now: Instant, latency: Option<Duration>) {
-        if self.paused_at.is_some() {
+        if self.paused {
             return;
         }
         let fading = self.fade.as_mut().filter(|fade| !fade.done);
@@ -169,10 +187,6 @@ impl Slot {
     }
 
     fn install(&mut self, source: OutputSource) -> Retired {
-        self.reported_end = false;
-        if let Some(paused) = &mut self.paused_at {
-            *paused = Instant::now();
-        }
         Retired {
             _fade: self.fade.take().map(|fade| fade.source),
             _source: self.source.replace(source),
@@ -180,7 +194,6 @@ impl Slot {
     }
 
     fn crossfade(&mut self, source: OutputSource, frames: u64) -> Retired {
-        self.reported_end = false;
         let outgoing = self.source.replace(source);
         let previous = std::mem::replace(
             &mut self.fade,
@@ -209,6 +222,11 @@ impl LocalOutput {
             slot: Mutex::new(Slot {
                 source: None,
                 fade: None,
+                paused: true,
+            }),
+            faded: AtomicBool::new(false),
+            control: Mutex::new(Control {
+                queue: None,
                 paused_at: Some(Instant::now()),
                 reported_end: false,
             }),
@@ -249,17 +267,23 @@ impl LocalOutput {
         })
     }
 
-    fn command(&self, slot: &mut Slot, play: bool) {
+    fn command(&self, control: &mut Control, play: bool) {
         let now = Instant::now();
         if play {
-            if let Some(paused) = slot.paused_at.take() {
-                for source in slot.source.iter().chain(slot.fade.as_ref().map(|fade| &fade.source)) {
-                    source.queue.resume(paused, now);
+            if let Some(paused) = control.paused_at.take() {
+                let queues = {
+                    let slot = self.shared.slot();
+                    [slot.source.as_ref(), slot.fade.as_ref().map(|fade| &fade.source)]
+                        .map(|source| source.map(|source| Arc::clone(&source.queue)))
+                };
+                for queue in queues.into_iter().flatten() {
+                    queue.resume(paused, now);
                 }
             }
         } else {
-            slot.paused_at.get_or_insert(now);
+            control.paused_at.get_or_insert(now);
         }
+        self.shared.slot().paused = !play;
         if self.commands.send(play).is_err() {
             self.shared.lost.store(true, Ordering::Release);
         }
@@ -303,6 +327,12 @@ impl LocalOutput {
 
     /// plays `source` in place of what played, and of any fade still running
     pub(crate) fn install(&self, source: OutputSource) -> Retired {
+        let mut control = self.shared.control();
+        control.queue = Some(Arc::clone(&source.queue));
+        control.reported_end = false;
+        if let Some(paused) = &mut control.paused_at {
+            *paused = Instant::now();
+        }
         self.shared.slot().install(source)
     }
 
@@ -311,12 +341,15 @@ impl LocalOutput {
     /// queue no longer reports a position or an end
     pub(crate) fn crossfade(&self, source: OutputSource, length: Duration) -> Retired {
         let frames = (length.as_secs_f64() * f64::from(self.rate)).round() as u64;
+        let mut control = self.shared.control();
+        control.queue = Some(Arc::clone(&source.queue));
+        control.reported_end = false;
         self.shared.slot().crossfade(source, frames)
     }
 
     /// whether the device is playing rather than paused
     pub(crate) fn is_playing(&self) -> bool {
-        self.shared.slot().paused_at.is_none()
+        self.shared.control().paused_at.is_none()
     }
 
     pub(crate) fn append<S>(&self, source: S) -> Result<(), String>
@@ -348,19 +381,21 @@ impl LocalOutput {
 
     pub(crate) fn stop(&self) {
         let previous = {
+            let mut control = self.shared.control();
+            self.command(&mut control, false);
+            control.queue = None;
             let mut slot = self.shared.slot();
-            self.command(&mut slot, false);
             Retired { _source: slot.source.take(), _fade: slot.fade.take().map(|fade| fade.source) }
         };
         drop(previous);
     }
 
     pub(crate) fn play(&self) {
-        self.command(&mut self.shared.slot(), true);
+        self.command(&mut self.shared.control(), true);
     }
 
     pub(crate) fn pause(&self) {
-        self.command(&mut self.shared.slot(), false);
+        self.command(&mut self.shared.control(), false);
     }
 
     pub(crate) fn rate(&self) -> u32 {
@@ -378,46 +413,46 @@ impl LocalOutput {
     }
 
     pub(crate) fn empty(&self) -> bool {
-        let slot = self.shared.slot();
-        slot.source
+        let control = self.shared.control();
+        control
+            .queue
             .as_ref()
-            .is_none_or(|source| source.queue.position(slot.paused_at).drained)
+            .is_none_or(|queue| queue.position(control.paused_at).drained)
     }
 
     /// also lets go of a crossfade that has finished
     pub(crate) fn position(&self, queue: &Arc<RenderQueue>) -> Option<RenderPosition> {
-        let (finished, position) = {
-            let mut slot = self.shared.slot();
-            let finished = slot.fade.take_if(|fade| fade.done);
-            let position = slot.source.as_ref()
-                .filter(|source| Arc::ptr_eq(queue, &source.queue))
-                .map(|_| queue.position(slot.paused_at));
-            (finished, position)
-        };
-        // outside the slot, which the device callback only tries for
-        if let Some(fade) = finished {
-            retire(fade.source);
+        if self.shared.faded.swap(false, Ordering::AcqRel) {
+            let finished = self.shared.slot().fade.take_if(|fade| fade.done);
+            if let Some(fade) = finished {
+                retire(fade.source);
+            }
         }
-        position
+        let control = self.shared.control();
+        control
+            .queue
+            .as_ref()
+            .filter(|current| Arc::ptr_eq(queue, current))
+            .map(|queue| queue.position(control.paused_at))
     }
 
     pub(crate) fn take_drained(&self, queue: &Arc<RenderQueue>) -> bool {
-        let mut slot = self.shared.slot();
+        let mut control = self.shared.control();
         if self.is_lost()
-            || slot.reported_end
-            || slot
-                .source
+            || control.reported_end
+            || control
+                .queue
                 .as_ref()
-                .is_none_or(|source| !Arc::ptr_eq(queue, &source.queue))
+                .is_none_or(|current| !Arc::ptr_eq(queue, current))
         {
             return false;
         }
-        let position = queue.position(slot.paused_at);
+        let position = queue.position(control.paused_at);
         if !position.drained || position.input_error.is_some() {
             return false;
         }
-        slot.reported_end = true;
-        self.command(&mut slot, false);
+        control.reported_end = true;
+        self.command(&mut control, false);
         true
     }
 }
@@ -615,7 +650,7 @@ mod tests {
 
     #[test]
     fn a_crossfade_keeps_the_power_and_hands_over_to_the_new_song() {
-        let mut slot = Slot { source: Some(steady(1.0, 2_048)), fade: None, paused_at: None, reported_end: false };
+        let mut slot = Slot { source: Some(steady(1.0, 2_048)), fade: None, paused: false };
         let incoming = steady(1.0, 2_048);
         let queue = Arc::clone(&incoming.queue);
         let retired = slot.crossfade(incoming, 400);
@@ -638,7 +673,7 @@ mod tests {
         // the new song's clock started with it
         assert_eq!(queue.position(None).submitted, Duration::from_millis(500));
         // a pause holds both
-        slot.paused_at = Some(now);
+        slot.paused = true;
         out.fill(0.0);
         slot.render(&mut out, 1.0, now, None);
         assert!(out.iter().all(|sample| *sample == 0.0));
@@ -646,7 +681,7 @@ mod tests {
 
     #[test]
     fn installing_a_song_ends_a_crossfade() {
-        let mut slot = Slot { source: Some(steady(1.0, 1_024)), fade: None, paused_at: None, reported_end: false };
+        let mut slot = Slot { source: Some(steady(1.0, 1_024)), fade: None, paused: false };
         drop(slot.crossfade(steady(0.5, 1_024), 1_000));
         assert!(slot.fade.is_some());
         drop(slot.install(steady(0.25, 1_024)));

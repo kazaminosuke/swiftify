@@ -13,6 +13,7 @@ file-codecs = ["dep:symphonia", "dep:symphonia-format-mkv", "dep:symphonia-opus"
 
 [dependencies]
 rodio = { version = "=0.21.1", default-features = false, features = ["playback"] }
+rtrb = "0.4"
 
 # Every local and streamed format decodes here; rodio only plays the result.
 # id3v2 lets the probe step over the tags in front of MP3 and other files.

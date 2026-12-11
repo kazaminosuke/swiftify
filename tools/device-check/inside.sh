@@ -16,7 +16,8 @@ sink_index=$(pactl list short sinks | awk -v n="$SINK" '$2==n{print $1}')
 route=""
 for _ in $(seq 1 40); do
   route=$(pactl list sink-inputs | awk '/^Sink Input/{s=""} /^\tSink:/{s=$2} /application.name = "Swiftify"/{print s}' | head -1)
-  [[ -n $route ]] && break
+  # a stream just made has no sink yet, and reads as 4294967295
+  [[ -n $route && $route != 4294967295 ]] && break
   sleep 0.05
 done
 echo "stream sink: ${route:-none} (null sink $sink_index)"

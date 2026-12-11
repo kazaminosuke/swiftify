@@ -22,7 +22,7 @@ use crate::{
     decode::open_media,
     device::{OutputDevice, open_device_stream, open_stereo_stream},
     media::{FileMedia, MediaCancellation, MediaProvider, ReadFailure},
-    render::{PcmFrame, RenderQueue, frame_time},
+    render::{PcmFrame, RenderQueue, frame_time, lock_soon},
 };
 
 const CHANNELS: usize = 2;
@@ -126,7 +126,7 @@ impl Player {
         let failed = Arc::clone(&output_lost);
         let fill = move |output: &mut [f32], timing: &cpal::OutputCallbackInfo| {
             output.fill(0.0);
-            if let Ok(slot) = render_slot.try_lock()
+            if let Some(slot) = lock_soon(&render_slot)
                 && slot.running
                 && let Some(buffer) = &slot.buffer
             {
