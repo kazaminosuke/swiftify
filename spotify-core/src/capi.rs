@@ -859,6 +859,20 @@ pub unsafe extern "C" fn swiftify_read_local_tags(
     }
 }
 
+/// the lyrics kept in a music file, as LRC, TTML or plain text, or null with
+/// none. it needs no core and may be called from any thread.
+///
+/// # Safety
+/// `path` is null or a valid string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_read_local_lyrics(path: *const c_char) -> *mut c_char {
+    // SAFETY: forwarded from the caller.
+    let lyrics = unsafe { read_str(path) }
+        .ok()
+        .and_then(|path| crate::local::read_lyrics(std::path::Path::new(&path)));
+    lyrics.map_or(ptr::null_mut(), into_raw)
+}
+
 /// writes edits (crate::local::TagEdits, as json) into a music file's tags,
 /// with `artwork` (`artwork_len` bytes of an image, or null) as its front
 /// cover. returns null on success, or an error message to free. the file is

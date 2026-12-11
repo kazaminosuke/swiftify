@@ -85,6 +85,8 @@ public:
     bool isCopying() const { return m_copying > 0; }
     /// every song of one's own: the folders added, and the playlists' copies
     QList<Song> allSongs() const;
+    /// whether a song's file may have lyrics in it, as far as is known
+    bool hasLyricsInside(const Song &song) const;
 
     /// a playlist made here; invalid if there is none by that id
     Playlist playlist(const QString &id) const;

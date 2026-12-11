@@ -409,6 +409,12 @@ QList<Song> LocalLibrary::allSongs() const
     return songs;
 }
 
+bool LocalLibrary::hasLyricsInside(const Song &song) const
+{
+    const auto entry = m_entries.constFind(song.localPath());
+    return entry == m_entries.cend() || entry->tags.value(QStringLiteral("hasLyrics")).toBool(true);
+}
+
 QList<Song> LocalLibrary::songsFrom(const QHash<QString, Entry> &entries)
 {
     struct Found {
@@ -477,7 +483,9 @@ LocalLibrary::ScanResult LocalLibrary::scan(const QStringList &sources, QHash<QS
         if (path.isEmpty() || !isMusicFile(path) || entries.contains(path)) return;
         Entry entry {info.size(), info.lastModified().toMSecsSinceEpoch(), {}};
         const auto cached = known.constFind(path);
-        if (cached != known.cend() && cached->size == entry.size && cached->modified == entry.modified) {
+        // those read before lyrics were looked for are read again
+        if (cached != known.cend() && cached->size == entry.size && cached->modified == entry.modified
+            && (cached->tags.isEmpty() || cached->tags.contains(QStringLiteral("hasLyrics")))) {
             entry.tags = cached->tags;
         } else {
             entry.tags = readTags(path, artworkDirectory);

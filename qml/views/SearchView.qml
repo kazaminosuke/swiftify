@@ -38,6 +38,24 @@ Flickable {
     readonly property bool youtubeQuery: Library.youtubeMusic && !empty && !Library.searchIsCatchphrase
         && !Library.searchIsLink
 
+    readonly property bool findsLyrics: !empty && LyricsSearch.count > 0
+    /// songs found by their lyrics come before the rest
+    readonly property bool lyricsFirst: LyricsSearch.phrase || lyricsAsked
+    property bool lyricsAsked: false
+
+    Connections {
+        target: LyricsSearch
+        function onQueryChanged() {
+            root.lyricsAsked = false
+        }
+    }
+
+    Binding {
+        target: LyricsSearch
+        property: "query"
+        value: Library.searchIsCatchphrase || Library.searchIsLink ? "" : Library.searchQuery
+    }
+
     contentHeight: column.implicitHeight + 24 + Appearance.sizes.playerBarClearance
     boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: StyledScrollBar { topPadding: 3 + Appearance.sizes.topBarHeight }
@@ -276,6 +294,17 @@ Flickable {
                         onClicked: Library.searchFilter = modelData.filter
                     }
                 }
+                // they are under all else that was found, which can be a lot
+                TextButton {
+                    objectName: "lyricsFirstButton"
+                    visible: root.findsLyrics && !LyricsSearch.phrase
+                    symbol: "lyrics"
+                    text: qsTr("In the Lyrics") + "  " + LyricsSearch.count
+                    checkable: true
+                    checked: root.lyricsAsked
+                    variant: checked ? TextButton.Tonal : TextButton.Outlined
+                    onToggled: root.lyricsAsked = checked
+                }
             }
 
             // one row of them, however many: the results are what is wanted
@@ -335,6 +364,7 @@ Flickable {
             height: 360
             Reveal.shown: !root.empty && !Library.searchIsCatchphrase && !Library.searching && !Library.hasSearchResults
                 && !Library.searchIsLink && !Library.searchFailed && !Library.canLoadMoreSearch
+                && LyricsSearch.count === 0
 
             EmptyState {
                 anchors.centerIn: parent
@@ -361,6 +391,14 @@ Flickable {
                 symbol: "refresh"
                 onClicked: Library.retrySearch()
             }
+        }
+
+        // what reads like a line of a song comes before all else that was found
+        Loader {
+            width: root.width
+            active: root.findsLyrics && root.lyricsFirst
+            Reveal.shown: active
+            sourceComponent: LyricMatches { margin: root.margin }
         }
 
         // results
@@ -509,6 +547,13 @@ Flickable {
                     }
                 }
             }
+        }
+
+        Loader {
+            width: root.width
+            active: root.findsLyrics && !root.lyricsFirst
+            Reveal.shown: active
+            sourceComponent: LyricMatches { margin: root.margin }
         }
 
         TextButton {

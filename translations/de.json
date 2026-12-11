@@ -1079,5 +1079,8 @@
   "Turn Off Karaoke": "Karaoke ausschalten",
   "Turns down the singer, and whatever else is in the middle of the recording.": "Macht den Gesang leiser und alles andere, was in der Mitte der Aufnahme liegt.",
   "Automix": "Automix",
-  "When two songs are close in tempo, the next one comes in on the beat, as fast as the one before, and then eases into its own tempo.": "Liegen zwei Titel im Tempo nah beieinander, setzt der nächste im Takt und im Tempo des vorigen ein und findet dann in sein eigenes."
+  "When two songs are close in tempo, the next one comes in on the beat, as fast as the one before, and then eases into its own tempo.": "Liegen zwei Titel im Tempo nah beieinander, setzt der nächste im Takt und im Tempo des vorigen ein und findet dann in sein eigenes.",
+  "In the Lyrics": "Im Liedtext",
+  "Play from this line": "Ab dieser Zeile abspielen",
+  "Music file": "Musikdatei"
 }

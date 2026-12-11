@@ -240,6 +240,8 @@ public:
     /// plays the list from its first song with shuffle off
     Q_INVOKABLE void playInOrder(swiftify::SongListModel *model);
     Q_INVOKABLE void playSong(const swiftify::Song &song);
+    /// plays a song from part-way through; the one playing goes there
+    void playFrom(const Song &song, int positionMs);
     QString playingCollection() const { return m_playingCollection; }
     QString playingCollectionName() const { return m_playingCollectionName; }
     /// a playback profile's crossfade: -1 follows the settings, 0 is off,
@@ -320,6 +322,8 @@ public:
     /// where a YouTube Music song's own lyrics are kept, as a stand-in music
     /// path whose sidecars (.lrc, .ttml, .swiftify.ttml) Lyrics reads
     static QString youtubeLyricsBase(const Song &song);
+    /// the path lyrics of the song's own are kept beside
+    static QString ownLyricsBase(const Song &song);
     Q_INVOKABLE void startSleepTimer(int seconds, const QString &fade);
     /// stops when the song playing ends, cueing the next one paused
     Q_INVOKABLE void startSleepTimerAtSongEnd(const QString &fade);
@@ -379,7 +383,7 @@ signals:
 
 private:
     qsizetype upcomingQueueIndex(const Song &song) const;
-    void beginPlayback(const Song &song, const QList<Song> &queue, bool fromSearch);
+    void beginPlayback(const Song &song, const QList<Song> &queue, bool fromSearch, quint32 initialPositionMs = 0);
     void setPlayingCollection(const SongListModel *model);
     /// `songs` in the order the shuffle mode in the settings draws
     QList<Song> shuffledSongs(const QList<Song> &songs) const;
@@ -406,7 +410,7 @@ private:
                                                   std::function<void(const YoutubeLyrics &)> early = {});
     void showLyrics(YoutubeLyrics found, int durationMs);
     QCoro::Task<> runPrefetchYoutubeLyrics(Song song, QString key, QStringList providers, CancelToken token);
-    void rememberYoutubeLyrics(const QString &key, const QString &uri, const YoutubeLyrics &found);
+    void rememberYoutubeLyrics(const QString &key, const Song &song, const YoutubeLyrics &found);
     /// the lyrics kept under a key, from memory or the disk
     std::optional<YoutubeLyrics> rememberedLyrics(const QString &key, int durationMs);
     QString lyricsKey(const Song &song, const QStringList &providers, int durationMs) const;
@@ -464,8 +468,6 @@ private:
     void applyReplayGain(const Song &song);
     bool isCurrent(const Song &song) const { return m_currentSong && m_currentSong->isSameInstance(song); }
     static QString managedLocalLyricsBase(const Song &song);
-    /// the path lyrics of the song's own are kept beside
-    static QString ownLyricsBase(const Song &song);
     void setCurrentSong(const std::optional<Song> &song, quint32 crossfadeMs = 0);
     /// whether the end of `from` fades into `to` when crossfade is on
     bool crossfades(const Song &from, const Song &to) const;

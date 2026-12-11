@@ -30,8 +30,10 @@ use std::{
 };
 
 use lofty::{
-    config::WriteOptions,
+    config::{ParseOptions, WriteOptions},
     file::{AudioFile, FileType, TaggedFileExt},
+    id3::v2::{Frame, SyncTextContentType, SynchronizedTextFrame, TimestampFormat},
+    mpeg::MpegFile,
     picture::{MimeType, Picture, PictureType},
     probe::Probe,
     tag::{Accessor, ItemKey, Tag, TagType},
@@ -69,6 +71,8 @@ pub struct LocalTags {
     pub date: Option<String>,
     pub genre: Option<String>,
     pub duration_ms: u64,
+    /// whether it has any lyrics in it, which `read_lyrics` reads
+    pub has_lyrics: bool,
     /// the cover: one embedded in the file, written out into the artwork
     /// folder under a name taken from its contents, or one kept beside it
     pub artwork_path: Option<String>,
@@ -352,6 +356,7 @@ pub fn read_tags(path: &Path, artwork_dir: Option<&Path>) -> Result<LocalTags, S
     }
 
     tags.duration_ms = duration_ms(format.as_mut());
+    tags.has_lyrics = read_lyrics(path).is_some();
     let want_cover = cover.is_none() && artwork_dir.is_some();
     if want_cover || (tags.title.is_none() && tags.artist.is_none() && tags.album.is_none()) {
         let found = lofty_fill(path, &mut tags, want_cover);
@@ -364,6 +369,111 @@ pub fn read_tags(path: &Path, artwork_dir: Option<&Path>) -> Result<LocalTags, S
     .or_else(|| folder_cover(path))
     .map(|cover| cover.to_string_lossy().into_owned());
     Ok(tags)
+}
+
+/// the lyrics kept in the file at `path`, as LRC, TTML or plain text: timed
+/// ones rather than others
+pub fn read_lyrics(path: &Path) -> Option<String> {
+    let mut format = open(path).ok()?;
+    let mut found = Vec::new();
+    let mut gather = |container: &MetadataContainer| {
+        for tag in &container.tags {
+            let text = match (&tag.std, &tag.raw.value) {
+                (Some(StandardTag::Lyrics(text)), _) => text.as_str(),
+                (None, RawValue::String(text))
+                    if matches!(
+                        tag.raw.key.to_ascii_lowercase().as_str(),
+                        "lyrics" | "unsyncedlyrics" | "syncedlyrics" | "txxx:lyrics" | "txxx:syncedlyrics"
+                    ) =>
+                {
+                    text.as_str()
+                }
+                _ => continue,
+            };
+            let text = text.trim_matches(|character: char| character.is_whitespace() || character == '\0');
+            if !text.is_empty() {
+                found.push(text.replace("\r\n", "\n").replace('\r', "\n"));
+            }
+        }
+    };
+    let mut metadata = format.metadata();
+    while let Some(revision) = metadata.pop() {
+        gather(&revision.media);
+        revision.per_track.iter().for_each(|track| gather(&track.metadata));
+    }
+    if let Some(revision) = metadata.current() {
+        gather(&revision.media);
+        revision.per_track.iter().for_each(|track| gather(&track.metadata));
+    }
+    if found.is_empty() && let Ok(file) = Probe::open(path).and_then(|probe| probe.read()) {
+        found.extend(file.tags().iter().flat_map(|tag| {
+            [ItemKey::Lyrics, ItemKey::UnsyncLyrics]
+                .into_iter()
+                .filter_map(|key| tag.get_string(key).map(str::trim))
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+        }));
+    }
+    if let Some(timed) = found.iter().position(|text| is_timed(text)) {
+        return Some(found.swap_remove(timed));
+    }
+    synchronised_text(path).or_else(|| found.into_iter().next())
+}
+
+/// whether lyrics are TTML, or LRC that says when its lines are sung
+fn is_timed(text: &str) -> bool {
+    if text.trim_start().starts_with('<') {
+        return text.contains("<tt");
+    }
+    let stamped = |line: &&str| {
+        let stamp = line.trim_start().strip_prefix('[').and_then(|rest| rest.split_once(']'));
+        stamp.is_some_and(|(stamp, _)| {
+            stamp.split_once(':').is_some_and(|(minutes, seconds)| {
+                !minutes.is_empty()
+                    && minutes.bytes().all(|byte| byte.is_ascii_digit())
+                    && seconds.starts_with(|first: char| first.is_ascii_digit())
+            })
+        })
+    };
+    text.lines().filter(stamped).nth(1).is_some()
+}
+
+/// an mp3's SYLT frame as LRC. what begins with a line break, or any
+/// of it when nothing does, begins a line; the rest are its words.
+fn synchronised_text(path: &Path) -> Option<String> {
+    if Probe::open(path).ok()?.guess_file_type().ok()?.file_type() != Some(FileType::Mpeg) {
+        return None;
+    }
+    let options = ParseOptions::new().read_properties(false).read_cover_art(false);
+    let file = MpegFile::read_from(&mut fs::File::open(path).ok()?, options).ok()?;
+    let frames = file.id3v2()?.into_iter().filter_map(|frame| match frame {
+        Frame::Binary(frame) if frame.id().as_str() == "SYLT" => {
+            SynchronizedTextFrame::parse(&frame.data, frame.flags()).ok()
+        }
+        _ => None,
+    });
+    let mut frames = frames.filter(|frame| {
+        frame.content_type == SyncTextContentType::Lyrics && frame.timestamp_format == TimestampFormat::MS
+    });
+    let words = frames.next()?.content;
+    let stamp = |ms: u32| format!("{:02}:{:02}.{:03}", ms / 60_000, ms / 1000 % 60, ms % 1000);
+    let broken = words.iter().any(|(_, text)| text.starts_with(['\n', '\r']));
+    let mut lyrics = String::new();
+    for (at, text) in &words {
+        let begins = !broken || lyrics.is_empty() || text.starts_with(['\n', '\r']);
+        let text = text.trim_matches(['\n', '\r', '\0']).replace(['\n', '\r'], " ");
+        if begins {
+            if !lyrics.is_empty() {
+                lyrics.push('\n');
+            }
+            lyrics.push_str(&format!("[{}]", stamp(*at)));
+        }
+        if broken && !text.is_empty() {
+            lyrics.push_str(&format!("<{}>", stamp(*at)));
+        }
+        lyrics.push_str(&text);
+    }
+    (!lyrics.is_empty()).then_some(lyrics)
 }
 
 /// how long the file at `path` runs, for a decoder that cannot say
@@ -838,5 +948,63 @@ mod tests {
         assert_eq!(parse_replay_gain_value("+2.10 dB"), Some(2.1));
         assert_eq!(parse_replay_gain_value("0.988553"), Some(0.988553));
         assert_eq!(parse_replay_gain_value("not a gain"), None);
+    }
+
+    /// a song with `frame` as all of its ID3 tag
+    fn song_with_frame(directory: &Path, id: &[u8; 4], frame: &[u8]) -> PathBuf {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../native-audio/tests/audio");
+        let song = fs::read_dir(fixtures)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|extension| extension == "mp3"))
+            .unwrap();
+        let synchsafe = |size: usize| [21, 14, 7, 0].map(|shift| (size >> shift) as u8 & 0x7F);
+        let mut bytes = b"ID3\x04\0\0".to_vec();
+        bytes.extend(synchsafe(frame.len() + 10));
+        bytes.extend(id);
+        bytes.extend(synchsafe(frame.len()));
+        bytes.extend([0, 0]);
+        bytes.extend(frame);
+        bytes.extend(fs::read(song).unwrap());
+        let path = directory.join("song.mp3");
+        fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn lyrics_kept_in_a_file_are_read() {
+        let directory = tempfile::tempdir().unwrap();
+        let plain = song_with_frame(directory.path(), b"USLT", b"\x03eng\0One line\r\nand another");
+        assert_eq!(read_lyrics(&plain).as_deref(), Some("One line\nand another"));
+
+        let timed = song_with_frame(directory.path(), b"USLT", b"\x03eng\0[00:01.00]One line\n[00:02.50]Two");
+        assert!(is_timed(&read_lyrics(&timed).unwrap()));
+
+        // lines, and then lines of words
+        let mut frame = b"\x03eng\x02\x01\0".to_vec();
+        for (text, at) in [("One line", 1_000_u32), ("Two", 62_500)] {
+            frame.extend(text.as_bytes());
+            frame.push(0);
+            frame.extend(at.to_be_bytes());
+        }
+        let lines = song_with_frame(directory.path(), b"SYLT", &frame);
+        assert_eq!(read_lyrics(&lines).as_deref(), Some("[00:01.000]One line\n[01:02.500]Two"));
+        let mut frame = b"\x03eng\x02\x01\0".to_vec();
+        for (text, at) in [("One ", 1_000_u32), ("line", 1_500), ("\nTwo", 2_000)] {
+            frame.extend(text.as_bytes());
+            frame.push(0);
+            frame.extend(at.to_be_bytes());
+        }
+        let words = song_with_frame(directory.path(), b"SYLT", &frame);
+        assert_eq!(
+            read_lyrics(&words).as_deref(),
+            Some("[00:01.000]<00:01.000>One <00:01.500>line\n[00:02.000]<00:02.000>Two")
+        );
+
+        let silent = directory.path().join("silent.wav");
+        tagged_wav(&silent);
+        assert_eq!(read_lyrics(&silent), None);
+        assert_eq!(read_lyrics(Path::new("/nowhere.mp3")), None);
+        assert!(!is_timed("[Chorus]\nSing\n[Verse 2: Someone]\nAgain"));
     }
 }

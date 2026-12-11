@@ -18,6 +18,8 @@
 
 #pragma once
 
+#include "spotify/SpotifyTypes.h"
+
 #include <QByteArray>
 #include <QString>
 
@@ -42,7 +44,15 @@ public:
 
     void setDirectory(const QString &directory) { m_directory = directory; }
     std::optional<Entry> load(const QString &key, const QString &uri) const;
-    void store(const QString &key, const QString &uri, const Entry &entry);
+    void store(const QString &key, const Song &song, const Entry &entry);
+    /// one that was kept, and the song it is of: of one kept by an older
+    /// version of the app, only the uri
+    struct Kept : Entry {
+        Song song;
+    };
+    static std::optional<Kept> read(const QString &path);
+    /// what `read` reads, the newest first
+    static QStringList files(const QString &directory);
     /// everything found for a song
     void forget(const QString &uri);
     void clear();

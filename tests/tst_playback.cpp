@@ -24,7 +24,9 @@
 #include "library/LibraryStore.h"
 #include "library/SongListModel.h"
 #include "playback/InteractionState.h"
+#include "library/LyricsSearch.h"
 #include "playback/LyricsFinder.h"
+#include "stats/PlayHistory.h"
 #include "playback/PlaybackController.h"
 #include "playback/PlaybackState.h"
 #include "spotify/CredentialStore.h"
@@ -2939,7 +2941,7 @@ private slots:
         QVERIFY(again.isLoadingLyrics());
         LyricsStore store;
         store.setDirectory(directory);
-        store.store(QStringLiteral("key"), song.uri, {"{}", true, 1000});
+        store.store(QStringLiteral("key"), song, {"{}", true, 1000});
         QVERIFY(store.load(QStringLiteral("key"), song.uri));
         QVERIFY(!store.load(QStringLiteral("other"), song.uri));
         store.forget(song.uri);
@@ -2947,6 +2949,84 @@ private slots:
         QCOMPARE(QDir(directory).entryList(QDir::Files).size(), 1);
         store.clear();
         QVERIFY(QDir(directory).isEmpty());
+    }
+
+    void songsAreFoundByALineOfTheirLyrics()
+    {
+        QCOMPARE(LyricsSearch::plain(QStringLiteral("Don’t  stop—Me, now!")), QStringLiteral("dont stop me now"));
+        QCOMPARE(LyricsSearch::plain(QStringLiteral("夢ならば どれほど、よかった ラララ OK go")),
+                 QStringLiteral("夢ならばどれほどよかったらららok go"));
+        QVERIFY(LyricsSearch::isEnough(QStringLiteral("夢な")));
+        QVERIFY(!LyricsSearch::isEnough(QStringLiteral("the")));
+
+        Lyrics lyrics;
+        lyrics.synchronized = true;
+        for (const auto &words : {"First, the line", "Dreams & <you>", "", "ただ 夢を", "見ていた"}) {
+            LyricLine line;
+            line.words = QString::fromUtf8(words);
+            line.startTimeMs = quint32(1000 * (lyrics.lines.size() + 1));
+            line.rest = line.words.isEmpty();
+            lyrics.lines.append(line);
+        }
+        const auto document = LyricsSearch::document(youtubeSong(1), lyrics);
+        const auto find = [&](const char *query) {
+            return LyricsSearch::match(document, LyricsSearch::plain(QString::fromUtf8(query)));
+        };
+        auto match = find("FIRST THE");
+        QVERIFY(match);
+        QCOMPARE(match->hit, QStringLiteral("First, the"));
+        QCOMPARE(match->after, QStringLiteral(" line"));
+        // over the end of a line, and not from the middle of a word
+        match = find("line dreams");
+        QVERIFY(match);
+        QCOMPARE(match->before + u'|' + match->hit + u'|' + match->after, QStringLiteral("First, the |line|"));
+        QVERIFY(!find("reams"));
+        match = find("ダ夢ヲ見て");
+        QVERIFY(match);
+        QCOMPARE(match->before + u'|' + match->hit + u'|' + match->after, QStringLiteral("た|だ 夢を|"));
+        QCOMPARE(document.lines.at(match->line).startMs, 4000u);
+
+        Rig rig;
+        const QString directory = rig.directory.filePath(QStringLiteral("lyrics"));
+        LyricsStore store;
+        store.setDirectory(directory);
+        store.store(QStringLiteral("youtube:track:") + youtubeSong(1).spotifyId() + QStringLiteral("|1"), youtubeSong(1),
+                    {R"({"provider":"Kugou","syncedLyrics":"[00:01.00]Nothing\n[00:20.00]Like a <river> runs"})", true, 60'000});
+        // kept by a version that didn't say whose they were
+        QFile old(directory + QStringLiteral("/old.lyrics"));
+        QVERIFY(old.open(QIODevice::WriteOnly));
+        old.write(qCompress(QJsonDocument(QJsonObject {
+            {QStringLiteral("key"), QString(youtubeSong(2).uri + QStringLiteral("|1"))}, {QStringLiteral("at"), 1},
+            {QStringLiteral("external"), true},
+            {QStringLiteral("reply"), QStringLiteral(R"({"provider":"LRCLIB","plainLyrics":"River\nof dreams"})")},
+        }).toJson()));
+        old.close();
+
+        PlayHistory history {QString {}};
+        LyricsSearch search(&rig.player, nullptr, &history, directory);
+        search.setQuery(QStringLiteral("river"));
+        QTRY_COMPARE(search.count(), 1);
+        QCOMPARE(search.songs()->at(0).uri, youtubeSong(1).uri);
+        const auto line = search.lines().first().toMap();
+        QCOMPARE(line.value(QStringLiteral("before")).toString(), QStringLiteral("Like a &lt;"));
+        QCOMPARE(line.value(QStringLiteral("hit")).toString(), QStringLiteral("river"));
+        QVERIFY(line.value(QStringLiteral("timed")).toBool());
+
+        // the line plays, half a second ahead
+        search.playLine(0);
+        QCOMPARE(rig.player.currentSong().uri, youtubeSong(1).uri);
+        QCOMPARE(rig.player.livePositionMs(), 19'500);
+
+        // a song that was heard is known by its uri alone
+        history.record(youtubeSong(2), QDateTime::currentDateTime(), 60'000);
+        search.setQuery({});
+        QCOMPARE(search.count(), 0);
+        search.setQuery(QStringLiteral("rive"));
+        QTRY_COMPARE(search.count(), 2);
+        QCOMPARE(search.songs()->at(0).uri, youtubeSong(2).uri);
+        QVERIFY(!search.lines().first().toMap().value(QStringLiteral("timed")).toBool());
+        search.setQuery(QStringLiteral("r"));
+        QCOMPARE(search.count(), 0);
     }
 
     void otherLyricsCanBeChosen()

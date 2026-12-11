@@ -39,6 +39,20 @@ QString digest(const QString &text)
     return QString::fromLatin1(QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Sha256).toHex().first(24));
 }
 
+/// what one of the files says; nothing of one that can't be read
+QJsonObject contents(const QString &path)
+{
+    QFile file(path);
+    if (file.size() > kLargestFile || !file.open(QIODevice::ReadOnly)) return {};
+    return QJsonDocument::fromJson(qUncompress(file.readAll())).object();
+}
+
+LyricsStore::Entry entry(const QJsonObject &data, std::chrono::seconds age)
+{
+    return {data.value(QStringLiteral("reply")).toString().toUtf8(), data.value(QStringLiteral("external")).toBool(),
+            data.value(QStringLiteral("durationMs")).toInt(), age};
+}
+
 } // namespace
 
 QString LyricsStore::path(const QString &key, const QString &uri) const
@@ -49,26 +63,40 @@ QString LyricsStore::path(const QString &key, const QString &uri) const
 std::optional<LyricsStore::Entry> LyricsStore::load(const QString &key, const QString &uri) const
 {
     if (m_directory.isEmpty()) return std::nullopt;
-    QFile file(path(key, uri));
-    if (file.size() > kLargestFile || !file.open(QIODevice::ReadOnly)) return std::nullopt;
-    const auto data = QJsonDocument::fromJson(qUncompress(file.readAll())).object();
+    const auto data = contents(path(key, uri));
     const qint64 at = data.value(QStringLiteral("at")).toInteger();
     const qint64 now = QDateTime::currentSecsSinceEpoch();
     if (data.value(QStringLiteral("key")).toString() != key || at <= 0 || at > now) return std::nullopt;
-    return Entry {data.value(QStringLiteral("reply")).toString().toUtf8(),
-                  data.value(QStringLiteral("external")).toBool(),
-                  data.value(QStringLiteral("durationMs")).toInt(), std::chrono::seconds(now - at)};
+    return entry(data, std::chrono::seconds(now - at));
 }
 
-void LyricsStore::store(const QString &key, const QString &uri, const Entry &entry)
+std::optional<LyricsStore::Kept> LyricsStore::read(const QString &path)
+{
+    const auto data = contents(path);
+    if (data.isEmpty()) return std::nullopt;
+    Kept kept {entry(data, {}), Song::fromJson(data.value(QStringLiteral("song")).toObject())};
+    kept.song.uri = data.value(QStringLiteral("key")).toString().section(u'|', 0, 0);
+    return kept;
+}
+
+QStringList LyricsStore::files(const QString &directory)
+{
+    QStringList files;
+    const auto found = QDir(directory).entryInfoList({QStringLiteral("*.lyrics")}, QDir::Files, QDir::Time);
+    for (const auto &file : found) files.append(file.filePath());
+    return files;
+}
+
+void LyricsStore::store(const QString &key, const Song &song, const Entry &entry)
 {
     if (m_directory.isEmpty() || entry.reply.isEmpty() || !QDir().mkpath(m_directory)) return;
     const QJsonObject data {{QStringLiteral("key"), key},
                             {QStringLiteral("at"), QDateTime::currentSecsSinceEpoch()},
+                            {QStringLiteral("song"), song.toJson()},
                             {QStringLiteral("external"), entry.fromExternal},
                             {QStringLiteral("durationMs"), entry.durationMs},
                             {QStringLiteral("reply"), QString::fromUtf8(entry.reply)}};
-    QSaveFile file(path(key, uri));
+    QSaveFile file(path(key, song.uri));
     const QByteArray packed = qCompress(QJsonDocument(data).toJson(QJsonDocument::Compact));
     if (packed.size() > kLargestFile || !file.open(QIODevice::WriteOnly)) return;
     file.write(packed);

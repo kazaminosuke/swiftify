@@ -33,6 +33,7 @@
 #include "ai/LyricsTools.h"
 #include "playback/SongAnalysis.h"
 #include "library/LibraryStore.h"
+#include "library/LyricsSearch.h"
 #include "library/LocalLibrary.h"
 #include "playback/PlaybackController.h"
 #include "render/SpectrumSource.h"
@@ -92,6 +93,7 @@ struct ViewRig {
     // the plays are kept in memory only, so a run leaves nothing behind
     PlayHistory listeningHistory {QString {}};
     PlayTracker listeningTracker {&player, &listeningHistory};
+    LyricsSearch lyricsSearch {&player, &localFiles, &listeningHistory, directory.filePath(QStringLiteral("lyrics"))};
     StatsStore stats {&settings, &session, &network, &listeningHistory, &listeningTracker};
     QQmlEngine engine;
 

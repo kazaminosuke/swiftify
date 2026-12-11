@@ -1095,5 +1095,8 @@
   "Turn Off Karaoke": "Выключить караоке",
   "Turns down the singer, and whatever else is in the middle of the recording.": "Приглушает вокал и всё остальное, что звучит по центру записи.",
   "Automix": "Automix",
-  "When two songs are close in tempo, the next one comes in on the beat, as fast as the one before, and then eases into its own tempo.": "Если темп двух песен близок, следующая вступает в такт и в темпе предыдущей, а затем плавно переходит к своему."
+  "When two songs are close in tempo, the next one comes in on the beat, as fast as the one before, and then eases into its own tempo.": "Если темп двух песен близок, следующая вступает в такт и в темпе предыдущей, а затем плавно переходит к своему.",
+  "In the Lyrics": "В текстах песен",
+  "Play from this line": "Воспроизвести с этой строки",
+  "Music file": "Музыкальный файл"
 }

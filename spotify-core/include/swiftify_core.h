@@ -161,6 +161,9 @@ void swiftify_core_crossfade_file(const SwiftifyCore *core, uint64_t request_id,
  * beside the file, or null). null with *error set if it cannot be read.
  * needs no core and may be called from any thread. */
 char *swiftify_read_local_tags(const char *path, const char *artwork_dir, char **error);
+/* the lyrics kept in a music file, as LRC, TTML or plain text, or null with
+ * none. needs no core and may be called from any thread. */
+char *swiftify_read_local_lyrics(const char *path);
 /* writes edits into a music file's tags: json with any of title, artist,
  * album, albumArtist, genre, date, trackNumber, discNumber (each set, or
  * cleared when empty; one left out is kept) and removeArtwork, with

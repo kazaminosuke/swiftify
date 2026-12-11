@@ -35,6 +35,7 @@
 #include "playback/SongAnalysis.h"
 #include "core/RustCore.h"
 #include "library/LibraryStore.h"
+#include "library/LyricsSearch.h"
 #include "library/LocalLibrary.h"
 #include "motion/ScrollMomentum.h"
 #include "playback/LyricsFinder.h"
@@ -414,6 +415,8 @@ int main(int argc, char *argv[])
     SongAnalysis songAnalysis(&player, &core, &settings, paths::cacheDirectory() + QStringLiteral("/waveforms"));
     player.setLyricsDirectory(paths::cacheDirectory() + QStringLiteral("/lyrics"));
     LyricsFinder lyricsFinder(&player, &core, &settings);
+    LyricsSearch lyricsSearch(&player, &localFiles, &listeningHistory,
+                              paths::cacheDirectory() + QStringLiteral("/lyrics"));
     // what models run on this computer do for the lyrics, when asked to
     AiModels aiModels(&settings, paths::dataDirectory() + QStringLiteral("/models"));
     AiHelper aiHelper(AiHelper::find());

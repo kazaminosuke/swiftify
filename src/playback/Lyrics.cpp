@@ -19,6 +19,7 @@
 #include "playback/Lyrics.h"
 
 #include "core/BoundedRead.h"
+#include "swiftify_core.h"
 
 #include <QDir>
 #include <QFile>
@@ -289,6 +290,7 @@ constexpr auto XmlNs = u"http://www.w3.org/XML/1998/namespace";
 constexpr auto SwiftifyNs = u"urn:swiftify:lyrics";
 const auto TtmlFile = QStringLiteral("TTML file");
 const auto LrcFile = QStringLiteral("LRC file");
+const auto MusicFile = QStringLiteral("Music file");
 
 QString sidecarPath(const QString &musicPath, QLatin1StringView suffix)
 {
@@ -575,6 +577,18 @@ std::optional<Lyrics> Lyrics::besideFile(const QString &musicPath)
     return std::nullopt;
 }
 
+std::optional<Lyrics> Lyrics::insideFile(const QString &musicPath)
+{
+    if (musicPath.isEmpty()) return std::nullopt;
+    char *kept = swiftify_read_local_lyrics(musicPath.toUtf8().constData());
+    if (!kept) return std::nullopt;
+    const QString text = QString::fromUtf8(kept);
+    swiftify_string_free(kept);
+    auto lyrics = text.trimmed().startsWith(u'<') ? fromTtml(text) : fromLrc(text);
+    if (lyrics) lyrics->provider = MusicFile;
+    return lyrics;
+}
+
 QByteArray Lyrics::toTtml() const
 {
     const auto time = [](quint32 ms) { return QString::number(ms) + QLatin1StringView("ms"); };
@@ -589,7 +603,7 @@ QByteArray Lyrics::toTtml() const
     xml.writeDefaultNamespace(QStringLiteral("http://www.w3.org/ns/ttml"));
     if (duet || backing) xml.writeNamespace(metadata, QStringLiteral("ttm"));
     xml.writeAttribute(QStringLiteral("xml:space"), QStringLiteral("preserve"));
-    if (!provider.isEmpty() && provider != TtmlFile && provider != LrcFile) {
+    if (!provider.isEmpty() && provider != TtmlFile && provider != LrcFile && provider != MusicFile) {
         xml.writeNamespace(QString(SwiftifyNs), QStringLiteral("sw"));
         xml.writeAttribute(QString(SwiftifyNs), QStringLiteral("provider"), provider);
     }

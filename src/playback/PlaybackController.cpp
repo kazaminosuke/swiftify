@@ -44,7 +44,9 @@
 #include <QSet>
 #include <QStandardPaths>
 
+#include <QCoroFuture>
 #include <QCoroTimer>
+#include <QtConcurrent>
 
 #include <algorithm>
 #include <array>
@@ -925,7 +927,19 @@ void PlaybackController::playLoadingTest()
     beginPlayback(song, {song}, false);
 }
 
-void PlaybackController::beginPlayback(const Song &song, const QList<Song> &queue, bool fromSearch)
+void PlaybackController::playFrom(const Song &song, int positionMs)
+{
+    if (m_currentSong && m_currentSong->uri == song.uri && !m_playbackNeedsLoad && !m_loading) {
+        seek(positionMs);
+        if (!m_playing) resume();
+        return;
+    }
+    setPlayingCollection(nullptr);
+    beginPlayback(song, {song}, false, quint32(std::max(0, positionMs)));
+}
+
+void PlaybackController::beginPlayback(const Song &song, const QList<Song> &queue, bool fromSearch,
+                                       quint32 initialPositionMs)
 {
     ++m_queueRevision;
     const bool inQueue = std::any_of(queue.begin(), queue.end(), [&](const Song &item) { return item.isSameInstance(song); });
@@ -945,7 +959,7 @@ void PlaybackController::beginPlayback(const Song &song, const QList<Song> &queu
             return;
         }
     }
-    startPlayback(song, true, fromSearch);
+    startPlayback(song, true, fromSearch, 0, initialPositionMs);
 }
 
 void PlaybackController::playNext(const Song &song)
@@ -2147,11 +2161,11 @@ QString PlaybackController::lyricsKey(const Song &song, const QStringList &provi
         + QLatin1Char('|') + QString::number(durationMs);
 }
 
-void PlaybackController::rememberYoutubeLyrics(const QString &key, const QString &uri, const YoutubeLyrics &found)
+void PlaybackController::rememberYoutubeLyrics(const QString &key, const Song &song, const YoutubeLyrics &found)
 {
     if (!found.lyrics || found.lyrics->lines.isEmpty()) {
         // a song without any isn't asked about each time it is played
-        if (found.settled) m_lyricsStore.store(key, uri, {"{}", true, found.durationMs});
+        if (found.settled) m_lyricsStore.store(key, song, {"{}", true, found.durationMs});
         return;
     }
     const qsizetype bytes = lyricsStorageBytes(*found.lyrics) + key.capacity() * sizeof(QChar);
@@ -2161,7 +2175,7 @@ void PlaybackController::rememberYoutubeLyrics(const QString &key, const QString
         kept->reply.clear();
         m_lyricsCache.insert(key, kept, cost);
     }
-    if (found.settled) m_lyricsStore.store(key, uri, {found.reply, found.fromExternal, found.durationMs});
+    if (found.settled) m_lyricsStore.store(key, song, {found.reply, found.fromExternal, found.durationMs});
 }
 
 std::optional<PlaybackController::YoutubeLyrics> PlaybackController::rememberedLyrics(const QString &key,
@@ -2204,12 +2218,10 @@ void PlaybackController::prefetchNextLyrics()
 
 QCoro::Task<> PlaybackController::runPrefetchYoutubeLyrics(Song song, QString key, QStringList providers, CancelToken token)
 {
-    const int duration = song.durationMs;
-    const QString uri = song.uri;
     try {
         const auto found = co_await fetchYoutubeLyrics(
-            std::move(song), duration, std::move(providers), token, false);
-        if (!isCancelled(token)) rememberYoutubeLyrics(key, uri, found);
+            song, song.durationMs, std::move(providers), token, false);
+        if (!isCancelled(token)) rememberYoutubeLyrics(key, song, found);
     } catch (const Cancelled &) {
         if (isCancelled(token)) co_return;
     }
@@ -2229,6 +2241,13 @@ QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
     } else if (song.isLocalFile() || song.isYoutubeMusic()) {
         found.lyrics = Lyrics::besideFile(song.isLocalFile() ? managedLocalLyricsBase(song) : youtubeLyricsBase(song));
         if (!found.lyrics && song.isLocalFile()) found.lyrics = Lyrics::besideFile(song.localPath());
+        // what its tags hold; words with no times can be bettered elsewhere
+        std::optional<Lyrics> inside;
+        if (!found.lyrics && song.isLocalFile()) {
+            inside = co_await QtConcurrent::run(&Lyrics::insideFile, song.localPath());
+            if (isCancelled(token) || !isCurrent(song)) co_return;
+            if (inside && (inside->synchronized || providers.isEmpty())) found.lyrics = std::move(inside);
+        }
         if (!found.lyrics && (song.isYoutubeMusic() || !providers.isEmpty())) {
             if (auto kept = rememberedLyrics(lyricsKey(song, providers, duration), duration)) {
                 found = std::move(*kept);
@@ -2244,10 +2263,14 @@ QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
                     if (isCancelled(token) || !isCurrent(song)) co_return;
                 }
                 if (isCancelled(token) || !isCurrent(song)) co_return;
-                rememberYoutubeLyrics(lyricsKey(song, providers, found.durationMs), song.uri, found);
+                rememberYoutubeLyrics(lyricsKey(song, providers, found.durationMs), song, found);
             }
             m_lyricsAwaitingDuration = found.durationMs <= 0 && !providers.isEmpty()
                 && (!found.lyrics || !found.lyrics->synchronized);
+            if (inside && (!found.lyrics || !found.lyrics->synchronized)) {
+                found.lyrics = std::move(inside);
+                found.fromExternal = false;
+            }
         }
     } else {
         try {

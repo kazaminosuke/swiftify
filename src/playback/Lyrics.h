@@ -78,6 +78,9 @@ struct Lyrics {
     void markRests(quint32 durationMs);
     /// A timed sidecar with the same base name as the recording.
     static std::optional<Lyrics> besideFile(const QString &musicPath);
+    /// those kept in the recording itself, among its tags. It takes as long as
+    /// reading its tags does, and can be called from any thread.
+    static std::optional<Lyrics> insideFile(const QString &musicPath);
     /// the line playing at `positionMs`, by binary search. -1 before the first
     /// line, and always for unsynchronised lyrics.
     int lineIndex(qint64 positionMs) const;
