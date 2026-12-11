@@ -69,8 +69,9 @@ GridView {
                 variant: TextButton.Tonal
                 symbol: "refresh"
                 text: qsTr("Refresh")
+                visible: Library.youtubeSignedIn
                 busy: root.loadingItems
-                enabled: Library.youtubeSignedIn && !root.loadingItems
+                enabled: !root.loadingItems
                 onClicked: Library.refreshLibraryCollections()
             }
         }
@@ -105,15 +106,18 @@ GridView {
 
         Item {
             width: parent.width
-            height: 200
+            height: 280
             visible: !Library.youtubeSignedIn || (!root.loadingItems && root.itemCount === 0)
             EmptyState {
                 anchors.centerIn: parent
-                symbol: root.artists ? "person" : "album"
-                title: !Library.youtubeSignedIn ? qsTr("Connect your YouTube Music account")
+                symbol: !Library.youtubeSignedIn ? "account_circle" : root.artists ? "person" : "album"
+                actionText: Library.youtubeSignedIn ? "" : qsTr("Connect Account")
+                actionSymbol: "login"
+                onActionTriggered: UiState.openSettings("account")
+                title: !Library.youtubeSignedIn ? qsTr("Connect YouTube Music")
                      : Library.collectionFilter.trim().length > 0 ? qsTr("No Results for “%1”").arg(Library.collectionFilter.trim())
                      : root.artists ? qsTr("No Subscribed Artists") : qsTr("No Saved Albums")
-                description: !Library.youtubeSignedIn ? qsTr("Settings → Account connects it.")
+                description: !Library.youtubeSignedIn ? qsTr("Your saved and liked songs, albums, artists and playlists appear here once your account is connected.")
                      : root.artists ? qsTr("Subscribe from an artist's page.") : qsTr("Save albums from their page.")
             }
         }

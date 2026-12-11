@@ -57,13 +57,25 @@ ApplicationWindow {
         if (sidePanelFits || panel.length === 0) {
             return
         }
+        crowdedPanel = ""
         Player.sidePanel = ""
         if (built && Player.hasSong && !UiState.immersiveOpen) {
             UiState.openImmersive(panel)
         }
     }
     property bool built: false
-    onSidePanelFitsChanged: if (!sidePanelFits) Player.sidePanel = ""
+    /// the panel put away as the window narrowed, back once it widens
+    property string crowdedPanel
+    onSidePanelFitsChanged: {
+        const panel = sidePanelFits ? crowdedPanel : Player.sidePanel
+        if (!sidePanelFits) {
+            Player.sidePanel = ""
+            crowdedPanel = panel
+        } else if (panel.length > 0) {
+            crowdedPanel = ""
+            if (Player.sidePanel.length === 0) Player.sidePanel = panel
+        }
+    }
     Connections {
         target: UiState
         // the immersive player, where it is open, has the panels too

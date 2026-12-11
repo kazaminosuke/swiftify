@@ -638,6 +638,12 @@ private slots:
         QVERIFY(panel);
         QCOMPARE(panel->width(), player->property("rowSpace").toDouble());
         QVERIFY(panel->x() >= 0);
+        // the controls the cover had stand under it
+        auto *mini = player->findChild<QQuickItem *>(QStringLiteral("immersiveMini"));
+        QVERIFY(mini && mini->isVisible());
+        QVERIFY(panel->height() >= 120);
+        QVERIFY(panel->y() + panel->height() <= mini->y());
+        QVERIFY(mini->y() + mini->height() <= mini->parentItem()->height());
     }
 
     void immersivePlayerDistractionFreeMode()
@@ -3572,6 +3578,11 @@ private slots:
         window->setWidth(526);
         QTRY_COMPARE(window->width(), 526);
         QTRY_VERIFY(!rig.player.isShowingLyrics());
+        // back as the window widens again, unless another was asked for
+        window->setWidth(1000);
+        QTRY_VERIFY(rig.player.isShowingLyrics());
+        window->setWidth(526);
+        QTRY_VERIFY(!rig.player.isShowingLyrics());
         rig.player.setShowingQueue(true);
         QTRY_VERIFY(!rig.player.isShowingQueue());
         window->setWidth(1000);
@@ -3755,7 +3766,7 @@ private slots:
         }
 
         rig.player.setShowingLyrics(true);
-        window->setWidth(800);
+        window->setWidth(700);
         QTRY_COMPARE(inspector->width(), 0.0);
         QVERIFY(!divider->isVisible());
         QCOMPARE(rig.settings.lyricsPanelWidth(), 540);

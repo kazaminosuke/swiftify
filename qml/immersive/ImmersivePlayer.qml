@@ -172,22 +172,26 @@ FocusScope {
     readonly property bool showsSpectrum: Settings.visualizersEnabled && Settings.immersiveVisualizer && !Settings.circularVisualizer
     readonly property bool effectiveUsesPanelLayout: distractionFree && controlsHidden ? panelRetainedInDistractionFree : usesPanelLayout
 
-    readonly property real metadataWidth: Math.max(300, Math.min(400, width * 0.32))
+    /// how much larger a large window draws everything
+    readonly property real scaleUp: immersiveLayout.scale
+    readonly property real metadataWidth: Math.max(300, Math.min(400 * scaleUp, width * 0.32))
     readonly property real horizontalPadding: Math.max(28, Math.min(64, width * 0.05))
-    readonly property real rowSpace: Math.max(0, Math.min(1250, width - 2 * horizontalPadding))
+    readonly property real rowSpace: Math.max(0, Math.min(1250 * scaleUp, width - 2 * horizontalPadding))
     readonly property real gap: Math.max(32, Math.min(72, width * 0.055))
-    readonly property bool roomForSplit: rowSpace >= 900
+    readonly property bool roomForSplit: rowSpace >= 820
     readonly property bool sideBySide: effectiveUsesPanelLayout && roomForSplit
     readonly property bool panelOnly: effectiveUsesPanelLayout && !sideBySide
-    readonly property real splitPanelWidth: Math.max(0, Math.min(540, (rowSpace - gap) / 2))
-    readonly property real splitPlayingWidth: Math.max(0, Math.min(500, rowSpace - gap - splitPanelWidth))
+    readonly property real splitPanelWidth: Math.max(0, Math.min(540 * scaleUp, (rowSpace - gap) / 2))
+    readonly property real splitPlayingWidth: Math.max(0, Math.min(500 * scaleUp, rowSpace - gap - splitPanelWidth))
     readonly property real panelWidth: roomForSplit ? splitPanelWidth : rowSpace
-    readonly property real soloPlayingWidth: Math.min(620, rowSpace)
+    readonly property real soloPlayingWidth: Math.min(620 * scaleUp, rowSpace)
     property real panelProgress: effectiveUsesPanelLayout ? 1 : 0
     readonly property real appliedProgress: roomForSplit ? panelProgress : 0
     readonly property real nowPlayingWidth: soloPlayingWidth + appliedProgress * (splitPlayingWidth - soloPlayingWidth)
     readonly property real rowWidth: nowPlayingWidth + appliedProgress * (gap + splitPanelWidth)
-    readonly property real panelHeight: Math.min(620, immersiveLayout.contentHeight)
+    /// the strip of controls under a panel that has the window to itself
+    readonly property real miniSpace: panelOnly ? mini.implicitHeight + 12 : 0
+    readonly property real panelHeight: Math.max(0, Math.min(620 * scaleUp, immersiveLayout.contentHeight - miniSpace))
     // where the panel stands when shown, worked out from the panel layout
     // whether or not it is in use, so a panel sliding away keeps its track
     readonly property real panelX: roomForSplit ? (width + splitPlayingWidth + gap - splitPanelWidth) / 2
@@ -351,7 +355,8 @@ FocusScope {
         id: immersiveLayout
         windowWidth: root.width
         windowHeight: root.height - (topBar.height - immersiveLayout.topBarHeight)
-        showsSpectrum: root.showsSpectrum
+        // a short window has no room for it as well as a panel's controls
+        showsSpectrum: root.showsSpectrum && !(root.panelOnly && root.height < 600)
         showsPanel: root.sideBySide
         circular: Settings.visualizersEnabled && Settings.immersiveVisualizer && Settings.circularVisualizer
     }
@@ -550,6 +555,7 @@ FocusScope {
             width: root.panelWidth
             height: root.panelHeight
             anchors.verticalCenter: parent.verticalCenter
+            anchors.verticalCenterOffset: -root.miniSpace / 2
             opacity: root.panelOpacity * root.panelDistractionFreeOpacity
             active: Player.hasSong && root.shownPanel.length > 0
             sourceComponent: {
@@ -561,6 +567,19 @@ FocusScope {
                 default: return null
                 }
             }
+        }
+
+        ImmersiveMiniPlayer {
+            id: mini
+            objectName: "immersiveMini"
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            width: Math.min(root.rowSpace, 680)
+            visible: Player.hasSong && root.panelOnly && opacity > 0
+            opacity: root.controlsOpacity
+            enabled: root.controlsOpacity > 0
+            scheme: root.scheme
+            onArtworkRequested: root.swapPanel("", true)
         }
 
         EmptyState {
@@ -577,6 +596,7 @@ FocusScope {
         id: lyrics
         ImmersiveLyrics {
             scheme: root.scheme
+            textScale: Math.max(0.85, Math.min(1.5, root.panelWidth / 540, root.roomForSplit ? 1.5 : 1.1))
         }
     }
     Component {
@@ -628,8 +648,8 @@ FocusScope {
         wave: Settings.visualizerShape === "wave"
         continuous: Settings.continuousVisualizer
         sensitivity: Settings.visualizerSensitivity
-        active: Player.playing && root.showsSpectrum
-        opacity: !root.showsSpectrum ? 0 : (root.usesPanelLayout ? 0.74 : 1)
+        active: Player.playing && immersiveLayout.showsSpectrum
+        opacity: !immersiveLayout.showsSpectrum ? 0 : (root.usesPanelLayout ? 0.74 : 1)
 
         Behavior on opacity {
             NumberAnimation { duration: Appearance.duration(240); easing.type: Easing.OutQuad }

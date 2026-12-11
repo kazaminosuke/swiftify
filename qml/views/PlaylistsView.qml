@@ -115,6 +115,63 @@ GridView {
             font.pixelSize: Appearance.fontSize.display
             font.weight: Font.Bold
         }
+        Row {
+            anchors.right: parent.right
+            anchors.rightMargin: 10
+            y: 32 - height / 2
+            visible: root.local && LocalFiles.sources.length > 0
+            spacing: 4
+
+            IconButton {
+                objectName: "rescanButton"
+                anchors.verticalCenter: parent.verticalCenter
+                symbol: "refresh"
+                tooltip: LocalFiles.scanning ? qsTr("Looking…") : qsTr("Look Again")
+                enabled: !LocalFiles.scanning
+                onClicked: LocalFiles.rescan()
+            }
+            TextButton {
+                objectName: "addFolderButton"
+                anchors.verticalCenter: parent.verticalCenter
+                variant: TextButton.Tonal
+                symbol: "create_new_folder"
+                text: qsTr("Add Folder")
+                onClicked: picker.item.pickFolder()
+            }
+        }
+    }
+
+    Loader {
+        id: picker
+        active: root.local
+        sourceComponent: MusicPicker {}
+    }
+
+    footer: Item {
+        readonly property bool asksForFolder: root.local && LocalFiles.sources.length === 0
+        readonly property bool asksForAccount: !root.local && !root.pinnedOnly && Library.youtubeMusic
+                                               && !Library.youtubeSignedIn && root.source.count === 0
+
+        width: root.available
+        height: prompt.active ? prompt.height + 48 : 0
+
+        Loader {
+            id: prompt
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 24
+            width: Math.min(420, parent.width)
+            active: parent.asksForFolder || parent.asksForAccount
+            sourceComponent: EmptyState {
+                width: prompt.width
+                symbol: root.local ? "folder_open" : "account_circle"
+                title: root.local ? qsTr("Add your music") : qsTr("Connect YouTube Music")
+                description: root.local ? qsTr("Songs in the folders you add appear here. You can also drop them onto the window.")
+                                        : qsTr("Your saved and liked songs, albums, artists and playlists appear here once your account is connected.")
+                actionText: root.local ? qsTr("Add Folder") : qsTr("Connect Account")
+                actionSymbol: root.local ? "create_new_folder" : "login"
+                onActionTriggered: root.local ? picker.item.pickFolder() : UiState.openSettings("account")
+            }
+        }
     }
 
     delegate: Item {
@@ -180,8 +237,8 @@ GridView {
             width: root.tile
             height: root.tile
             buttonRadius: Appearance.sizes.artworkRadius
-            colBackground: Appearance.colors.surfaceContainerLow
-            colBackgroundHover: Appearance.colors.surfaceContainer
+            colBackground: Appearance.colors.surfaceContainerHigh
+            colBackgroundHover: Appearance.colors.surfaceContainerHighest
             // a local one holds files, and is kept on this computer
             onClicked: root.local ? UiState.createLocalPlaylistRequested(null) : UiState.beginCreatePlaylist()
 

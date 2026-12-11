@@ -27,6 +27,9 @@ import Swiftify
 Item {
     id: root
 
+    /// of the words, beside what the person set
+    property real textScale: 1
+
     property MaterialScheme scheme: PlayerStyle.darkScheme
     readonly property color glow: Qt.rgba(PlayerStyle.primary.r, PlayerStyle.primary.g, PlayerStyle.primary.b, 0.5)
 
@@ -84,6 +87,7 @@ Item {
 
         delegate: LyricLineView {
             grand: true
+            textScale: root.textScale
             ink: "white"
             glow: root.glow
         }

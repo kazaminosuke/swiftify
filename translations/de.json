@@ -755,10 +755,8 @@
   "The lyrics file could not be saved.": "Die Songtextdatei konnte nicht gespeichert werden.",
   "Filter artists": "Künstler filtern",
   "Filter albums": "Alben filtern",
-  "Connect your YouTube Music account": "Verbinde dein YouTube-Music-Konto",
   "No Subscribed Artists": "Keine abonnierten Künstler",
   "No Saved Albums": "Keine gespeicherten Alben",
-  "Settings → Account connects it.": "Unter Einstellungen → Konto verbinden.",
   "Subscribe from an artist's page.": "Abonniere über die Seite eines Künstlers.",
   "Save albums from their page.": "Speichere Alben über ihre Seite.",
   "Loading history…": "Verlauf wird geladen…",
@@ -1076,5 +1074,6 @@
   "Also asks when YouTube Music's lyrics are timed by the line, and shows those of another source when the words are the same and timed more finely.": "Fragt auch, wenn YouTube Music nur zeilengenaue Texte hat, und zeigt die einer anderen Quelle, wenn der Wortlaut gleich und feiner getaktet ist.",
   "For local files too": "Auch für lokale Dateien",
   "Asks for lyrics of music files that have none beside them, by the title and artist in their tags.": "Sucht Texte für Musikdateien ohne eigene Textdatei, nach Titel und Interpret in ihren Tags.",
-  "Words only: vocal synthesizer songs": "Nur Text: Songs mit Gesangssynthese"
+  "Words only: vocal synthesizer songs": "Nur Text: Songs mit Gesangssynthese",
+  "Songs in the folders you add appear here. You can also drop them onto the window.": "Songs aus den hinzugefügten Ordnern erscheinen hier. Du kannst sie auch auf das Fenster ziehen."
 }

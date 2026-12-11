@@ -46,6 +46,7 @@ class ImmersiveLayout : public QObject {
     Q_PROPERTY(qreal artworkSize READ artworkSize NOTIFY changed FINAL)
     Q_PROPERTY(bool compactSpacing READ usesCompactSpacing NOTIFY changed FINAL)
     Q_PROPERTY(qreal contentSpacing READ contentSpacing NOTIFY changed FINAL)
+    Q_PROPERTY(qreal scale READ scale NOTIFY changed FINAL)
     Q_PROPERTY(qreal titleHeight READ titleHeight NOTIFY changed FINAL)
     Q_PROPERTY(qreal titleFontSize READ titleFontSize NOTIFY changed FINAL)
 
@@ -65,8 +66,10 @@ public:
     }
     bool usesCompactSpacing() const { return contentHeight() < 460; }
     qreal contentSpacing() const { return usesCompactSpacing() ? 12 : 20; }
-    qreal titleHeight() const { return usesCompactSpacing() ? 64 : 72; }
-    qreal titleFontSize() const { return usesCompactSpacing() ? 26 : 30; }
+    /// how much larger a large window draws everything
+    qreal scale() const { return std::clamp(std::min(m_windowWidth / 1440, m_windowHeight / 900), 1.0, 1.6); }
+    qreal titleHeight() const { return usesCompactSpacing() ? 64 : 72 * scale(); }
+    qreal titleFontSize() const { return usesCompactSpacing() ? 26 : 30 * scale(); }
     /// what goes under the artwork: the song, its controls and their gaps
     qreal chromeHeight() const;
     qreal artworkSize() const;

@@ -789,10 +789,8 @@
   "The lyrics file could not be saved.": "歌詞ファイルを保存できませんでした。",
   "Filter artists": "アーティストを絞り込む",
   "Filter albums": "アルバムを絞り込む",
-  "Connect your YouTube Music account": "YouTube Music アカウントを接続してください",
   "No Subscribed Artists": "登録したアーティストはありません",
   "No Saved Albums": "保存したアルバムはありません",
-  "Settings → Account connects it.": "「設定」→「アカウント」から接続できます。",
   "Subscribe from an artist's page.": "アーティストのページから登録できます。",
   "Save albums from their page.": "アルバムのページから保存できます。",
   "Loading history…": "履歴を読み込み中…",
@@ -975,7 +973,7 @@
   "Sleep Timer…": "スリープタイマー…",
   "Connect YouTube Music": "YouTube Music に接続",
   "Connect Account": "アカウントを接続",
-  "Your saved and liked songs, albums, artists and playlists appear here once your account is connected.": "アカウントを接続すると、保存した曲・高く評価した曲・アルバム・アーティスト・プレイリストがここに表示されます。",
+  "Your saved and liked songs, albums, artists and playlists appear here once your account is connected.": "アカウントを接続すると、保存した曲やプレイリストなどがここに表示されます。",
   "Your library, playlists and mixes": "ライブラリ・プレイリスト・ミックスを表示",
   "Music on this computer": "このコンピューターの音楽",
   "Stop after a time": "時間で停止",
@@ -1105,5 +1103,6 @@
   "Also asks when YouTube Music's lyrics are timed by the line, and shows those of another source when the words are the same and timed more finely.": "YouTube Music の歌詞が行単位のときも提供元に問い合わせ、同じ歌詞でより細かく同期しているものがあれば、そちらを表示します。",
   "For local files too": "ローカルファイルにも使う",
   "Asks for lyrics of music files that have none beside them, by the title and artist in their tags.": "歌詞ファイルのない音楽ファイルの歌詞を、タグの曲名とアーティスト名で探します。",
-  "Words only: vocal synthesizer songs": "同期なしの歌詞（ボカロ曲など）"
+  "Words only: vocal synthesizer songs": "同期なしの歌詞（ボカロ曲など）",
+  "Songs in the folders you add appear here. You can also drop them onto the window.": "追加したフォルダーの曲がここに表示されます。ウィンドウへのドラッグ＆ドロップでも追加できます。"
 }

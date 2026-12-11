@@ -47,15 +47,15 @@ qreal ImmersiveLayout::artworkSize() const
         heightShare = 0.42;
     } else if (m_showsPanel) {
         widthShare = 0.27;
-        heightShare = 0.32;
+        heightShare = 0.38;
     } else if (m_circular) {
         widthShare = 0.48;
         heightShare = 0.5;
     } else {
         widthShare = 0.38;
-        heightShare = 0.38;
+        heightShare = 0.44;
     }
-    return std::max(0.0, std::min({m_circular ? 500.0 : 380.0, m_windowWidth * widthShare, m_windowHeight * heightShare,
+    return std::max(0.0, std::min({(m_circular ? 500.0 : 380.0) * scale(), m_windowWidth * widthShare, m_windowHeight * heightShare,
                                    contentHeight() - metadataAndControls}));
 }
 
@@ -63,7 +63,7 @@ qreal ImmersiveLayout::chromeHeight() const
 {
     // two title lines, artist and album, progress, transport, the volume,
     // and their gaps
-    return usesCompactSpacing() ? 274 : 318;
+    return usesCompactSpacing() ? 274 : 246 + titleHeight();
 }
 
 } // namespace swiftify

@@ -29,9 +29,9 @@ SongListPage {
     loadingText: qsTr("Loading history…")
     showsEmpty: Library.playHistory.count === 0
     emptySymbol: "history"
-    emptyTitle: Library.youtubeSignedIn ? qsTr("No History") : qsTr("Connect your YouTube Music account")
+    emptyTitle: Library.youtubeSignedIn ? qsTr("No History") : qsTr("Connect YouTube Music")
     emptyDescription: Library.youtubeSignedIn ? qsTr("Songs you play on YouTube Music appear here.")
-                                              : qsTr("Settings → Account connects it.")
+                                              : qsTr("Your saved and liked songs, albums, artists and playlists appear here once your account is connected.")
 
     hero: CollectionHero {
         kind: "HISTORY"

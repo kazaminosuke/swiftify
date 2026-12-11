@@ -762,10 +762,8 @@
   "The lyrics file could not be saved.": "Не удалось сохранить файл текста.",
   "Filter artists": "Фильтр исполнителей",
   "Filter albums": "Фильтр альбомов",
-  "Connect your YouTube Music account": "Подключите аккаунт YouTube Music",
   "No Subscribed Artists": "Нет подписок на исполнителей",
   "No Saved Albums": "Нет сохранённых альбомов",
-  "Settings → Account connects it.": "Подключите в «Настройки → Аккаунт».",
   "Subscribe from an artist's page.": "Подпишитесь на странице исполнителя.",
   "Save albums from their page.": "Сохраняйте альбомы на их странице.",
   "Loading history…": "Загрузка истории…",
@@ -1092,5 +1090,6 @@
   "Also asks when YouTube Music's lyrics are timed by the line, and shows those of another source when the words are the same and timed more finely.": "Спрашивает и тогда, когда текст YouTube Music размечен по строкам, и показывает другой, если слова те же, а тайминг точнее.",
   "For local files too": "И для локальных файлов",
   "Asks for lyrics of music files that have none beside them, by the title and artist in their tags.": "Ищет тексты для файлов без своего текста по названию и исполнителю из тегов.",
-  "Words only: vocal synthesizer songs": "Только слова: песни с вокалоидами"
+  "Words only: vocal synthesizer songs": "Только слова: песни с вокалоидами",
+  "Songs in the folders you add appear here. You can also drop them onto the window.": "Здесь появятся песни из добавленных папок. Их можно и перетащить в окно."
 }

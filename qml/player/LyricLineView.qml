@@ -43,6 +43,7 @@ Item {
     required property var ruby
 
     property bool grand: false
+    property real textScale: 1
     /// out of sight: nothing is worth animating
     property bool suspended: false
     property color ink: Appearance.colors.onSurface
@@ -53,7 +54,7 @@ Item {
         || (index >= Player.firstSungLyric && index <= Player.lastSungLyric)
     readonly property bool inViewport: list !== null && !suspended
         && y + height >= list.contentY && y <= list.contentY + list.height
-    readonly property real textSize: Math.round((grand ? 30 : 22) * Settings.lyricsTextScale)
+    readonly property real textSize: Math.round((grand ? 30 : 22) * textScale * Settings.lyricsTextScale)
     readonly property real inset: grand ? 24 : 0
     readonly property real padding: grand ? 22 : 0
     /// how bright it is beside the line being sung; lines being browsed are for reading
