@@ -3674,7 +3674,7 @@ private slots:
 
     void theDividerResizesTheSidePanel()
     {
-        Rig rig;
+        Rig rig(false, true);
         rig.settings.setPerformanceMode(true);
         QQmlComponent component(&rig.engine, QUrl(QStringLiteral("qrc:/qt/qml/Swiftify/qml/Main.qml")));
         std::unique_ptr<QObject> object(component.create());

@@ -199,14 +199,16 @@ jobs:
           tar -xzf "${archive[0]}" -C "$trial"
           mkdir -m 700 "$trial/runtime"
           apps=("$trial"/swiftify-*/bin/swiftify)
-          status=0
+          # xvfb-run at times fails over its own temporary directory once the
+          # app is done, so the app's status is kept apart from it
           env -u LD_LIBRARY_PATH -u QT_PLUGIN_PATH -u QML_IMPORT_PATH -u QML2_IMPORT_PATH \
             XDG_CONFIG_HOME="$trial/config" XDG_DATA_HOME="$trial/data" XDG_CACHE_HOME="$trial/cache" \
             XDG_STATE_HOME="$trial/state" XDG_RUNTIME_DIR="$trial/runtime" \
             LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=xcb xvfb-run -a dbus-run-session -- \
-            timeout --kill-after=3s 10s "${apps[0]}" --disable-spotify > "$trial/startup.log" 2>&1 || status=$?
+            bash -c 'timeout --kill-after=3s 10s "$1" --disable-spotify; echo $? > "$2"' \
+            start "${apps[0]}" "$trial/status" > "$trial/startup.log" 2>&1 || true
           cat "$trial/startup.log"
-          test "$status" -eq 124
+          test "$(cat "$trial/status")" -eq 124
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
