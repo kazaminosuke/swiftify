@@ -84,7 +84,7 @@ class LyricsTools : public QObject {
     Q_PROPERTY(QVariantList languages READ languages CONSTANT FINAL)
 
 public:
-    enum Job { None, Timing, Offset, Translating };
+    enum Job { None, Timing, Translating };
     Q_ENUM(Job)
     enum Reading { NoReading, Furigana, Romaji };
     Q_ENUM(Reading)
@@ -119,10 +119,11 @@ public:
     void setReading(Reading reading);
     QVariantList languages() const;
 
-    /// hears the song and times every line and word to it, to be tried out
+    /// hears the song and puts the lyrics' times right by it, or times them
+    /// to it when they have none, to be tried out
     Q_INVOKABLE void timeLyrics();
-    /// hears the song and only moves the lyrics as a whole
-    Q_INVOKABLE void fixOffset();
+    /// times them to the song whatever times they have
+    Q_INVOKABLE void timeAnew();
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void keep();
     Q_INVOKABLE void discard();
@@ -138,9 +139,22 @@ public:
     /// the language lyrics are in, as far as their letters tell: "ja", "en"
     /// and so on, or empty
     static QString languageOf(const QStringList &lines);
-    /// `lyrics` as the helper timed the lines `rows`
-    static std::optional<Lyrics> timed(const Lyrics &lyrics, const QList<int> &rows, const QJsonObject &result,
-                                       quint32 durationMs);
+    struct Timed {
+        Lyrics lyrics;
+        /// how far they were moved together
+        int byMs = 0;
+        /// lines that were moved by themselves
+        int moved = 0;
+        /// lines whose words weren't timed
+        int worded = 0;
+
+        bool isAnyBetter() const;
+    };
+    /// `lyrics` as the helper timed the lines `rows`. When `correcting`, it
+    /// was told the times they have, and words that are timed stay as they
+    /// are in their lines.
+    static std::optional<Timed> timed(const Lyrics &lyrics, const QList<int> &rows, const QJsonObject &result,
+                                      quint32 durationMs, bool correcting);
 
 signals:
     void lyricsChanged();
@@ -158,8 +172,8 @@ private:
     void refresh();
     void showReadings();
     void showTranslations();
-    void hear(Job job);
-    QCoro::Task<> runHear(Job job, CancelToken token);
+    void hear(bool anew);
+    QCoro::Task<> runHear(bool anew, CancelToken token);
     QCoro::Task<> runReadings(QString key, QStringList lines, CancelToken token);
     QCoro::Task<> runTranslate(QString key, QStringList lines, CancelToken token);
     QCoro::Task<> runSpelling(QStringList lines, CancelToken token);

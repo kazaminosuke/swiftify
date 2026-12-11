@@ -2150,7 +2150,7 @@ QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
     m_lyricsFromExternal = found.fromExternal;
     if (found.lyrics) {
         m_lyrics = std::move(found.lyrics);
-        if (found.fromExternal) m_lyrics->addInstrumentalGaps(quint32(std::max(found.durationMs, 0)));
+        m_lyrics->markRests(quint32(std::max({found.durationMs, duration, 0})));
         m_lyricsModel->setLines(m_lyrics->lines);
     } else {
         m_lyricsMessage = kCatchphrase;
@@ -2437,6 +2437,7 @@ bool PlaybackController::saveLyricLine(int index, QString timeMs, QString text)
         return false;
     }
     edited.provider = QStringLiteral("TTML file");
+    edited.markRests(quint32(std::max(m_currentSong->durationMs, 0)));
     invalidateLyricsCache(m_currentSong->uri);
     m_lyrics = std::move(edited);
     m_lyricsModel->setLines(m_lyrics->lines);

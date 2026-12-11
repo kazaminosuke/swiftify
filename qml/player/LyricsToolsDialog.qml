@@ -140,10 +140,11 @@ StyledDialog {
                 }
                 SettingRow {
                     available: LyricsTools.canTime
-                    text: qsTr("Time every word by AI")
-                    note: LyricsTools.ear.state === AiModel.Ready
-                          ? qsTr("Listens to the song on this computer, and sets each word to where it is sung. You can try it out before keeping it.")
-                          : root.needs(LyricsTools.ear)
+                    text: Player.lyricsSynchronized ? qsTr("Correct the timing by AI") : qsTr("Time the lyrics by AI")
+                    note: LyricsTools.ear.state !== AiModel.Ready ? root.needs(LyricsTools.ear)
+                        : Player.lyricsSynchronized
+                          ? qsTr("Listens to the song, and moves lines that come early or late. What it cannot make out stays as it is.")
+                          : qsTr("Listens to the song, and sets each word to where it is sung.")
 
                     control: [
                         ModelAction {
@@ -157,7 +158,7 @@ StyledDialog {
                             anchors.verticalCenter: parent?.verticalCenter
                             visible: LyricsTools.ear.state === AiModel.Ready
                             text: qsTr("Start")
-                            enabled: LyricsTools.job !== LyricsTools.Timing && LyricsTools.job !== LyricsTools.Offset
+                            enabled: LyricsTools.job !== LyricsTools.Timing
                             onClicked: {
                                 LyricsTools.timeLyrics()
                                 root.accept()
@@ -167,16 +168,16 @@ StyledDialog {
                 }
                 SettingRow {
                     available: LyricsTools.canTime && Player.lyricsSynchronized && LyricsTools.ear.state === AiModel.Ready
-                    text: qsTr("Find the delay by AI")
-                    note: qsTr("Keeps the timing of the lyrics, and only moves all of it earlier or later.")
+                    text: qsTr("Time from scratch by AI")
+                    note: qsTr("For lyrics timed to another version of the song. Their own times are not used.")
 
                     control: TextButton {
-                        objectName: "fixOffsetButton"
+                        objectName: "timeAnewButton"
                         variant: TextButton.Tonal
                         text: qsTr("Start")
-                        enabled: LyricsTools.job !== LyricsTools.Timing && LyricsTools.job !== LyricsTools.Offset
+                        enabled: LyricsTools.job !== LyricsTools.Timing
                         onClicked: {
-                            LyricsTools.fixOffset()
+                            LyricsTools.timeAnew()
                             root.accept()
                         }
                     }

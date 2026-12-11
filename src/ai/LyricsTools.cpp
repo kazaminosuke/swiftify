@@ -53,7 +53,10 @@ constexpr int kLongestMs = 15 * 60 * 1000;
 /// translations kept on disk, the oldest let go first
 constexpr int kMostKept = 1000;
 /// a timing the model is less sure of than this is said to be doubtful
-constexpr double kSure = 0.45;
+constexpr double kSure = 0.5;
+/// nobody would notice lyrics being this far off
+constexpr int kUnnoticed = 60;
+constexpr int kNoticed = 120;
 
 struct Language {
     QLatin1StringView code;
@@ -78,11 +81,17 @@ bool isRest(const QString &words)
     return std::none_of(words.cbegin(), words.cend(), [](QChar ch) { return ch.isLetterOrNumber(); });
 }
 
+quint32 later(quint32 time, qint64 by)
+{
+    return quint32(std::max<qint64>(0, qint64(time) + by));
+}
+
 void shift(QList<LyricWord> &words, qint64 by)
 {
     for (auto &word : words) {
-        word.startTimeMs = quint32(std::max<qint64>(0, qint64(word.startTimeMs) + by));
-        word.endTimeMs = quint32(std::max<qint64>(0, qint64(word.endTimeMs) + by));
+        word.startTimeMs = later(word.startTimeMs, by);
+        // 0 is an end nobody knows
+        if (word.endTimeMs) word.endTimeMs = later(word.endTimeMs, by);
     }
 }
 
@@ -183,9 +192,7 @@ bool LyricsTools::hasLyrics() const
 
 AiModel *LyricsTools::ear() const
 {
-    auto *japanese = m_models->japaneseEar();
-    auto *any = m_models->anyEar();
-    return isJapanese() && (japanese->isReady() || !any->isReady()) ? japanese : any;
+    return m_models->ear();
 }
 
 bool LyricsTools::canTime() const
@@ -499,6 +506,8 @@ void LyricsTools::end(const QString &error, const QString &outcome)
         m_error = tr("The song is too long for this.");
     } else if (error == "no-words"_L1 || error == "too-many-words"_L1 || error == "no-path"_L1) {
         m_error = tr("The lyrics do not fit this song.");
+    } else if (error == "other-times"_L1) {
+        m_error = tr("The times of these lyrics do not fit this song. Try timing them from scratch.");
     } else if (error == "no-gpu"_L1) {
         m_error = tr("No graphics card that can run the model was found.");
     } else if (error.startsWith("model"_L1)) {
@@ -518,27 +527,37 @@ void LyricsTools::dismiss()
 
 void LyricsTools::timeLyrics()
 {
-    hear(Timing);
+    hear(false);
 }
 
-void LyricsTools::fixOffset()
+void LyricsTools::timeAnew()
 {
-    if (m_player->lyricsSynchronized()) hear(Offset);
+    hear(true);
 }
 
-void LyricsTools::hear(Job job)
+void LyricsTools::hear(bool anew)
 {
     if (!canTime() || !ear()->isReady()) return;
     discard();
-    begin(job);
-    detach(runHear(job, m_hearing.renew()));
+    begin(Timing);
+    detach(runHear(anew, m_hearing.renew()));
 }
 
-QCoro::Task<> LyricsTools::runHear(Job job, CancelToken token)
+QCoro::Task<> LyricsTools::runHear(bool anew, CancelToken token)
 {
     const Song song = m_song;
-    const Lyrics lyrics = *m_player->shownLyrics();
-    auto *model = ear();
+    Lyrics lyrics = *m_player->shownLyrics();
+    const bool correcting = lyrics.synchronized && !anew;
+    if (correcting) {
+        // put right from where the listener has them
+        const int delay = m_player->lyricsDelayMs();
+        for (auto &line : lyrics.lines) {
+            line.startTimeMs = later(line.startTimeMs, delay);
+            line.endTimeMs = later(line.endTimeMs, delay);
+            shift(line.timings, delay);
+            shift(line.backgroundTimings, delay);
+        }
+    }
     QString error, outcome;
     try {
         QByteArray heard = co_await m_core->hear(song.isLocalFile() ? song.localPath() : song.uri, token);
@@ -547,45 +566,50 @@ QCoro::Task<> LyricsTools::runHear(Job job, CancelToken token)
         QJsonArray words, known;
         for (qsizetype row = 0; row < lyrics.lines.size(); ++row) {
             const auto &line = lyrics.lines.at(row);
-            if (isRest(line.words)) continue;
+            if (line.rest || isRest(line.words)) continue;
             rows.append(int(row));
             words.append(line.words);
             known.append(qint64(line.startTimeMs));
         }
         QJsonObject request{{u"job"_s, u"timing"_s},
-                            {u"model"_s, model->path()},
-                            {u"voice"_s, model == m_models->japaneseEar() ? u"hubert"_s : u"mms"_s},
+                            {u"model"_s, ear()->path()},
+                            {u"device"_s, m_models->device()},
                             {u"lines"_s, words},
                             {u"samples"_s, heard.size() / 2}};
-        if (lyrics.synchronized) request.insert(u"known"_s, known);
+        if (correcting) request.insert(u"known"_s, known);
         const QJsonObject result =
             co_await m_helper->run(request, std::move(heard), token, [this, token](const QJsonObject &said) {
                 if (!isCancelled(token)) advance(0.15 + 0.85 * said.value("progress"_L1).toDouble());
             });
-        const bool sure = result.value("confidence"_L1).toDouble() >= kSure;
-        const auto offset = result.value("offset"_L1);
-        if (job == Offset) {
-            if (!sure || !offset.isDouble()) {
-                error = u"no-path"_s;
+        if (correcting && !result.value("anchored"_L1).toBool()) {
+            error = u"other-times"_s;
+        } else if (auto better = timed(lyrics, rows, result, quint32(std::max(0, song.durationMs)), correcting)) {
+            if (correcting && !better->isAnyBetter()) {
+                outcome = tr("The lyrics were right already.");
             } else {
-                const int by = offset.toInt();
-                m_undo = Undo{song, m_player->keptLyrics(song), m_player->lyricsDelayMs()};
-                m_player->setLyricsDelayMs(by);
-                const QString seconds = QLocale().toString(std::abs(by) / 1000.0, 'f', 1);
-                outcome = std::abs(by) < 50 ? tr("The lyrics were right already.")
-                    : by > 0                ? tr("The lyrics now come %1 s later.").arg(seconds)
-                                            : tr("The lyrics now come %1 s earlier.").arg(seconds);
+                QStringList said;
+                if (correcting && std::abs(better->byMs) >= kUnnoticed) {
+                    const QString seconds = QLocale().toString(std::abs(better->byMs) / 1000.0, 'f', 1);
+                    said << (better->byMs > 0 ? tr("%1 s later").arg(seconds) : tr("%1 s earlier").arg(seconds));
+                }
+                if (correcting && better->moved > 0) {
+                    said << (better->moved == 1 ? tr("%n line moved", nullptr, 1)
+                                                : tr("%n lines moved", nullptr, better->moved));
+                }
+                if (correcting && better->worded > 0) said << tr("timed by the word");
+                if (!said.isEmpty()) outcome = tr("%1. Keep it?").arg(QLocale().createSeparatedList(said));
+                if (!correcting && result.value("confidence"_L1).toDouble() < kSure) {
+                    outcome = tr("The words were hard to make out, so this may not be right.");
+                }
+                // the new times are the song's own, with nothing to make up for
+                m_delayBehindPreview = m_player->lyricsDelayMs();
+                m_player->previewLyrics(std::move(better->lyrics));
             }
-        } else if (auto better = timed(lyrics, rows, result, quint32(std::max(0, song.durationMs)))) {
-            // the new times are the song's own, with nothing to make up for
-            m_delayBehindPreview = m_player->lyricsDelayMs();
-            m_player->previewLyrics(std::move(*better));
-            if (!sure) outcome = tr("The words were hard to make out, so this may not be right.");
         } else {
             error = u"no-path"_s;
         }
     } catch (const Cancelled &) {
-        if (m_job == job && !m_hearing.isRunning()) end();
+        if (m_job == Timing && !m_hearing.isRunning()) end();
         co_return;
     } catch (const AiError &failure) {
         error = failure.reason();
@@ -597,26 +621,28 @@ QCoro::Task<> LyricsTools::runHear(Job job, CancelToken token)
     emit lyricsChanged();
 }
 
-std::optional<Lyrics> LyricsTools::timed(const Lyrics &lyrics, const QList<int> &rows, const QJsonObject &result,
-                                         quint32 durationMs)
+bool LyricsTools::Timed::isAnyBetter() const
+{
+    return std::abs(byMs) >= kUnnoticed || moved > 0 || worded > 0;
+}
+
+std::optional<LyricsTools::Timed> LyricsTools::timed(const Lyrics &lyrics, const QList<int> &rows,
+                                                     const QJsonObject &result, quint32 durationMs, bool correcting)
 {
     const QJsonArray lines = result.value("lines"_L1).toArray();
     if (lines.isEmpty() || lines.size() != rows.size()) return std::nullopt;
-    Lyrics better = lyrics;
-    better.synchronized = true;
-    better.lines.clear();
+    Timed better;
+    better.lyrics = lyrics;
+    better.lyrics.synchronized = true;
+    better.lyrics.lines.clear();
+    if (correcting) better.byMs = result.value("offset"_L1).toInt();
+    const auto milliseconds = [](const QJsonValue &value) { return quint32(std::max(0.0, value.toDouble())); };
     quint32 last = 0;
     for (qsizetype index = 0; index < rows.size(); ++index) {
         if (rows.at(index) < 0 || rows.at(index) >= lyrics.lines.size()) return std::nullopt;
         LyricLine line = lyrics.lines.at(rows.at(index));
         const QJsonObject times = lines.at(index).toObject();
-        const auto milliseconds = [](const QJsonValue &value) { return quint32(std::max(0.0, value.toDouble())); };
-        const quint32 start = std::max(last, milliseconds(times.value("start"_L1)));
-        shift(line.backgroundTimings, qint64(start) - qint64(line.startTimeMs));
-        line.startTimeMs = start;
-        line.endTimeMs = std::max(start, milliseconds(times.value("end"_L1)));
-        line.hasKnownEnd = true;
-        line.timings.clear();
+        QList<LyricWord> words;
         for (const auto &value : times.value("words"_L1).toArray()) {
             const QJsonObject word = value.toObject();
             const LyricWord timing{milliseconds(word.value("start"_L1)), milliseconds(word.value("end"_L1)),
@@ -624,12 +650,35 @@ std::optional<Lyrics> LyricsTools::timed(const Lyrics &lyrics, const QList<int> 
             if (timing.offset < 0 || timing.length <= 0 || timing.offset + timing.length > line.words.size()) {
                 return std::nullopt;
             }
-            line.timings.append(timing);
+            words.append(timing);
         }
+        // lines sung over one another keep their order; in lyrics without
+        // times, what order they are in is all there is to go by
+        quint32 start = milliseconds(times.value("start"_L1));
+        if (!correcting) start = std::max(last, start);
         last = start;
-        better.lines.append(line);
+        const qint64 by = qint64(start) - qint64(line.startTimeMs);
+        if (correcting && std::abs(by - better.byMs) >= kNoticed) ++better.moved;
+        shift(line.backgroundTimings, by);
+        line.startTimeMs = start;
+        if (correcting && !line.timings.isEmpty()) {
+            shift(line.timings, by);
+            line.endTimeMs = std::max(start, later(line.endTimeMs, by));
+        } else if (!words.isEmpty()) {
+            if (correcting) ++better.worded;
+            line.timings = words;
+            line.endTimeMs = std::max(start, milliseconds(times.value("end"_L1)));
+            line.hasKnownEnd = true;
+        } else {
+            line.timings.clear();
+            line.endTimeMs = std::max(start, later(line.endTimeMs, by));
+            line.hasKnownEnd = line.hasKnownEnd && correcting;
+        }
+        better.lyrics.lines.append(line);
     }
-    better.addInstrumentalGaps(durationMs);
+    std::stable_sort(better.lyrics.lines.begin(), better.lyrics.lines.end(),
+                     [](const LyricLine &a, const LyricLine &b) { return a.startTimeMs < b.startTimeMs; });
+    better.lyrics.markRests(durationMs);
     return better;
 }
 

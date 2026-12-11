@@ -173,6 +173,11 @@ void AiModel::check()
                 }
                 QFile::remove(model->path());
                 if (!QFile::rename(model->m_part.fileName(), model->path())) return model->fail(u"space"_s);
+                for (const auto &old : model->m_source.replaced) {
+                    for (const auto &suffix : {QString(), u".part"_s}) {
+                        QFile::remove(model->m_models->directory() + u'/' + old + suffix);
+                    }
+                }
                 model->set(Ready);
             },
             Qt::QueuedConnection);
@@ -229,13 +234,11 @@ AiModels::AiModels(Settings *settings, QString directory, QObject *parent)
     add(m_translation, {u"hy-mt3-7b"_s, u"Hy-MT3 7B"_s, u"Apache-2.0"_s, u"tencent/Hy-MT3-7B-GGUF"_s,
                         u"4447cb3fa166b0a9b7219fe942a7fa979ac46423"_s, u"Hy-MT3-7B-Q4_K_M.gguf"_s, 5'145'531'232,
                         "e08a5098918c6615e1a84fbe714637237bfdc832e17761bdde4bb65878eb17c9"});
-    add(m_timing, {u"hubert-ja"_s, u"Japanese HuBERT"_s, u"Apache-2.0"_s,
-                   u"air-air/japanese-hubert-base-phoneme-ctc-v4-ONNX"_s, u"a36617c5fbf7cfde02caa067716961c03cf4d87e"_s,
-                   u"onnx/model_q4.onnx"_s, 63'010'793,
-                   "0151f5bd899a86aab0d34c06dba74689e60a95e6dce0a6642b6c005b74aef630"});
-    add(m_timing, {u"mms-300m"_s, u"MMS 300M"_s, u"CC BY-NC 4.0"_s, u"romara-labs/mms-300m-1130-forced-aligner-ONNX"_s,
-                   u"f515b917cf1f4f14d12a4768940cd8b4eb3e2119"_s, u"model.q8.onnx"_s, 356'289'622,
-                   "bef3271b8f4496fd173da1d2392c4bc7d496e0245cf1e8700481f812795b4abe"});
+    add(m_timing, {u"w2v-bert-lyrics"_s, u"w2v-BERT 2.0 Music Lyrics"_s, u"MIT"_s,
+                   u"aurare/w2v-bert-music-lyrics-ctc-onnx"_s, u"879db78f2d69dc92763a2d5e033c15695c29da2b"_s,
+                   u"model.onnx.data"_s, 1'162'871'602,
+                   "2dd380bb6ddaa5581804d18c6da949107f4bf8c12f677c232b02bdd75fb29331",
+                   {u"hubert-ja.onnx"_s, u"mms-300m.onnx"_s}});
     s_instance = this;
 }
 

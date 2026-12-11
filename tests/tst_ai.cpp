@@ -63,7 +63,12 @@ for line in sys.stdin.buffer:
         for words in lines:
             timed.append(dict(start=at, end=at + 400, words=[dict(at=0, length=len(words), start=at, end=at + 400)]))
             at += 1000
-        say(id=id, result=dict(lines=timed, confidence=0.9, offset=1200))
+        if job.get("known") and lines == ["right"]:
+            timed = [dict(start=job["known"][0] + 10, end=9000, words=[])]
+        result = dict(lines=timed, confidence=0.9)
+        if job.get("known"):
+            result.update(anchored="elsewhere" not in lines, offset=10 if lines == ["right"] else 1200)
+        say(id=id, result=result)
     elif name == "translate":
         if "bad" in lines:
             say(id=id, error="model: no such file")
@@ -139,7 +144,7 @@ struct Rig {
         QDir().mkpath(path);
         Settings none(directory.filePath(u"none.conf"_s));
         const AiModels absent(&none, path);
-        for (auto *model : absent.translation() + absent.timing()) {
+        for (auto *model : absent.translation() + QList{absent.ear()}) {
             QFile file(model->path());
             if (file.open(QIODevice::WriteOnly)) file.resize(qint64(model->size()));
         }
@@ -152,7 +157,7 @@ struct Rig {
         song.name = name;
         song.artists = u"Artist"_s;
         song.uri = QUrl::fromLocalFile(directory.filePath(name + u".flac"_s)).toString();
-        song.durationMs = 60'000;
+        song.durationMs = 8'000;
         QFile file(directory.filePath(name + u".lrc"_s));
         if (file.open(QIODevice::WriteOnly)) file.write(lrc);
         return song;
@@ -230,23 +235,63 @@ private slots:
         const auto result = QJsonDocument::fromJson(R"({"lines":[
             {"start":1000,"end":2000,"words":[{"at":0,"length":3,"start":1000,"end":2000}]},
             {"start":5000,"end":6000,"words":[{"at":0,"length":3,"start":5000,"end":6000}]}]})").object();
-        const auto timed = LyricsTools::timed(lyrics, {0, 2}, result, 7000);
+        const auto timed = LyricsTools::timed(lyrics, {0, 2}, result, 7000, false);
         QVERIFY(timed);
-        QVERIFY(timed->synchronized);
-        QCOMPARE(timed->lines.first().words, u"one"_s);
-        QCOMPARE(timed->lines.first().startTimeMs, 1000u);
-        QCOMPARE(timed->lines.first().timings.size(), 1);
-        const auto last = std::find_if(timed->lines.cbegin(), timed->lines.cend(),
-                                       [](const LyricLine &line) { return line.words == "two"_L1; });
-        QVERIFY(last != timed->lines.cend());
+        QVERIFY(timed->lyrics.synchronized);
+        const auto &lines = timed->lyrics.lines;
+        QCOMPARE(lines.size(), 2);
+        QCOMPARE(lines.first().words, u"one"_s);
+        QCOMPARE(lines.first().startTimeMs, 1000u);
+        QCOMPARE(lines.first().timings.size(), 1);
         // the backing vocals keep their place by the line
-        QCOMPARE(last->backgroundTimings.first().startTimeMs, 5100u);
+        QCOMPARE(lines.last().backgroundTimings.first().startTimeMs, 5100u);
 
         // what doesn't fit the lines is refused
-        QVERIFY(!LyricsTools::timed(lyrics, {0}, result, 7000));
-        QVERIFY(!LyricsTools::timed(lyrics, {0, 9}, result, 7000));
+        QVERIFY(!LyricsTools::timed(lyrics, {0}, result, 7000, false));
+        QVERIFY(!LyricsTools::timed(lyrics, {0, 9}, result, 7000, false));
         lyrics.lines[2].words = u"x"_s;
-        QVERIFY(!LyricsTools::timed(lyrics, {0, 2}, result, 7000));
+        QVERIFY(!LyricsTools::timed(lyrics, {0, 2}, result, 7000, false));
+    }
+
+    void timesThatAreThereAreOnlyPutRight()
+    {
+        Lyrics lyrics;
+        lyrics.synchronized = true;
+        for (const quint32 start : {1000u, 2000u, 3000u}) {
+            LyricLine line;
+            line.startTimeMs = start;
+            line.endTimeMs = start + 900;
+            line.hasKnownEnd = true;
+            line.words = u"one two"_s;
+            lyrics.lines.append(line);
+        }
+        // only the second is timed by the word
+        lyrics.lines[1].timings = {LyricWord{2000, 2400, 0, 3}, LyricWord{2400, 2900, 4, 3}};
+        const auto result = QJsonDocument::fromJson(R"({"anchored":true,"offset":200,"lines":[
+            {"start":1210,"end":2000,"words":[{"at":0,"length":7,"start":1210,"end":2000}]},
+            {"start":2500,"end":3000,"words":[{"at":0,"length":7,"start":2500,"end":3000}]},
+            {"start":3200,"end":4000,"words":[]}]})").object();
+        const auto timed = LyricsTools::timed(lyrics, {0, 1, 2}, result, 5000, true);
+        QVERIFY(timed);
+        QVERIFY(timed->isAnyBetter());
+        QCOMPARE(timed->byMs, 200);
+        QCOMPARE(timed->moved, 1);
+        QCOMPARE(timed->worded, 1);
+        const auto &lines = timed->lyrics.lines;
+        QCOMPARE(lines.at(0).timings.size(), 1);
+        // the words it has go with the line
+        QCOMPARE(lines.at(1).timings.size(), 2);
+        QCOMPARE(lines.at(1).timings.at(1).startTimeMs, 2900u);
+        QCOMPARE(lines.at(1).endTimeMs, 3400u);
+        // one that wasn't made out is only moved with the rest
+        QCOMPARE(lines.at(2).startTimeMs, 3200u);
+        QVERIFY(lines.at(2).timings.isEmpty());
+
+        // a song whose lyrics are right is left alone
+        lyrics.lines.resize(1);
+        const auto same = QJsonDocument::fromJson(R"({"anchored":true,"offset":20,"lines":[
+            {"start":1040,"end":2000,"words":[]}]})").object();
+        QVERIFY(!LyricsTools::timed(lyrics, {0}, same, 5000, true)->isAnyBetter());
     }
 
     void modelsAreTheOnesOnDisk()
@@ -264,9 +309,9 @@ private slots:
         rig.models.translation().first()->remove();
         QCOMPARE(rig.models.translator(), nullptr);
         // a file of another size is not the model
-        QFile part(rig.models.timing().first()->path());
+        QFile part(rig.models.ear()->path());
         QVERIFY(part.resize(10));
-        QCOMPARE(AiModels(&rig.settings, rig.models.directory()).timing().first()->state(), AiModel::Absent);
+        QCOMPARE(AiModels(&rig.settings, rig.models.directory()).ear()->state(), AiModel::Absent);
     }
 
     void helperIsStoppedAndStartedAgain()
@@ -356,7 +401,7 @@ private slots:
         const Song song = rig.song(u"Timed"_s, "[00:03.00]静かな夜に\n[00:06.00]星が降る\n");
         rig.play(song);
         rig.player.setLyricsDelayMs(300);
-        QCOMPARE(rig.tools.ear(), rig.models.japaneseEar());
+        QCOMPARE(rig.tools.ear(), rig.models.ear());
         const auto start = [&] { return rig.player.shownLyrics()->lines.first().startTimeMs; };
 
         rig.tools.timeLyrics();
@@ -400,16 +445,27 @@ private slots:
         QCOMPARE(rig.player.lyricsDelayMs(), 300);
     }
 
-    void delayIsFoundAndTakenBack()
+    void lyricsThatAreRightAreLeftAlone()
     {
         Rig rig;
-        rig.play(rig.song(u"Late"_s, "[00:03.00]静かな夜に\n"));
-        rig.tools.fixOffset();
-        QTRY_COMPARE(rig.player.lyricsDelayMs(), 1200);
+        rig.play(rig.song(u"Right"_s, "[00:03.00]right\n"));
+        rig.tools.timeLyrics();
+        QTRY_VERIFY(!rig.tools.outcome().isEmpty());
         QVERIFY(!rig.tools.isPreviewing());
-        QVERIFY(!rig.tools.outcome().isEmpty());
-        rig.tools.undo();
-        QCOMPARE(rig.player.lyricsDelayMs(), 0);
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 3000u);
+    }
+
+    void timesOfAnotherSongAreNotCorrected()
+    {
+        Rig rig;
+        rig.play(rig.song(u"Elsewhere"_s, "[00:03.00]elsewhere\n[00:06.00]two\n"));
+        rig.tools.timeLyrics();
+        QTRY_VERIFY(!rig.tools.error().isEmpty());
+        QVERIFY(!rig.tools.isPreviewing());
+        // but the lyrics can be timed without them
+        rig.tools.timeAnew();
+        QTRY_VERIFY(rig.tools.isPreviewing());
+        QCOMPARE(rig.player.shownLyrics()->lines.first().startTimeMs, 500u);
     }
 
     void aSongThatCannotBeHeardIsSaidSo()

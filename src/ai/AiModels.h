@@ -66,6 +66,8 @@ public:
         QString file;
         qint64 size = 0;
         QByteArray sha256;
+        /// files of models it takes the place of, which go when it comes
+        QStringList replaced;
     };
 
     AiModel(Source source, AiModels *models);
@@ -116,7 +118,7 @@ class AiModels : public QObject {
     QML_SINGLETON
 
     Q_PROPERTY(QList<swiftify::AiModel *> translation READ translation CONSTANT FINAL)
-    Q_PROPERTY(QList<swiftify::AiModel *> timing READ timing CONSTANT FINAL)
+    Q_PROPERTY(swiftify::AiModel *ear READ ear CONSTANT FINAL)
     /// the one lyrics are translated with; none if there is none here
     Q_PROPERTY(swiftify::AiModel *translator READ translator NOTIFY translatorChanged FINAL)
     /// "auto", "gpu" or "cpu"
@@ -129,9 +131,8 @@ public:
 
     QList<AiModel *> translation() const { return m_translation; }
     QList<AiModel *> timing() const { return m_timing; }
-    /// the model that hears Japanese, and the one that hears anything
-    AiModel *japaneseEar() const { return m_timing.value(0); }
-    AiModel *anyEar() const { return m_timing.value(1); }
+    /// the one that hears when lyrics are sung
+    AiModel *ear() const { return m_timing.value(0); }
     AiModel *translator() const;
     Q_INVOKABLE void choose(swiftify::AiModel *translator);
     QString device() const;

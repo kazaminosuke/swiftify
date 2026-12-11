@@ -83,14 +83,9 @@ SettingsPage {
         symbol: "timer"
 
         ModelRow {
-            objectName: "modelJapaneseTiming"
-            model: AiModels.timing[0]
-            about: qsTr("For songs in Japanese.")
-        }
-        ModelRow {
-            objectName: "modelAnyTiming"
-            model: AiModels.timing[1]
-            about: qsTr("For songs in any language. Not for commercial use.")
+            objectName: "modelTiming"
+            model: AiModels.ear
+            about: qsTr("For songs in any language. A graphics card makes it many times faster.")
         }
     }
 }

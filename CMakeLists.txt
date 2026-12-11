@@ -266,6 +266,7 @@ if(SWIFTIFY_WITH_AI)
         ${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/ai-crates.LICENSE
         ${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/llama.cpp.LICENSE
         ${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/mecab-ipadic.NOTICE
+        ${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/w2v-bert-lyrics.LICENSE
         ${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/opencc.LICENSE)
 endif()
 include(cmake/BuildProvenance.cmake)
@@ -595,10 +596,10 @@ endif()
 
 if(SWIFTIFY_WITH_AI)
     find_program(SWIFTIFY_CARGO cargo HINTS $ENV{HOME}/.cargo/bin REQUIRED)
-    set(SWIFTIFY_AI_FEATURES language)
+    set(SWIFTIFY_AI_FEATURES)
     set(SWIFTIFY_AI_ENVIRONMENT)
     if(SWIFTIFY_AI_VULKAN)
-        set(SWIFTIFY_AI_FEATURES vulkan)
+        set(SWIFTIFY_AI_FEATURES --features vulkan)
         if(DEFINED ENV{VULKAN_SDK})
             list(APPEND SWIFTIFY_AI_ENVIRONMENT "VULKAN_SDK=$ENV{VULKAN_SDK}" "CMAKE_PREFIX_PATH=$ENV{VULKAN_SDK}")
         endif()
@@ -609,15 +610,16 @@ if(SWIFTIFY_WITH_AI)
     # optimized in every kind of build: without it the models take minutes
     set(SWIFTIFY_AI_PROGRAM ${CMAKE_CURRENT_BINARY_DIR}/swiftify-ai${CMAKE_EXECUTABLE_SUFFIX})
     file(GLOB_RECURSE SWIFTIFY_AI_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/ai/src/*.rs)
+    file(GLOB SWIFTIFY_AI_DATA CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/ai/data/*)
     add_custom_command(OUTPUT ${SWIFTIFY_AI_PROGRAM}
         COMMAND ${CMAKE_COMMAND} -E env ${SWIFTIFY_AI_ENVIRONMENT}
-            ${SWIFTIFY_CARGO} build --release --locked --no-default-features --features ${SWIFTIFY_AI_FEATURES}
+            ${SWIFTIFY_CARGO} build --release --locked ${SWIFTIFY_AI_FEATURES}
                 --target-dir ${CMAKE_CURRENT_BINARY_DIR}/ai
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             ${CMAKE_CURRENT_BINARY_DIR}/ai/release/swiftify-ai${CMAKE_EXECUTABLE_SUFFIX} ${SWIFTIFY_AI_PROGRAM}
         COMMAND ${CMAKE_COMMAND} -E touch ${SWIFTIFY_AI_PROGRAM}
         DEPENDS ${SWIFTIFY_AI_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/ai/Cargo.toml
-            ${CMAKE_CURRENT_SOURCE_DIR}/ai/Cargo.lock ${CMAKE_CURRENT_SOURCE_DIR}/ai/data/kanji.txt
+            ${CMAKE_CURRENT_SOURCE_DIR}/ai/Cargo.lock ${SWIFTIFY_AI_DATA}
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/ai
         USES_TERMINAL
         COMMENT "Building the AI helper")

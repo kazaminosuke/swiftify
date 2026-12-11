@@ -606,6 +606,7 @@ QByteArray Lyrics::toTtml() const
         xml.writeCharacters(text.mid(position));
     };
     for (const auto &line : lines) {
+        if (line.rest) continue;
         xml.writeStartElement(QStringLiteral("p"));
         if (synchronized) {
             xml.writeAttribute(QStringLiteral("begin"), time(line.startTimeMs));
@@ -629,35 +630,115 @@ QByteArray Lyrics::toTtml() const
     return data.size() <= SidecarLimit && !xml.hasError() ? data : QByteArray{};
 }
 
-void Lyrics::addInstrumentalGaps(quint32 durationMs)
+namespace {
+
+/// about how many syllables a line is sung in
+double syllables(QStringView text)
 {
-    if (!synchronized || lines.isEmpty()) return;
-    constexpr quint32 minimumGapMs = 4000;
-    const auto isInstrumental = [](const LyricLine &line) {
-        const auto text = QStringView(line.words).trimmed();
-        return std::all_of(text.cbegin(), text.cend(), [](QChar ch) {
-            return ch.isSpace() || QStringView(u"♪♫♬♩").contains(ch);
-        });
-    };
-    QList<LyricLine> withGaps;
-    withGaps.reserve(lines.size() + 2);
-    if (lines.first().startTimeMs >= minimumGapMs && !isInstrumental(lines.first())) {
-        withGaps.append({0, lines.first().startTimeMs, {}, {}, true});
+    double count = 0;
+    bool inWord = false, vowel = false;
+    for (const QChar ch : text) {
+        bool letter = false;
+        switch (ch.script()) {
+        case QChar::Script_Han: count += 1.8; break;
+        case QChar::Script_Hiragana:
+        case QChar::Script_Katakana:
+        case QChar::Script_Hangul: count += 1; break;
+        default: letter = ch.isLetterOrNumber(); break;
+        }
+        // a syllable to every run of vowels, and one at least to a word
+        const bool sung = letter && (ch.isDigit() || QStringView(u"aeiouyàáâãäåæèéêëìíîïòóôõöøùúûüаеёиоуыэюя").contains(ch.toLower()));
+        if (sung && !vowel) count += 1;
+        if (letter && !inWord && !sung) count += 0.2;
+        inWord = letter;
+        vowel = sung;
     }
-    quint32 occupiedThrough = 0;
-    for (qsizetype index = 0; index < lines.size(); ++index) {
-        const auto &line = lines.at(index);
-        withGaps.append(line);
-        occupiedThrough = std::max(occupiedThrough, line.endTimeMs);
-        const bool hasNext = index + 1 < lines.size();
-        const auto nextStart = hasNext ? lines.at(index + 1).startTimeMs : durationMs;
-        if (line.hasKnownEnd && !isInstrumental(line) && nextStart > occupiedThrough
-            && nextStart - occupiedThrough >= minimumGapMs && line.endTimeMs == occupiedThrough
-            && (!hasNext || !isInstrumental(lines.at(index + 1)))) {
-            withGaps.append({occupiedThrough, nextStart, {}, {}, true});
+    return std::max(count, 1.0);
+}
+
+} // namespace
+
+void Lyrics::markRests(quint32 durationMs)
+{
+    if (!synchronized) return;
+    /// shorter than this, the singer is only drawing breath
+    constexpr qint64 shortest = 5000;
+    /// longer than this, the words are more likely to be missing
+    constexpr qint64 longest = 150'000;
+    /// a line that ends just as the next starts was given the end it had to have
+    constexpr qint64 adjoining = 60;
+
+    // what the lyrics came with: a note, or no words, also ends the line before
+    QList<LyricLine> sung;
+    sung.reserve(lines.size() + 4);
+    for (auto &line : lines) {
+        const bool silent = line.rest || (line.background.isEmpty()
+            && std::none_of(line.words.cbegin(), line.words.cend(), [](QChar ch) { return ch.isLetterOrNumber(); }));
+        if (!silent) {
+            sung.append(std::move(line));
+        } else if (!sung.isEmpty() && !sung.last().hasKnownEnd && line.startTimeMs > sung.last().startTimeMs) {
+            sung.last().endTimeMs = line.startTimeMs;
+            sung.last().hasKnownEnd = true;
         }
     }
-    lines = std::move(withGaps);
+    lines = std::move(sung);
+    if (lines.isEmpty()) return;
+
+    // how long a syllable of this song takes, for lines that don't say when
+    // they end: as in most of those followed by another
+    QList<double> paces;
+    for (qsizetype index = 0; index + 1 < lines.size(); ++index) {
+        const qint64 taken = qint64(lines.at(index + 1).startTimeMs) - lines.at(index).startTimeMs;
+        if (taken > 400 && taken < 12'000) paces.append(double(taken) / syllables(lines.at(index).words));
+    }
+    double pace = 350;
+    if (paces.size() >= 4) {
+        const auto middle = paces.begin() + paces.size() * 3 / 5;
+        std::nth_element(paces.begin(), middle, paces.end());
+        pace = std::clamp(*middle, 120.0, 1200.0);
+    }
+
+    QList<LyricLine> marked;
+    marked.reserve(lines.size() + 4);
+    const auto rest = [&marked](qint64 from, qint64 until) {
+        if (until - from < shortest || until - from > longest) return;
+        LyricLine line;
+        line.startTimeMs = quint32(from);
+        line.endTimeMs = quint32(until);
+        line.hasKnownEnd = true;
+        line.rest = true;
+        marked.append(line);
+    };
+    rest(0, lines.first().startTimeMs);
+    qint64 sungUntil = 0;
+    for (qsizetype index = 0; index < lines.size(); ++index) {
+        auto &line = lines[index];
+        // the next to begin after this one, and not with it
+        qsizetype next = index + 1;
+        while (next < lines.size() && lines.at(next).startTimeMs <= line.startTimeMs) ++next;
+        const bool last = next >= lines.size();
+        const qint64 until = last ? qint64(durationMs) : qint64(lines.at(next).startTimeMs);
+
+        // when its last word begins, and how much of it is sung from there
+        const LyricWord *word = hasSungWord(line.timings) ? &line.timings.last() : nullptr;
+        const qint64 from = word ? word->startTimeMs : line.startTimeMs;
+        const QStringView words = word ? QStringView(line.words).mid(word->offset) : QStringView(line.words);
+        const qint64 guess = from + std::clamp(qint64(syllables(words) * pace * 1.25) + 600, qint64(1500), qint64(12'000));
+        const bool told = line.hasKnownEnd && line.endTimeMs > line.startTimeMs
+            && !(until > 0 && line.endTimeMs + adjoining >= until && guess < until);
+        qint64 end = told ? qint64(line.endTimeMs) : until > 0 ? std::min(guess, std::max<qint64>(until, line.startTimeMs)) : guess;
+        if (until - end >= shortest && !told) {
+            line.endTimeMs = boundedTime(end);
+            line.hasKnownEnd = false;
+        } else if (!told) {
+            end = std::max<qint64>(end, until > 0 && !last ? until : end);
+        }
+        for (const auto &part : line.backgroundTimings) end = std::max<qint64>(end, part.endTimeMs);
+        sungUntil = std::max(sungUntil, end);
+        marked.append(line);
+        if (next == index + 1) rest(sungUntil, until);
+    }
+    lines = std::move(marked);
 }
 
 bool Lyrics::editLine(int index, quint32 start, const QString &text)
@@ -666,6 +747,7 @@ bool Lyrics::editLine(int index, quint32 start, const QString &text)
         return false;
     }
     auto &line = lines[index];
+    line.rest = false;
     const qint64 delta = qint64(boundedTime(start)) - line.startTimeMs;
     line.startTimeMs = boundedTime(qint64(line.startTimeMs) + delta);
     line.endTimeMs = boundedTime(qint64(line.endTimeMs) + delta);
@@ -837,6 +919,7 @@ QVariant LyricsModel::data(const QModelIndex &index, int role) const
     case TranslationRole: return m_translations.value(index.row());
     case RomajiRole: return m_readings.value(index.row()).romaji;
     case RubyRole: return m_readings.value(index.row()).ruby;
+    case RestRole: return line.rest;
     default: return {};
     }
 }
@@ -846,7 +929,8 @@ QHash<int, QByteArray> LyricsModel::roleNames() const
     return {{WordsRole, "words"}, {StartTimeMsRole, "startTimeMs"}, {EndTimeMsRole, "endTimeMs"},
             {HasWordTimingsRole, "hasWordTimings"}, {BackgroundRole, "background"},
             {HasBackgroundTimingsRole, "hasBackgroundTimings"}, {AlternateRole, "alternate"},
-            {TranslationRole, "translation"}, {RomajiRole, "romaji"}, {RubyRole, "ruby"}};
+            {TranslationRole, "translation"}, {RomajiRole, "romaji"}, {RubyRole, "ruby"},
+            {RestRole, "rest"}};
 }
 
 void LyricsModel::setLines(const QList<LyricLine> &lines)

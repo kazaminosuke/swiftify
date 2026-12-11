@@ -1559,8 +1559,15 @@ private slots:
         QCOMPARE(simultaneous->lineIndex(2000), 2);
     }
 
-    void instrumentalGapsNeedSilenceWithKnownBoundaries()
+    void restsAreWhereNothingIsSung()
     {
+        const auto rests = [](const Lyrics &lyrics) {
+            QList<std::pair<quint32, quint32>> found;
+            for (const auto &line : lyrics.lines) {
+                if (line.rest) found.append({line.startTimeMs, line.endTimeMs});
+            }
+            return found;
+        };
         auto lyrics = Lyrics::fromTtml(QStringLiteral(
             "<tt><body><div>"
             "<p begin=\"5s\" end=\"7s\">one</p>"
@@ -1570,15 +1577,55 @@ private slots:
             "<p begin=\"31s\" end=\"33s\">four</p>"
             "</div></body></tt>"));
         QVERIFY(lyrics);
-        lyrics->addInstrumentalGaps(45'000);
+        lyrics->markRests(45'000);
+        using Rests = QList<std::pair<quint32, quint32>>;
+        const Rests expected{{0, 5000}, {7000, 12'000}, {23'000, 31'000}, {33'000, 45'000}};
+        QCOMPARE(rests(*lyrics), expected);
         QCOMPARE(lyrics->lines.size(), 8);
-        QCOMPARE(lyrics->lines.at(lyrics->lineIndex(3000)).words, QString());
-        QCOMPARE(lyrics->lines.at(lyrics->lineIndex(9000)).words, QString());
         QCOMPARE(lyrics->lines.at(lyrics->lineIndex(15'000)).words, QStringLiteral("two"));
-        QCOMPARE(lyrics->lines.at(lyrics->lineIndex(22'000)).words, QStringLiteral("three"));
-        QCOMPARE(lyrics->lines.at(lyrics->lineIndex(23'000)).words, QStringLiteral("♪"));
-        QCOMPARE(lyrics->lines.at(lyrics->lineIndex(41'000)).words, QString());
+        // doing it again changes nothing
+        lyrics->markRests(45'000);
+        QCOMPARE(rests(*lyrics), expected);
+        // and they aren't written out with the lyrics, being worked out anew
+        auto again = Lyrics::fromTtml(QString::fromUtf8(lyrics->toTtml()));
+        QVERIFY(again);
+        QCOMPARE(again->lines.size(), 4);
+        again->markRests(45'000);
+        QCOMPARE(rests(*again), expected);
 
+        // lyrics that don't say when their lines end have them too
+        auto lrc = Lyrics::fromLrc(QStringLiteral(
+            "[00:10.00]きみのこえがきこえる\n[00:13.00]とおいそらのむこうで\n[00:16.00]あしたをまっている\n"
+            "[00:19.00]もういちどだけ\n[00:22.00]きみにあいたい\n[00:50.00]きみのこえがきこえる\n[00:53.00]とおいそらのむこうで\n"));
+        QVERIFY(lrc);
+        lrc->markRests(90'000);
+        auto found = rests(*lrc);
+        QCOMPARE(found.size(), 3);
+        QCOMPARE(found.at(0), (std::pair<quint32, quint32>{0, 10'000}));
+        QVERIFY2(found.at(1).first > 24'000 && found.at(1).first < 30'000, qPrintable(QString::number(found.at(1).first)));
+        QCOMPARE(found.at(1).second, 50'000u);
+        QVERIFY(found.at(2).first > 55'000 && found.at(2).second == 90'000);
+
+        // a pause too short to be one isn't, even where the lyrics say so; nor
+        // is a slow song full of them; nor, perhaps, what has no lyrics
+        auto brief = Lyrics::fromLrc(QStringLiteral(
+            "[00:01.00]one two three\n[00:03.00]\n[00:05.00]four five six\n[00:07.00]♪\n[00:09.00]seven eight nine\n[00:11.00]"));
+        QVERIFY(brief);
+        brief->markRests(0);
+        QCOMPARE(rests(*brief), Rests{});
+        QCOMPARE(brief->lines.size(), 3);
+        auto slow = Lyrics::fromLrc(QStringLiteral(
+            "[00:01.00]so long ago\n[00:09.00]so far away\n[00:17.00]the sea is calm\n[00:25.00]the night is long\n"
+            "[00:33.00]and I am here\n[00:41.00]with only you\n"));
+        QVERIFY(slow);
+        slow->markRests(48'000);
+        QCOMPARE(rests(*slow), Rests{});
+        slow->markRests(400'000);
+        QCOMPARE(rests(*slow), Rests{});
+    }
+
+    void wordsWithNoEndHaveNoTimes()
+    {
         const auto missingEnd = Lyrics::fromTtml(QStringLiteral(
             "<tt><body><p begin=\"1000ms\"><span begin=\"100ms\">one</span></p></body></tt>"));
         QVERIFY(missingEnd);
@@ -1948,7 +1995,7 @@ private slots:
         auto native = rig.core.take(QStringLiteral("youtubeRequest"));
         QVERIFY(play && native);
         native->succeed(QStringLiteral(R"({"lines":[{"text":"done","startMs":180000}],"timed":true,"source":"Primary"})"));
-        rig.core.position = 190'000;
+        rig.core.position = 180'500;
         rig.core.duration = 200'000;
         play->succeed();
         QTRY_COMPARE(rig.player.activeLyricIndex(), 0);

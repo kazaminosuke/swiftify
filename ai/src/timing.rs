@@ -1,243 +1,201 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! When each word of a song's lyrics is sung, worked out from the song: a
-//! speech model says which sounds each 20 ms holds, and the words are laid
-//! along them.
+//! When each word of a song's lyrics is sung, worked out from the song.
+//!
+//! Lyrics without times are laid along the song from end to end. Those that
+//! have them are only put right: what they say is moved as a whole to where
+//! most of it was heard, and a line is then moved by itself when it was heard
+//! elsewhere nearby, or so clearly that there's no doubt. Whatever was not
+//! made out stays where the lyrics had it.
 
-use std::{path::Path, sync::Arc};
-
-use rten::{Model, ModelOptions, RunOptions, ThreadPool};
-use rten_tensor::NdTensor;
-use rten_tensor::prelude::*;
-use serde::{Deserialize, Serialize};
-use unicode_normalization::UnicodeNormalization;
+use serde::Serialize;
 
 use crate::{
-    ctc::{self, Scores, Unaligned},
-    kana,
+    kana::{self, is_kana, is_kanji},
+    lattice::{self, Anchor, Lattice, Spans, Unaligned},
     reading::Reader,
+    scores::{LETTERS, Scores, UNKNOWN, letters},
+    sound,
 };
 
-/// what the models hear
-pub const RATE: usize = 16_000;
-const FRAME_MS: u32 = 20;
-const STRIDE: usize = 320;
-const FIELD: usize = 400;
-/// heard this much at a time, with this much more at either side
-const WINDOW: usize = 12 * RATE;
-const CONTEXT: usize = RATE;
-/// the longest song taken
-pub const LONGEST: usize = 15 * 60 * RATE;
+const FRAME_MS: f32 = 20.0;
+/// the longest song taken, in samples
+pub const LONGEST: usize = 15 * 60 * sound::RATE;
 
-/// how far a line may be from where timed lyrics already have it
-const LEEWAY_FRAMES: usize = 60;
-/// timed lyrics that disagree by more than this are not trusted
-const AGREEMENT_MS: f32 = 800.0;
+/// the model tells of a sound once it has heard it. People time lyrics to
+/// where it begins: this much sooner, by thirty songs timed by hand
+const LATE_MS: f32 = 70.0;
+
+// how a line is kept to the time its lyrics have for it, found by trying it
+// out on lyrics of one source with another's for the truth
+const SLACK_MS: f32 = 150.0;
+const COST_PER_MS: f32 = 0.01;
+const MOST_COST: f32 = 20.0;
+/// a line heard further from its time than this
+const NEARBY_MS: f32 = 500.0;
+/// must be heard as clearly as this to be believed
+const CLEAR: f32 = 0.85;
+/// and one heard less clearly than this, no further away than that
+const FAINT: f32 = 0.4;
+const FAINT_MS: f32 = 200.0;
+/// lines this far apart agree on how far the song is from its lyrics
+const TOGETHER_MS: f32 = 150.0;
+/// the least of them that must agree
+const AGREED: f32 = 0.3;
+
 /// a word is taken to be held until the next, for up to this long
 const HELD_MS: u32 = 900;
+/// less likely than this, nothing is being sung
+const VOICE: f32 = 0.35;
+/// silence shorter than this is a breath, in frames
+const BREATH: usize = 12;
+/// people time a line to go on this long after it's sung
+const TAIL_MS: u32 = 300;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Voice {
-    /// Japanese HuBERT, over Japanese phonemes
-    Hubert,
-    /// Meta's MMS, over romanized text
-    Mms,
-}
-
-const HUBERT: &str = "PAD UNK SOS EOS a i u e o I U k g s z t d n h b p m y r w f j v N cl sh ch ts ky gy hy by py my ny ry fy ty dy kw gw pau sil";
-const MMS: &str = "PAD UNK SOS EOS a i e n o u t s r m k l d g h y b p w c v j z f ' q x";
-
-impl Voice {
-    fn labels(self) -> usize {
-        match self {
-            Self::Hubert => 48,
-            Self::Mms => 31,
-        }
-    }
-
-    fn label(self, sound: &str) -> Option<usize> {
-        let sounds = match self {
-            Self::Hubert => HUBERT,
-            Self::Mms => MMS,
-        };
-        sounds
-            .split(' ')
-            .position(|known| known == sound)
-            .filter(|&label| label >= 4)
-    }
-
-    /// the labels of one mora; `next` is the mora after it
-    fn mora(self, mora: &kana::Mora, next: Option<&kana::Mora>) -> Vec<usize> {
-        match self {
-            Self::Hubert => [mora.onset, mora.vowel]
-                .iter()
-                .filter_map(|sound| self.label(sound))
-                .collect(),
-            Self::Mms => {
-                let spelled = if mora.is_geminate() {
-                    match next.and_then(|next| next.onset.chars().next()) {
-                        Some('c') => "t".to_owned(),
-                        Some(first) => first.to_string(),
-                        None => String::new(),
-                    }
-                } else if mora.is_nasal() {
-                    "n".to_owned()
-                } else {
-                    format!("{}{}", mora.onset, mora.vowel)
-                };
-                self.letters(&spelled)
-            }
-        }
-    }
-
-    /// the labels of a word in Latin letters
-    fn letters(self, word: &str) -> Vec<usize> {
-        let plain: String = word
-            .nfkd()
-            .filter(|c| c.is_ascii_alphabetic() || matches!(c, '\'' | '’'))
-            .collect();
-        let plain = plain.to_ascii_lowercase().replace('’', "'");
-        match self {
-            Self::Mms => plain
-                .chars()
-                .filter_map(|c| self.label(c.encode_utf8(&mut [0; 4])))
-                .collect(),
-            Self::Hubert => english(&plain)
-                .iter()
-                .filter_map(|sound| self.label(sound))
-                .collect(),
-        }
-    }
-}
-
-/// roughly the Japanese sounds nearest an English word, letter by letter:
-/// enough to place it among words that are known better
-fn english(word: &str) -> Vec<&'static str> {
-    let letters: Vec<char> = word.chars().filter(|c| *c != '\'').collect();
-    let mut sounds = Vec::new();
-    let mut at = 0;
-    while at < letters.len() {
-        let pair = letters.get(at + 1).copied();
-        let (taken, said): (usize, &[&'static str]) = match (letters[at], pair) {
-            ('s', Some('h')) => (2, &["sh"]),
-            ('c', Some('h')) => (2, &["ch"]),
-            ('t', Some('h')) => (2, &["z"]),
-            ('p', Some('h')) => (2, &["f"]),
-            ('c', Some('k')) => (2, &["k"]),
-            ('w', Some('h')) => (2, &["w"]),
-            ('n', Some('g')) => (2, &["N"]),
-            ('g', Some('h')) => (2, &[]),
-            ('e', Some('e' | 'a')) => (2, &["i"]),
-            ('o', Some('o')) => (2, &["u"]),
-            ('o', Some('u' | 'w')) => (2, &["a", "u"]),
-            ('a', Some('i' | 'y')) => (2, &["e", "i"]),
-            ('l', Some('l')) => (2, &["r"]),
-            // a last e is seldom said
-            ('e', None) if letters.len() > 2 => (1, &[]),
-            ('i', Some(_)) if at + 3 == letters.len() && letters[at + 2] == 'e' => (1, &["a", "i"]),
-            ('y', None) if letters.len() <= 3 => (1, &["a", "i"]),
-            ('y', None) => (1, &["i"]),
-            ('a', _) => (1, &["a"]),
-            ('b', _) => (1, &["b"]),
-            ('c', Some('e' | 'i' | 'y')) => (1, &["s"]),
-            ('c' | 'k' | 'q', _) => (1, &["k"]),
-            ('d', _) => (1, &["d"]),
-            ('e', _) => (1, &["e"]),
-            ('f', _) => (1, &["f"]),
-            ('g', _) => (1, &["g"]),
-            ('h', _) => (1, &["h"]),
-            ('i', _) => (1, &["i"]),
-            ('j', _) => (1, &["j"]),
-            ('l' | 'r', _) => (1, &["r"]),
-            ('m', _) => (1, &["m"]),
-            ('n', _) => (1, &["n"]),
-            ('o', _) => (1, &["o"]),
-            ('p', _) => (1, &["p"]),
-            ('s', _) => (1, &["s"]),
-            ('t', _) => (1, &["t"]),
-            ('u', _) => (1, &["a"]),
-            ('v', _) => (1, &["v"]),
-            ('w', _) => (1, &["w"]),
-            ('x', _) => (1, &["k", "s"]),
-            ('y', _) => (1, &["y"]),
-            ('z', _) => (1, &["z"]),
-            _ => (1, &[]),
-        };
-        sounds.extend_from_slice(said);
-        at += taken;
-    }
-    sounds
-}
-
-/// a stretch of a line and the labels it is heard as
+/// a stretch of a line, and the ways it may be heard
 #[derive(Debug, PartialEq, Eq)]
 struct Piece {
     /// in UTF-16 units, as Qt counts
     at: usize,
     length: usize,
-    labels: Vec<usize>,
+    ways: Vec<Vec<u16>>,
 }
 
-/// a line in the pieces it can be timed by: words, and a word in kana by its morae
-fn pieces(reader: &Reader, voice: Voice, line: &str) -> Result<Vec<Piece>, String> {
-    let words = reader.words(line)?;
-    let utf16 = |from: usize, to: usize| line[from..to].encode_utf16().count();
-    let sounds: Vec<Vec<kana::Mora>> = words.iter().map(|word| kana::morae(&word.sound)).collect();
-    let mut found: Vec<Piece> = Vec::new();
-    for (index, word) in words.iter().enumerate() {
-        let text = &line[word.start..word.end];
-        let at = utf16(0, word.start);
-        let said = &sounds[index];
-        // っ at the end of 歌っ is said as the て after it
-        let after = words
-            .get(index + 1)
-            .filter(|next| next.start == word.end)
-            .and_then(|_| sounds[index + 1].first());
-        if said.is_empty() {
-            found.push(Piece {
-                at,
-                length: utf16(word.start, word.end),
-                labels: voice.letters(text),
-            });
-            continue;
-        }
-        let labels = |mora: usize| voice.mora(&said[mora], said.get(mora + 1).or(after));
-        let written: usize = said.iter().map(|mora| mora.kana.chars().count()).sum();
-        if text.chars().all(kana::is_kana) && written == text.chars().count() {
-            let mut at = at;
-            for (mora, part) in said.iter().enumerate() {
-                let length = part.kana.encode_utf16().count();
-                found.push(Piece {
-                    at,
-                    length,
-                    labels: labels(mora),
-                });
-                at += length;
-            }
-        } else {
-            found.push(Piece {
-                at,
-                length: utf16(word.start, word.end),
-                labels: (0..said.len()).flat_map(labels).collect(),
-            });
-        }
+/// the ways some kana may be heard: as they are, as hiragana, and in romaji
+fn kana_ways(text: &str) -> Vec<Vec<u16>> {
+    let spelled: Vec<_> = kana::morae(text)
+        .into_iter()
+        .filter(|mora| mora.kana != "ー")
+        .collect();
+    let romaji = kana::romaji(&spelled).replace('\'', "");
+    vec![
+        letters(text),
+        letters(&kana::to_hiragana(text)),
+        letters(&romaji),
+    ]
+}
+
+/// a line in the pieces it can be timed by: kanji by what is read over them,
+/// kana by the mora, Hangul by the syllable, and anything else by the word
+fn pieces(reader: &Reader, line: &str) -> Result<Vec<Piece>, String> {
+    let ruby = reader.ruby(line)?;
+    let japanese = line.chars().any(is_kana);
+    let chars: Vec<char> = line.chars().collect();
+    // where each is, as Qt counts
+    let mut places = Vec::with_capacity(chars.len() + 1);
+    places.push(0);
+    for c in &chars {
+        places.push(places[places.len() - 1] + c.len_utf16());
     }
-    // what makes no sound of its own goes with the piece before
+    let mut found: Vec<Piece> = Vec::new();
+    let mut at = 0;
+    while at < chars.len() {
+        let c = chars[at];
+        let part = |end: usize| chars[at..end].iter().collect::<String>();
+        let hangul = |c: char| matches!(c, '가'..='힣');
+        let (end, ways) = if let Some(over) = ruby.iter().find(|over| over.at == places[at]) {
+            let end = (at..chars.len())
+                .find(|&end| places[end] >= over.at + over.length)
+                .unwrap_or(chars.len());
+            let written = part(end);
+            let mut ways = kana_ways(&over.kana);
+            // the kanji themselves, as far as the model knows them
+            ways.push(
+                written
+                    .chars()
+                    .flat_map(|c| {
+                        let known = letters(&c.to_string());
+                        if known.is_empty() {
+                            vec![UNKNOWN]
+                        } else {
+                            known
+                        }
+                    })
+                    .collect(),
+            );
+            (end, ways)
+        } else if is_kana(c) {
+            let joins = |c: char| {
+                matches!(
+                    kana::hiragana(c),
+                    'ぁ' | 'ぃ' | 'ぅ' | 'ぇ' | 'ぉ' | 'ゃ' | 'ゅ' | 'ょ' | 'ゎ' | 'ー'
+                )
+            };
+            let doubles = |c: char| kana::hiragana(c) == 'っ';
+            let mut end = at + 1;
+            while end < chars.len()
+                && is_kana(chars[end])
+                && (joins(chars[end]) || doubles(chars[end - 1]))
+            {
+                end += 1;
+            }
+            (end, kana_ways(&part(end)))
+        } else if is_kanji(c) {
+            let known = letters(&c.to_string());
+            (
+                at + 1,
+                vec![if known.is_empty() {
+                    vec![UNKNOWN]
+                } else {
+                    known
+                }],
+            )
+        } else if hangul(c) {
+            (at + 1, vec![letters(&part(at + 1))])
+        } else if c.is_alphanumeric() {
+            let mut end = at + 1;
+            while end < chars.len()
+                && (chars[end].is_alphanumeric()
+                    || matches!(chars[end], '\'' | '’' | '\u{300}'..='\u{36f}'))
+                && !is_kana(chars[end])
+                && !is_kanji(chars[end])
+                && !hangul(chars[end])
+            {
+                end += 1;
+            }
+            let written = part(end);
+            let mut ways = vec![letters(&written)];
+            if japanese && written.bytes().all(|b| b.is_ascii_digit()) {
+                ways.extend(kana_ways(&kana::number(&written)));
+            }
+            (end, ways)
+        } else {
+            (at + 1, Vec::new())
+        };
+        let mut ways: Vec<Vec<u16>> = ways.into_iter().filter(|way| !way.is_empty()).collect();
+        let mut seen = Vec::new();
+        ways.retain(|way| {
+            let new = !seen.contains(way);
+            seen.push(way.clone());
+            new
+        });
+        found.push(Piece {
+            at: places[at],
+            length: places[end] - places[at],
+            ways,
+        });
+        at = end;
+    }
+    // what makes no sound of its own goes with the piece before, up to where
+    // the line would be broken
     let mut merged: Vec<Piece> = Vec::new();
     for piece in found {
-        match merged.last_mut() {
-            Some(last) if piece.labels.is_empty() => {
-                last.length = piece.at + piece.length - last.at
-            }
-            _ if piece.labels.is_empty() => {}
-            _ => merged.push(piece),
+        if !piece.ways.is_empty() {
+            merged.push(piece);
+        } else if let Some(last) = merged.last_mut()
+            && last.at + last.length == piece.at
+            && !line
+                .encode_utf16()
+                .nth(piece.at)
+                .is_some_and(|unit| unit == u16::from(b' ') || unit == 0x3000)
+        {
+            last.length += piece.length;
         }
     }
     Ok(merged)
 }
 
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct TimedWord {
     pub at: usize,
     pub length: usize,
@@ -245,12 +203,14 @@ pub struct TimedWord {
     pub end: u32,
 }
 
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct TimedLine {
     pub start: u32,
     pub end: u32,
     /// 0 to 1; 0 too for a line with nothing to hear
     pub confidence: f32,
+    /// whether it was made out, or only left where the lyrics had it
+    pub heard: bool,
     pub words: Vec<TimedWord>,
 }
 
@@ -258,286 +218,324 @@ pub struct TimedLine {
 pub struct Timed {
     pub lines: Vec<TimedLine>,
     pub confidence: f32,
-    /// how far the song is from the times the lyrics came with
+    /// how much later the song is than the lyrics say, in milliseconds
     #[serde(skip_serializing_if = "Option::is_none")]
     pub offset: Option<i32>,
-    /// whether those times were kept to
+    /// how many of the lines say so, 0 to 1
+    pub agreement: f32,
+    /// whether the lyrics' own times were kept to
     pub anchored: bool,
 }
 
-/// what the song holds, frame by frame
-pub fn listen(
-    model: &Path,
-    voice: Voice,
-    pcm: &[f32],
-    threads: usize,
-    mut progress: impl FnMut(f32),
-) -> Result<Scores, String> {
-    if pcm.len() > LONGEST {
-        return Err("too-long".into());
+/// what a line was found to be
+#[derive(Clone)]
+struct Found {
+    /// its pieces' first and last moments, in milliseconds, for those heard
+    pieces: Vec<Option<(f32, f32)>>,
+    confidence: f32,
+}
+
+impl Found {
+    fn start(&self) -> Option<f32> {
+        self.pieces
+            .iter()
+            .flatten()
+            .map(|span| span.0)
+            .reduce(f32::min)
     }
-    if pcm.len() < RATE {
-        return Err("too-short".into());
+}
+
+/// `lines` as they are in the lattice
+struct Laid {
+    lattice: Lattice,
+    /// for each line, for each piece, where its ways are
+    places: Vec<Vec<Vec<std::ops::Range<usize>>>>,
+}
+
+impl Laid {
+    fn new(lines: &[Vec<Piece>]) -> Self {
+        let mut lattice = Lattice::default();
+        let places = lines
+            .iter()
+            .enumerate()
+            .map(|(line, pieces)| {
+                pieces
+                    .iter()
+                    .enumerate()
+                    .map(|(index, piece)| lattice.add(&piece.ways, (index == 0).then_some(line)))
+                    .collect()
+            })
+            .collect();
+        Self { lattice, places }
     }
-    // SAFETY: the model is a file of the app's own, checked when it was
-    // downloaded and not written to since
-    let model: Model = unsafe { ModelOptions::with_all_ops().load_mmap(model) }
-        .map_err(|error| format!("model: {error}"))?;
-    let input = model
-        .node_id("input_values")
-        .map_err(|error| format!("model: {error}"))?;
-    let mask = model.node_id("attention_mask").ok();
-    let output = model
-        .node_id("logits")
-        .map_err(|error| format!("model: {error}"))?;
-    let pool = Arc::new(ThreadPool::with_num_threads(threads));
-    let labels = voice.labels();
-    let mut values = Vec::with_capacity((pcm.len() / STRIDE + 1) * labels);
-    for start in (0..pcm.len()).step_by(WINDOW) {
-        let from = start.saturating_sub(CONTEXT);
-        let middle = (start + WINDOW).min(pcm.len());
-        let to = (middle + CONTEXT).min(pcm.len());
-        let mut clip = pcm[from..to].to_vec();
-        if clip.len() < FIELD {
-            break;
-        }
-        if voice == Voice::Mms {
-            let mean = clip.iter().sum::<f32>() / clip.len() as f32;
-            let spread =
-                clip.iter().map(|value| (value - mean).powi(2)).sum::<f32>() / clip.len() as f32;
-            let scale = (spread + 1e-7).sqrt();
-            clip.iter_mut()
-                .for_each(|value| *value = (*value - mean) / scale);
-        }
-        let length = clip.len();
-        let mut inputs = vec![(input, NdTensor::from_data([1, length], clip).into())];
-        if let Some(mask) = mask {
-            inputs.push((mask, NdTensor::<i32, 2>::full([1, length], 1).into()));
-        }
-        let mut options = RunOptions::default();
-        options.thread_pool = Some(Arc::clone(&pool));
-        let [logits] = model
-            .run_n(inputs, [output], Some(options))
-            .map_err(|error| format!("model: {error}"))?;
-        let logits: NdTensor<f32, 3> = logits
-            .try_into()
-            .map_err(|_| "model: not the output expected".to_owned())?;
-        let frames = (length - FIELD) / STRIDE + 1;
-        if logits.shape() != [1, frames, labels] {
-            return Err(format!("model: an output of {:?}", logits.shape()));
-        }
-        let left = (start - from) / STRIDE;
-        let right = if middle == pcm.len() {
-            frames
-        } else {
-            (middle - from) / STRIDE
-        };
-        let data = logits.to_vec();
-        values.extend_from_slice(&data[left.min(frames) * labels..right.min(frames) * labels]);
-        progress(middle as f32 / pcm.len() as f32);
+
+    fn find(&self, scores: &Scores, spans: &Spans) -> Vec<Found> {
+        let ms = |frame: usize| (frame as f32 * FRAME_MS - LATE_MS).max(0.0);
+        self.places
+            .iter()
+            .map(|pieces| {
+                let mut sure = Vec::new();
+                let pieces = pieces
+                    .iter()
+                    .map(|ways| {
+                        let mut whole: Option<(usize, usize)> = None;
+                        for at in ways.iter().cloned().flatten() {
+                            let Some(span) = spans[at] else {
+                                continue;
+                            };
+                            let letter = self.lattice.letter(at);
+                            if letter != UNKNOWN {
+                                sure.push(lattice::confidence(scores, letter, span));
+                            }
+                            whole =
+                                Some(whole.map_or(span, |whole| {
+                                    (whole.0.min(span.0), whole.1.max(span.1))
+                                }));
+                        }
+                        whole.map(|(start, end)| (ms(start), ms(end)))
+                    })
+                    .collect();
+                Found {
+                    pieces,
+                    confidence: sure.iter().sum::<f32>() / sure.len().max(1) as f32,
+                }
+            })
+            .collect()
     }
-    if values.iter().any(|value| !value.is_finite()) {
-        return Err("model: not a number".into());
-    }
-    let mut scores = Scores { labels, values };
-    scores.normalize();
-    Ok(scores)
+}
+
+/// how far most lines were heard from their times, going by those heard best;
+/// and how much of what was heard says so
+fn offset(found: &[Found], known: &[u32]) -> (f32, f32) {
+    let apart: Vec<(f32, f32)> = found
+        .iter()
+        .zip(known)
+        .filter_map(|(line, &known)| Some((line.start()? - known as f32, line.confidence + 1e-6)))
+        .collect();
+    let near = |at: f32, (apart, sure): (f32, f32)| {
+        sure * (-((apart - at) / TOGETHER_MS).powi(2) / 2.0).exp()
+    };
+    let agree = |at: f32| apart.iter().map(|&each| near(at, each)).sum::<f32>();
+    let Some(best) = apart
+        .iter()
+        .map(|each| each.0)
+        .max_by(|&a, &b| agree(a).total_cmp(&agree(b)))
+    else {
+        return (0.0, 0.0);
+    };
+    let all = agree(best);
+    let middle = apart
+        .iter()
+        .map(|&each| near(best, each) * each.0)
+        .sum::<f32>()
+        / all;
+    (middle, all / apart.iter().map(|each| each.1).sum::<f32>())
 }
 
 /// lays `lines` along what was heard. `known` has when each line starts where
 /// the lyrics already say so, in milliseconds.
 pub fn lay(
     reader: &Reader,
-    voice: Voice,
     scores: &Scores,
     lines: &[String],
     known: Option<&[u32]>,
 ) -> Result<Timed, String> {
     let lines: Vec<Vec<Piece>> = lines
         .iter()
-        .map(|line| pieces(reader, voice, line))
+        .map(|line| pieces(reader, line))
         .collect::<Result<_, _>>()?;
-    let target: Vec<usize> = lines
-        .iter()
-        .flatten()
-        .flat_map(|piece| piece.labels.iter().copied())
-        .collect();
-    let describe = |error: Unaligned| match error {
-        Unaligned::TooShort if target.is_empty() => "no-words".to_owned(),
-        Unaligned::TooShort => "too-many-words".to_owned(),
-        Unaligned::TooLong => "too-long".to_owned(),
-        Unaligned::NoPath => "no-path".to_owned(),
+    let laid = Laid::new(&lines);
+    if laid.lattice.len() == 0 {
+        return Err("no-words".into());
+    }
+    let align = |anchors: Option<&[Anchor]>| {
+        lattice::align(scores, &laid.lattice, anchors)
+            .map(|spans| laid.find(scores, &spans))
+            .map_err(|error| match error {
+                Unaligned::TooShort => "too-many-words".to_owned(),
+                Unaligned::TooLong => "too-long".to_owned(),
+            })
     };
-    let free = ctc::align(scores, &target, None).map_err(describe)?;
-    // where each line's labels are in the target
-    let mut spans = Vec::with_capacity(lines.len());
-    let mut at = 0;
-    for line in &lines {
-        let length: usize = line.iter().map(|piece| piece.labels.len()).sum();
-        spans.push(at..at + length);
-        at += length;
-    }
+    let mut found = align(None)?;
 
-    let mut bounds = free;
-    let mut offset = None;
-    let mut anchored = false;
+    // when each line starts; those not heard start when the lyrics have it
+    let mut starts: Vec<Option<f32>> = found.iter().map(Found::start).collect();
+    let mut heard: Vec<bool> = starts.iter().map(Option::is_some).collect();
+    let (mut moved, mut agreement) = (None, 0.0);
     if let Some(known) = known.filter(|known| known.len() == lines.len()) {
-        let mut apart: Vec<f32> = spans
-            .iter()
-            .zip(known)
-            .filter(|(span, _)| !span.is_empty())
-            .map(|(span, &known)| (bounds[span.start].0 as f32) * FRAME_MS as f32 - known as f32)
-            .collect();
-        let middle = median(&mut apart);
-        let mut strays: Vec<f32> = apart.iter().map(|value| (value - middle).abs()).collect();
-        let spread = median(&mut strays);
-        if spread <= AGREEMENT_MS {
-            offset = Some(middle.round() as i32);
-            let frame = |known: u32| ((known as f32 + middle).max(0.0) / FRAME_MS as f32) as usize;
-            let last = scores.frames() - 1;
-            let mut windows = Vec::with_capacity(target.len());
-            for (index, span) in spans.iter().enumerate() {
-                let opens = frame(known[index]).saturating_sub(LEEWAY_FRAMES).min(last);
-                let closes = known
-                    .get(index + 1)
-                    .map_or(last, |&next| (frame(next) + LEEWAY_FRAMES).min(last));
-                windows.extend(span.clone().map(|_| (opens, closes.max(opens))));
-            }
-            // neither edge goes back, whatever order the times came in
-            let mut latest = 0;
-            for window in &mut windows {
-                latest = latest.max(window.0);
-                window.0 = latest;
-            }
-            let mut earliest = last;
-            for window in windows.iter_mut().rev() {
-                earliest = earliest.min(window.1);
-                window.1 = earliest;
-            }
-            if let Ok(kept) = ctc::align(scores, &target, Some(&windows)) {
-                bounds = kept;
-                anchored = true;
+        let (by, agreed) = offset(&found, known);
+        agreement = agreed;
+        if agreed >= AGREED {
+            moved = Some(by);
+            let expected: Vec<f32> = known.iter().map(|&at| at as f32 + by).collect();
+            let anchor = |at: f32| Anchor {
+                at: (at + LATE_MS) / FRAME_MS,
+                slack: SLACK_MS / FRAME_MS,
+                cost: COST_PER_MS * FRAME_MS,
+                most: MOST_COST,
+            };
+            let mut anchors: Vec<Anchor> = expected.iter().map(|&at| anchor(at)).collect();
+            let believed = |line: &Found, expected: f32| {
+                line.start().is_some_and(|start| {
+                    let nearby = if line.confidence < FAINT {
+                        FAINT_MS
+                    } else {
+                        NEARBY_MS
+                    };
+                    (start - expected).abs() < nearby || line.confidence >= CLEAR
+                })
+            };
+            let first = align(Some(&anchors))?;
+            let sure: Vec<bool> = first
+                .iter()
+                .zip(&expected)
+                .map(|(line, &expected)| believed(line, expected))
+                .collect();
+            // again with those not believed held where they were, so that
+            // the rest aren't pushed about by them
+            found = if sure.iter().all(|&sure| sure) {
+                first
+            } else {
+                for (anchor, _) in anchors.iter_mut().zip(&sure).filter(|(_, sure)| !**sure) {
+                    anchor.cost *= 5.0;
+                    anchor.most = 1_000.0;
+                }
+                align(Some(&anchors))?
+            };
+            for (index, line) in found.iter().enumerate() {
+                heard[index] = believed(line, expected[index]);
+                starts[index] = if heard[index] {
+                    line.start()
+                } else {
+                    Some(expected[index].max(0.0))
+                };
             }
         }
     }
 
-    let length_ms = scores.frames() as u32 * FRAME_MS;
+    let length = scores.frames() as f32 * FRAME_MS;
     let mut timed: Vec<TimedLine> = Vec::with_capacity(lines.len());
-    let mut sure = Vec::new();
-    for (line, span) in lines.iter().zip(&spans) {
-        let mut words = Vec::with_capacity(line.len());
-        let mut at = span.start;
-        for piece in line {
-            let part = &bounds[at..at + piece.labels.len()];
-            words.push(TimedWord {
-                at: piece.at,
-                length: piece.length,
-                start: part[0].0 as u32 * FRAME_MS,
-                end: part[part.len() - 1].1 as u32 * FRAME_MS,
-            });
-            at += piece.labels.len();
+    for (index, (line, found)) in lines.iter().zip(&found).enumerate() {
+        let mut words: Vec<TimedWord> = Vec::new();
+        if heard[index] {
+            for (piece, span) in line.iter().zip(&found.pieces) {
+                if let Some((start, end)) = *span {
+                    words.push(TimedWord {
+                        at: piece.at,
+                        length: piece.length,
+                        start: start as u32,
+                        end: end as u32,
+                    });
+                }
+            }
         }
-        let confidence = ctc::confidence(scores, &target[span.clone()], &bounds[span.clone()]);
-        if !span.is_empty() {
-            sure.push(confidence);
-        }
+        let start = starts[index].map_or(u32::MAX, |start| start.min(length) as u32);
         timed.push(TimedLine {
-            start: words.first().map_or(0, |word| word.start),
-            end: words.last().map_or(0, |word| word.end),
-            confidence,
+            start,
+            end: words.last().map_or(start, |word| word.end),
+            confidence: found.confidence,
+            heard: heard[index],
             words,
         });
     }
-    hold(&mut timed, length_ms);
-    let confidence = if sure.is_empty() {
-        0.0
-    } else {
-        sure.iter().sum::<f32>() / sure.len() as f32
-    };
+    hold(&mut timed, length as u32, &scores.voice);
+    let sure: Vec<f32> = timed
+        .iter()
+        .zip(&lines)
+        .filter(|(_, pieces)| !pieces.is_empty())
+        .map(|(line, _)| line.confidence)
+        .collect();
     Ok(Timed {
         lines: timed,
-        confidence,
-        offset,
-        anchored,
+        confidence: sure.iter().sum::<f32>() / sure.len().max(1) as f32,
+        offset: moved.map(|by| by.round() as i32),
+        agreement,
+        anchored: moved.is_some(),
     })
 }
 
+/// when what is being sung at `from` stops being sung, in milliseconds
+fn falls_silent(voice: &[f32], from: u32) -> u32 {
+    let frame = |ms: u32| ((ms as f32 + LATE_MS) / FRAME_MS) as usize;
+    let mut quiet = 0;
+    for (at, &sung) in voice.iter().enumerate().skip(frame(from)) {
+        quiet = if sung < VOICE { quiet + 1 } else { 0 };
+        if quiet >= BREATH {
+            return ((at + 1 - quiet) as f32 * FRAME_MS) as u32;
+        }
+    }
+    (voice.len() as f32 * FRAME_MS) as u32
+}
+
 /// the model marks where sounds begin, so each word is held until the next
-/// does; and a line with nothing to hear takes the time between its neighbours
-fn hold(lines: &mut [TimedLine], length_ms: u32) {
-    let mut next_start = length_ms;
+/// does, or until nothing is sung; and a line with nothing to hear takes the
+/// time between its neighbours
+fn hold(lines: &mut [TimedLine], length: u32, voice: &[f32]) {
+    let mut next = length;
     for line in lines.iter_mut().rev() {
-        if line.words.is_empty() {
-            line.end = next_start;
-            line.start = next_start;
+        if line.start == u32::MAX {
+            (line.start, line.end) = (next, next);
             continue;
         }
-        let mut until = next_start;
+        if line.words.is_empty() {
+            line.end = next.max(line.start);
+        }
+        let mut until = next;
         for word in line.words.iter_mut().rev() {
-            word.end = word
-                .end
-                .max(until.min(word.end + HELD_MS))
-                .min(until.max(word.start));
+            let held = falls_silent(voice, word.end)
+                .clamp(word.end, word.end + 4 * HELD_MS)
+                .min(until)
+                .max(until.min(word.end + HELD_MS / 4));
+            word.end = held.min(until).max(word.start);
             until = word.start;
         }
-        line.end = line.words.last().map_or(line.end, |word| word.end);
-        next_start = line.start;
-    }
-    let mut last_end = 0;
-    for line in lines.iter_mut() {
-        if line.words.is_empty() {
-            line.start = last_end.min(line.end);
+        if let Some(word) = line.words.last_mut() {
+            word.end = (word.end + TAIL_MS).min(next).max(word.end);
+            line.end = word.end;
         }
-        last_end = line.end.max(last_end);
+        next = line.start;
+    }
+    let mut last = 0;
+    for line in lines.iter_mut() {
+        if line.words.is_empty() && !line.heard && line.start == line.end {
+            line.start = last.min(line.end);
+        }
+        last = line.end.max(last);
     }
 }
 
-fn median(values: &mut [f32]) -> f32 {
-    if values.is_empty() {
-        return 0.0;
-    }
-    values.sort_by(f32::total_cmp);
-    values[values.len() / 2]
-}
+/// whether every letter has a place among those a frame has
+const _: () = assert!(UNKNOWN < LETTERS as u16);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{lattice::tests::sure, scores::letters};
 
-    /// what would be heard if each label were sung for five frames, with
-    /// as many silent between, from `lead` frames in
-    fn sung(voice: Voice, labels: &[usize], lead: usize) -> Scores {
-        let count = voice.labels();
-        let mut values = Vec::new();
-        let mut push = |label: usize| {
-            let mut frame = vec![-12.0; count];
-            frame[label] = 0.0;
-            values.extend(frame);
-        };
-        (0..lead).for_each(|_| push(0));
-        for &label in labels {
-            (0..5).for_each(|_| push(label));
-            (0..5).for_each(|_| push(0));
-        }
-        Scores {
-            labels: count,
-            values,
-        }
+    fn lines(text: &[&str]) -> Vec<String> {
+        text.iter().map(|line| line.to_string()).collect()
     }
 
-    fn labels(reader: &Reader, voice: Voice, lines: &[String]) -> Vec<usize> {
-        lines
-            .iter()
-            .flat_map(|line| pieces(reader, voice, line).unwrap())
-            .flat_map(|piece| piece.labels)
-            .collect()
+    /// what would be heard if each letter were sung for four frames, with as
+    /// many silent after; each line from the frame it has
+    fn sung(parts: &[(usize, &str)]) -> Scores {
+        let mut frames = Vec::new();
+        for &(at, text) in parts {
+            frames.resize(at.max(frames.len()), 0);
+            for letter in letters(text) {
+                frames.extend([letter; 4]);
+                frames.extend([0; 4]);
+            }
+        }
+        frames.extend([0; 50]);
+        sure(&frames)
     }
 
     #[test]
     fn a_line_is_split_where_it_can_be_timed() {
         let reader = Reader::new().unwrap();
         let spans = |line: &str| {
-            pieces(&reader, Voice::Hubert, line)
+            pieces(&reader, line)
                 .unwrap()
                 .iter()
                 .map(|piece| (piece.at, piece.length))
@@ -546,57 +544,87 @@ mod tests {
         // 君 whole, then は; the space and the heart belong to nobody
         assert_eq!(spans("君は"), [(0, 1), (1, 1)]);
         assert_eq!(spans("Love ♥ きみ"), [(0, 4), (7, 1), (8, 1)]);
+        // what is said as one is
+        assert_eq!(spans("きゃっきゃ"), [(0, 2), (2, 3)]);
+        assert_eq!(spans("사랑해"), [(0, 1), (1, 1), (2, 1)]);
+        // a mark goes with the word it's after
+        assert_eq!(spans("Oh! yeah"), [(0, 3), (4, 4)]);
+        assert_eq!(spans("🎵 夢"), [(3, 1)]);
         assert_eq!(spans("♪"), []);
-        // every sound is one the model knows
-        for voice in [Voice::Hubert, Voice::Mms] {
-            assert!(
-                pieces(&reader, voice, "きゃっきゃ 2026 ファイト")
-                    .unwrap()
-                    .iter()
-                    .all(|piece| !piece.labels.is_empty())
-            );
-        }
+    }
+
+    #[test]
+    fn a_kanji_may_be_heard_as_it_is_read() {
+        let reader = Reader::new().unwrap();
+        let found = pieces(&reader, "夢").unwrap();
+        assert!(found[0].ways.contains(&letters("ゆめ")));
+        assert!(found[0].ways.contains(&letters("yume")));
+        assert!(found[0].ways.contains(&letters("夢")));
+        let found = pieces(&reader, "カード10枚").unwrap();
+        assert!(found[0].ways.contains(&letters("か")) || found[0].ways.contains(&letters("かー")));
+        assert!(
+            found
+                .iter()
+                .any(|piece| piece.ways.contains(&letters("じゅう")))
+        );
     }
 
     #[test]
     fn words_are_found_where_they_are_sung() {
         let reader = Reader::new().unwrap();
-        let lines = vec!["君の夢".to_owned(), "♪".to_owned(), "そら".to_owned()];
-        let scores = sung(Voice::Hubert, &labels(&reader, Voice::Hubert, &lines), 50);
-        let timed = lay(&reader, Voice::Hubert, &scores, &lines, None).unwrap();
-        assert_eq!(timed.lines[0].start, 1_000);
-        // き み の: six sounds of 200 ms each before ゆめ
-        assert_eq!(timed.lines[0].words[2].start, 1_000 + 6 * 200);
-        assert_eq!(timed.lines[2].start, 1_000 + 10 * 200);
-        assert!(
-            timed.lines[1].start >= timed.lines[0].end
-                && timed.lines[1].end <= timed.lines[2].start
-        );
-        assert!(timed.confidence > 0.9);
-        // a word is held until the next
-        assert_eq!(timed.lines[0].words[0].end, timed.lines[0].words[1].start);
+        let lines = lines(&["君の夢", "♪", "そら"]);
+        for spelled in ["きみのゆめ", "kiminoyume"] {
+            let scores = sung(&[(50, spelled), (200, "そら")]);
+            let timed = lay(&reader, &scores, &lines, None).unwrap();
+            assert_eq!(timed.lines[0].start, 1_000 - LATE_MS as u32);
+            // three words, and each is held until the next
+            assert_eq!(timed.lines[0].words.len(), 3);
+            assert_eq!(timed.lines[0].words[0].end, timed.lines[0].words[1].start);
+            assert_eq!(timed.lines[2].start, 4_000 - LATE_MS as u32);
+            assert!(
+                timed.lines[1].start >= timed.lines[0].end
+                    && timed.lines[1].end <= timed.lines[2].start
+            );
+            assert!(timed.confidence > 0.9);
+            assert!(!timed.anchored);
+        }
     }
 
     #[test]
-    fn lyrics_that_are_all_late_say_by_how_much() {
+    fn lyrics_that_are_all_late_are_moved_together() {
         let reader = Reader::new().unwrap();
-        let lines = vec!["そら".to_owned(), "うみ".to_owned(), "ほし".to_owned()];
-        let scores = sung(Voice::Mms, &labels(&reader, Voice::Mms, &lines), 100);
-        let free = lay(&reader, Voice::Mms, &scores, &lines, None).unwrap();
+        let lines = lines(&["そら", "うみ", "ほし"]);
+        let scores = sung(&[(100, "そら"), (250, "うみ"), (400, "ほし")]);
+        let free = lay(&reader, &scores, &lines, None).unwrap();
         let known: Vec<u32> = free.lines.iter().map(|line| line.start - 640).collect();
-        let timed = lay(&reader, Voice::Mms, &scores, &lines, Some(&known)).unwrap();
+        let timed = lay(&reader, &scores, &lines, Some(&known)).unwrap();
         assert_eq!(timed.offset, Some(640));
         assert!(timed.anchored);
         assert_eq!(timed.lines, free.lines);
         // times that have nothing to do with the song are not kept to
-        let wild = lay(
-            &reader,
-            Voice::Mms,
-            &scores,
-            &lines,
-            Some(&[0, 60_000, 200_000]),
-        )
-        .unwrap();
-        assert!(!wild.anchored);
+        let wild = lay(&reader, &scores, &lines, Some(&[0, 60_000, 200_000])).unwrap();
+        assert!(wild.agreement < 0.5);
+    }
+
+    #[test]
+    fn a_line_that_was_not_made_out_stays_where_it_was() {
+        let reader = Reader::new().unwrap();
+        let lines = lines(&["そらのうた", "まぼろし", "ほしのうた", "うみのうた"]);
+        // the second is not in the song, where something else is sung
+        let scores = sung(&[
+            (100, "そらのうた"),
+            (250, "xq"),
+            (400, "ほしのうた"),
+            (550, "うみのうた"),
+        ]);
+        let at = |frame: u32| frame * 20 - LATE_MS as u32 - 300;
+        let known = [at(100), at(250), at(400), at(550)];
+        let timed = lay(&reader, &scores, &lines, Some(&known)).unwrap();
+        assert_eq!(timed.offset, Some(300));
+        assert!(timed.lines[1].start.abs_diff(known[1] + 300) <= NEARBY_MS as u32);
+        for index in [0, 2, 3] {
+            assert!(timed.lines[index].heard);
+            assert_eq!(timed.lines[index].start, known[index] + 300);
+        }
     }
 }

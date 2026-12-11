@@ -15,45 +15,25 @@ use std::{
 };
 
 use llama_cpp_2::{
-    LlamaBackendDeviceType, LogOptions,
     context::{LlamaContext, params::LlamaContextParams},
-    list_llama_ggml_backend_devices,
     llama_backend::LlamaBackend,
     llama_batch::LlamaBatch,
     model::{LlamaChatMessage, LlamaModel, params::LlamaModelParams},
     sampling::LlamaSampler,
-    send_logs_to_tracing,
     token::LlamaToken,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-use crate::kana::is_kana;
+use crate::{
+    cards::{self, Device},
+    kana::is_kana,
+};
 
 /// as much as is kept in view at once, in tokens
 const CONTEXT: u32 = 4_096;
 const BATCH: usize = 512;
 /// a line is never longer than this once translated
 const LONGEST_LINE: usize = 160;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Device {
-    /// the graphics card if it has the room, else the processor
-    Auto,
-    Cpu,
-    Gpu,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct Card {
-    pub name: String,
-    /// in bytes
-    pub memory: usize,
-    pub free: usize,
-    pub integrated: bool,
-    #[serde(skip)]
-    index: usize,
-}
 
 /// the languages lyrics can be put into, with their names in English
 const LANGUAGES: [(&str, &str); 11] = [
@@ -84,58 +64,12 @@ pub struct Engine {
 
 impl Engine {
     pub fn new() -> Result<Self, String> {
-        // llama.cpp has a great deal to say, to standard error
-        if std::env::var_os("SWIFTIFY_AI_LOG").is_none() {
-            send_logs_to_tracing(LogOptions::default().with_logs_enabled(false));
-        }
+        cards::hush();
         let backend = LlamaBackend::init().map_err(|error| error.to_string())?;
         Ok(Self {
             backend,
             loaded: None,
         })
-    }
-
-    pub fn cards(&self) -> Vec<Card> {
-        let mut cards: Vec<Card> = list_llama_ggml_backend_devices()
-            .into_iter()
-            .filter_map(|device| {
-                let integrated = match device.device_type {
-                    LlamaBackendDeviceType::Gpu => false,
-                    LlamaBackendDeviceType::IntegratedGpu => true,
-                    _ => return None,
-                };
-                // Mesa's software renderer is a processor by another name
-                (!device.description.contains("llvmpipe")).then_some(Card {
-                    name: device.description,
-                    memory: device.memory_total,
-                    free: device.memory_free,
-                    integrated,
-                    index: device.index,
-                })
-            })
-            .collect();
-        cards.sort_by_key(|card| (card.integrated, std::cmp::Reverse(card.free)));
-        cards
-    }
-
-    /// where the model would run: the card, or none for the processor
-    fn place(&self, path: &Path, device: Device) -> Result<Option<Card>, String> {
-        let size = path
-            .metadata()
-            .map_or(usize::MAX, |file| file.len() as usize);
-        let cards = self.cards();
-        match device {
-            Device::Cpu => Ok(None),
-            // the weights, and as much again in part for what it works in
-            Device::Auto => Ok(cards
-                .into_iter()
-                .find(|card| !card.integrated && card.free > size / 5 * 6 + (512 << 20))),
-            Device::Gpu => cards
-                .into_iter()
-                .next()
-                .map(Some)
-                .ok_or_else(|| "no-gpu".to_owned()),
-        }
     }
 
     /// loads the model unless it already is; the card it runs on
@@ -147,7 +81,9 @@ impl Engine {
             return Ok(card.clone());
         }
         self.loaded = None;
-        let card = self.place(path, device)?;
+        // the weights, and as much again in part for what it works in
+        let size = path.metadata().map_or(0, |file| file.len() as usize);
+        let card = cards::place(device, size / 5 * 6 + (512 << 20))?;
         let params = LlamaModelParams::default();
         let params = match &card {
             Some(card) => params

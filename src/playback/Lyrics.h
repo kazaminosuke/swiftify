@@ -47,6 +47,8 @@ struct LyricLine {
     QList<LyricWord> backgroundTimings;
     /// led by a duet's other singer (TTML `ttm:agent`), shown from the far side
     bool alternate = false;
+    /// nothing is sung: an intro, a break or an outro
+    bool rest = false;
 };
 
 /// spotify's color-lyrics, as the core returns them (SpotifyLyrics.swift)
@@ -66,7 +68,10 @@ struct Lyrics {
     static QString editedPath(const QString &musicPath);
     QByteArray toTtml() const;
     bool editLine(int index, quint32 start, const QString &text);
-    void addInstrumentalGaps(quint32 durationMs);
+    /// puts a rest wherever nothing is sung for a while, and takes away those
+    /// the lyrics came with, so that breaks are alike whoever timed them.
+    /// `durationMs` is the song's, or 0.
+    void markRests(quint32 durationMs);
     /// A timed sidecar with the same base name as the recording.
     static std::optional<Lyrics> besideFile(const QString &musicPath);
     /// the line playing at `positionMs`, by binary search. -1 before the first
@@ -94,6 +99,7 @@ public:
         TranslationRole,
         RomajiRole,
         RubyRole,
+        RestRole,
     };
 
     /// how a line is read: spelled out in romaji, and the kana over its

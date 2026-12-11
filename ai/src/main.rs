@@ -9,11 +9,14 @@
 //! of them goes out on standard output the same way. A request with "samples"
 //! is followed by that many 16-bit little-endian mono samples at 16 kHz.
 
-mod ctc;
+mod cards;
+mod ear;
 mod kana;
-#[cfg(feature = "language")]
 mod language;
+mod lattice;
 mod reading;
+mod scores;
+mod sound;
 mod spelling;
 mod timing;
 
@@ -45,7 +48,8 @@ enum Job {
     /// when each word of `lines` is sung in the song that follows
     Timing {
         model: PathBuf,
-        voice: timing::Voice,
+        #[serde(default)]
+        device: cards::Device,
         lines: Vec<String>,
         /// when each line starts by the lyrics' own account, in milliseconds
         known: Option<Vec<u32>>,
@@ -56,10 +60,9 @@ enum Job {
     /// which of `lines` are spelled with Chinese forms of kanji
     Spelling { lines: Vec<String> },
     /// `lines` in the language `to`
-    #[cfg(feature = "language")]
     Translate {
         model: PathBuf,
-        device: language::Device,
+        device: cards::Device,
         lines: Vec<String>,
         to: String,
     },
@@ -67,8 +70,8 @@ enum Job {
 
 struct Helper {
     reader: Option<Reader>,
-    #[cfg(feature = "language")]
     engine: Option<language::Engine>,
+    ear: Option<ear::Ear>,
 }
 
 impl Helper {
@@ -79,7 +82,6 @@ impl Helper {
         self.reader.as_ref().ok_or_else(|| "reader".to_owned())
     }
 
-    #[cfg(feature = "language")]
     fn engine(&mut self) -> Result<&mut language::Engine, String> {
         if self.engine.is_none() {
             self.engine = Some(language::Engine::new()?);
@@ -98,7 +100,7 @@ impl Helper {
             Job::About => self.about(),
             Job::Timing {
                 model,
-                voice,
+                device,
                 lines,
                 known,
                 samples,
@@ -110,17 +112,23 @@ impl Helper {
                 input
                     .read_exact(&mut bytes)
                     .map_err(|error| error.to_string())?;
-                let pcm: Vec<f32> = bytes
+                let pcm: Vec<i16> = bytes
                     .as_chunks()
                     .0
                     .iter()
-                    .map(|pair| f32::from(i16::from_le_bytes(*pair)) / 32_768.0)
+                    .map(|pair| i16::from_le_bytes(*pair))
                     .collect();
                 drop(bytes);
-                let scores = timing::listen(&model, voice, &pcm, threads, |part| {
-                    say(&json!({"id": id, "progress": part}))
+                let ear = match self.ear.take().filter(|ear| ear.is(&model, device)) {
+                    Some(ear) => ear,
+                    None => ear::Ear::load(&model, device, threads)?,
+                };
+                say(&json!({"id": id, "progress": 0.1, "device": ear.card}));
+                let scores = ear.hear(&pcm, |part| {
+                    say(&json!({"id": id, "progress": 0.1 + 0.85 * part}))
                 })?;
-                let timed = timing::lay(self.reader()?, voice, &scores, &lines, known.as_deref())?;
+                self.ear = Some(ear);
+                let timed = timing::lay(self.reader()?, &scores, &lines, known.as_deref())?;
                 serde_json::to_value(timed).map_err(|error| error.to_string())
             }
             Job::Readings { lines } => {
@@ -137,7 +145,6 @@ impl Helper {
                 let changes = spelling::changes(self.reader()?, &lines)?;
                 Ok(json!({ "changes": changes }))
             }
-            #[cfg(feature = "language")]
             Job::Translate {
                 model,
                 device,
@@ -156,14 +163,9 @@ impl Helper {
         }
     }
 
-    fn about(&mut self) -> Result<Value, String> {
-        #[cfg(feature = "language")]
-        {
-            let cards = self.engine()?.cards();
-            Ok(json!({ "language": true, "gpus": cards }))
-        }
-        #[cfg(not(feature = "language"))]
-        Ok(json!({ "language": false, "gpus": [] }))
+    fn about(&self) -> Result<Value, String> {
+        cards::hush();
+        Ok(json!({ "gpus": cards::cards() }))
     }
 }
 
@@ -186,8 +188,8 @@ fn main() {
     }
     let mut helper = Helper {
         reader: None,
-        #[cfg(feature = "language")]
         engine: None,
+        ear: None,
     };
     let mut input = io::stdin().lock();
     let mut line = String::new();

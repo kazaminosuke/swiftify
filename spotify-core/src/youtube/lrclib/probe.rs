@@ -302,3 +302,103 @@ async fn live_anime_video_probe() {
         );
     }
 }
+
+/// Gathers songs to judge lyric timing by: what can be heard of each of them
+/// without an account, and lyrics for it with the time of every word.
+/// `SWIFTIFY_CORPUS` is a directory holding `songs.tsv`, a "title<TAB>artist"
+/// to a line; each song's files are named after its video.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "opt-in anonymous collection of songs and word-timed lyrics"]
+async fn live_timing_corpus() {
+    use swiftify_native_audio::media::MediaCancellation;
+
+    let Some(root) = std::env::var_os("SWIFTIFY_CORPUS").map(std::path::PathBuf::from) else {
+        return;
+    };
+    let transport = Arc::new(Transport::new().expect("transport"));
+    transport.set_locale("ja");
+    let session = Session::new(transport, None);
+    let music = super::super::YoutubeMusic::new(Some(root.join("cache"))).expect("music");
+    let songs = std::fs::read_to_string(root.join("songs.tsv")).expect("songs.tsv");
+    for line in songs.lines().filter(|line| !line.starts_with('#')) {
+        let Some((title, artist)) = line.split_once('\t') else {
+            continue;
+        };
+        let request = json!({"operation": "search", "filter": "songs", "query": format!("{title} {artist}")});
+        let Ok(found) = session.catalogue(request).await else {
+            println!("{title}\tno search");
+            continue;
+        };
+        let Some(row) = found["items"].as_array().and_then(|rows| {
+            rows.iter()
+                .take(5)
+                .find(|row| super::title_matches_with_variants(title, row["name"].as_str().unwrap_or("")))
+        }) else {
+            println!("{title}\tnot found");
+            continue;
+        };
+        let field = |name: &str| row[name].as_str().unwrap_or("").to_owned();
+        let (id, name, artists, album) = (field("id"), field("name"), field("artists"), field("albumName"));
+        let duration_ms = row["durationMs"].as_u64().unwrap_or(0) as u32;
+        if root.join(format!("{id}.json")).exists() {
+            continue;
+        }
+        let signature = Signature {
+            title: &name,
+            artist: &artists,
+            album: &album,
+            duration_ms,
+            video_id: &id,
+            providers: None,
+        };
+        let mut lyrics = serde_json::Map::new();
+        for provider in [
+            super::Provider::BiniLyrics,
+            super::Provider::PaxSenix,
+            super::Provider::LrcRed,
+            super::Provider::BetterLyrics,
+            super::Provider::LyricsPlus,
+            super::Provider::PetitLyrics,
+            super::Provider::NetEase,
+            super::Provider::Kugou,
+            super::Provider::Unison,
+            super::Provider::Lrclib,
+            super::Provider::QqMusic,
+        ] {
+            let started = Instant::now();
+            let result = query_provider(&session, provider, &signature).await;
+            let ms = started.elapsed().as_millis() as u64;
+            lyrics.insert(
+                provider.id().to_owned(),
+                match result {
+                    Ok(found) => json!({"ms": ms, "synced": found.synced, "plain": found.plain, "word": found.word_synced}),
+                    Err(error) => json!({"ms": ms, "error": error.to_string()}),
+                },
+            );
+        }
+        let mut heard = 0;
+        if let Ok(media) = music.small_media(&id).await {
+            let path = root.join(format!("{id}.s16"));
+            let part = tokio::task::spawn_blocking(move || {
+                crate::hearing::hear_what_can_be(&media, &MediaCancellation::default())
+            })
+            .await
+            .expect("join");
+            if let Ok(samples) = part {
+                heard = samples.len();
+                let bytes: Vec<u8> = samples.into_iter().flat_map(i16::to_le_bytes).collect();
+                std::fs::write(path, bytes).expect("write");
+            }
+        }
+        let words: Vec<&String> = lyrics
+            .iter()
+            .filter(|(_, value)| value["word"] == true && value["synced"].is_string())
+            .map(|(id, _)| id)
+            .collect();
+        println!("{id}\t{name}\t{artists}\t{duration_ms}\theard {} s\t{words:?}", heard / 16_000);
+        let record = json!({"id": id, "title": name, "artist": artists, "album": album, "durationMs": duration_ms,
+                            "heardMs": heard as u64 / 16, "lyrics": lyrics});
+        std::fs::write(root.join(format!("{id}.json")), record.to_string()).expect("write");
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+}

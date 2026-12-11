@@ -36,7 +36,6 @@ Item {
         }
         switch (LyricsTools.job) {
         case LyricsTools.Timing:
-        case LyricsTools.Offset:
             return LyricsTools.progress < 0.15 ? qsTr("Reading the song…") : qsTr("Timing the lyrics…")
         case LyricsTools.Translating:
             return qsTr("Translating…")

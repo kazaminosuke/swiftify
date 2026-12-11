@@ -36,6 +36,23 @@ const PASSED: f64 = 0.94;
 
 /// the whole of a recording, or an error once `cancellation` is cancelled
 pub(crate) fn hear(media: &PlaybackMedia, cancellation: &MediaCancellation) -> Result<Vec<i16>, String> {
+    let (heard, failure) = read(media, cancellation)?;
+    // a read that fails ends the sound as its end would, and words would be
+    // found in whatever came before
+    match failure {
+        Some(failure) => Err(failure),
+        None => Ok(heard),
+    }
+}
+
+/// as much of a recording as could be read
+#[cfg(test)]
+pub(crate) fn hear_what_can_be(media: &PlaybackMedia, cancellation: &MediaCancellation) -> Result<Vec<i16>, String> {
+    read(media, cancellation).map(|(heard, _)| heard)
+}
+
+/// what could be read, and what ended it before its end
+fn read(media: &PlaybackMedia, cancellation: &MediaCancellation) -> Result<(Vec<i16>, Option<String>), String> {
     let opened = media.open(cancellation.clone())?;
     let (decoder, failure) = (opened.decoder, opened.failure);
     let channels = usize::from(decoder.channels().max(1));
@@ -64,13 +81,9 @@ pub(crate) fn hear(media: &PlaybackMedia, cancellation: &MediaCancellation) -> R
     if cancellation.is_cancelled() {
         return Err("cancelled".to_owned());
     }
-    // a read that fails ends the sound as its end would, and words would be
-    // found in whatever came before
-    if let Some(kind) = failure.kind() {
-        return Err(format!("could not read audio input: {kind}"));
-    }
+    let failure = failure.kind().map(|kind| format!("could not read audio input: {kind}"));
     converter.finish(&mut heard);
-    Ok(heard)
+    Ok((heard, failure))
 }
 
 /// one channel at any rate to 16 kHz: a windowed sinc, worked out once for
