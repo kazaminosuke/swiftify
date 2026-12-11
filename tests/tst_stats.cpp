@@ -123,6 +123,43 @@ private slots:
         QVERIFY(again.toCsv().contains("\"A\",\"X\",\"Album al\""));
     }
 
+    void aSongHeardAgainIsReadAsAnotherPlayOfIt()
+    {
+        QTemporaryDir directory;
+        const QString path = directory.filePath(QStringLiteral("history.jsonl"));
+        // a name that looks like the end of a line
+        Song song = makeSong(QStringLiteral("a"), QStringLiteral("},\"t\":5}"), QStringLiteral("x"), QStringLiteral("X"));
+        const QDateTime when = QDateTime(QDate(2026, 3, 4), QTime(21, 15), QTimeZone::UTC);
+        {
+            PlayHistory history(path);
+            QVERIFY(history.record(song, when, 120'000));
+            QVERIFY(history.record(song, when.addSecs(600), 60'000));
+            song.name = QStringLiteral("B");
+            QVERIFY(history.record(song, when.addSecs(300), 90'000));
+        }
+        // lines that are not as they are written here
+        {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::Append));
+            file.write("{ \"t\": 1000, \"ms\": 40000, \"song\": {\"uri\": \"spotify:track:z\", \"name\": \"Z\"} }\n"
+                       "{\"ms\":1,\"song\":{\"uri\":\"spotify:tra},\"t\":5}\n"
+                       "{\"ms\":x,\"song\":{\"uri\":\"spotify:track:y\"},\"t\":5}\n"
+                       "{\"ms\":1,\"song\":{\"uri\":\"spotify:track:y\"},\"t\":0}\n");
+        }
+        PlayHistory again(path);
+        const QList<PlayRecord> &records = again.records();
+        QCOMPARE(records.size(), 4);
+        QCOMPARE(records[0].song.name, QStringLiteral("Z"));
+        QCOMPARE(records[0].listenedMs, 40'000);
+        QCOMPARE(records[1].song.name, QStringLiteral("},\"t\":5}"));
+        QCOMPARE(records[1].listenedMs, 120'000);
+        QCOMPARE(records[2].song.name, QStringLiteral("B"));
+        QCOMPARE(records[2].startedAt, when.addSecs(300));
+        QCOMPARE(records[3].song.name, records[1].song.name);
+        QCOMPARE(records[3].listenedMs, 60'000);
+        QVERIFY(!records[3].song.isSameInstance(records[1].song));
+    }
+
     void trackerCountsOnlyTimeSpentPlaying()
     {
         PlayHistory history(QString {});

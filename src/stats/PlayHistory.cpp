@@ -21,13 +21,17 @@
 #include "app/Paths.h"
 #include "playback/PlaybackController.h"
 
+#include <QByteArrayView>
 #include <QFile>
+#include <QHash>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLoggingCategory>
 #include <QTimeZone>
 
 #include <algorithm>
+#include <optional>
+#include <utility>
 
 Q_LOGGING_CATEGORY(lcStats, "swiftify.stats")
 
@@ -40,6 +44,36 @@ QByteArray csvField(const QString &value)
     QString escaped = value;
     escaped.replace(u'"', QStringLiteral("\"\""));
     return '"' + escaped.toUtf8() + '"';
+}
+
+struct Fields {
+    qint64 at = 0;
+    qint64 listenedMs = 0;
+    /// the song's json, as it stands in the line
+    QByteArray song;
+};
+
+/// a line the way append() writes one, {"ms":…,"song":{…},"t":…}, taken
+/// apart without reading the song; nothing of any other
+std::optional<Fields> split(const QByteArray &line)
+{
+    constexpr QByteArrayView head("{\"ms\":");
+    constexpr QByteArrayView middle(",\"song\":");
+    constexpr QByteArrayView tail(",\"t\":");
+    const QByteArrayView view(line);
+    if (!view.startsWith(head) || !view.endsWith('}')) return std::nullopt;
+    const qsizetype song = view.indexOf(middle);
+    const qsizetype end = view.lastIndexOf(tail);
+    if (song < 0 || end < song + middle.size()) return std::nullopt;
+    Fields fields;
+    bool listened = false;
+    bool started = false;
+    fields.listenedMs = view.sliced(head.size(), song - head.size()).toLongLong(&listened);
+    fields.at = view.sliced(end + tail.size()).chopped(1).toLongLong(&started);
+    const QByteArrayView json = view.sliced(song + middle.size(), end - song - middle.size());
+    if (!listened || !started || !json.startsWith('{') || !json.endsWith('}')) return std::nullopt;
+    fields.song = QByteArray::fromRawData(json.data(), json.size());
+    return fields;
 }
 
 } // namespace
@@ -89,30 +123,48 @@ void PlayHistory::load()
         return;
     }
     int skipped = 0;
+    // a song is written out in full each time it is played, and read once
+    QHash<QByteArray, Song> known;
     while (!file.atEnd()) {
         const QByteArray line = file.readLine().trimmed();
         if (line.isEmpty()) {
             continue;
         }
-        const QJsonObject object = QJsonDocument::fromJson(line).object();
         PlayRecord record;
-        record.startedAt = QDateTime::fromMSecsSinceEpoch(object.value(QStringLiteral("t")).toInteger(), QTimeZone::UTC);
-        record.listenedMs = object.value(QStringLiteral("ms")).toInteger();
-        record.song = Song::fromJson(object.value(QStringLiteral("song")).toObject());
+        qint64 at = 0;
+        if (const auto fields = split(line)) {
+            auto song = known.constFind(fields->song);
+            if (song == known.cend()) {
+                // the key points into the line
+                const QByteArray key(fields->song.constData(), fields->song.size());
+                song = known.insert(key, Song::fromJson(QJsonDocument::fromJson(key).object()));
+            }
+            at = fields->at;
+            record.listenedMs = fields->listenedMs;
+            record.song = song->freshInstance();
+        } else {
+            const QJsonObject object = QJsonDocument::fromJson(line).object();
+            at = object.value(QStringLiteral("t")).toInteger();
+            record.listenedMs = object.value(QStringLiteral("ms")).toInteger();
+            record.song = Song::fromJson(object.value(QStringLiteral("song")).toObject());
+        }
         // a line cut short when the app stopped mid-write is passed over,
         // never thrown away with the file around it
-        if (!record.song.isValid() || object.value(QStringLiteral("t")).toInteger() <= 0) {
+        if (!record.song.isValid() || at <= 0) {
             ++skipped;
             continue;
         }
-        m_records.append(record);
+        record.startedAt = QDateTime::fromMSecsSinceEpoch(at, QTimeZone::UTC);
+        m_records.append(std::move(record));
     }
     if (skipped > 0) {
         qCWarning(lcStats) << "passed over" << skipped << "unreadable lines in" << m_path;
     }
     // appended in order as a rule; a clock set back is the exception
-    std::stable_sort(m_records.begin(), m_records.end(),
-                     [](const PlayRecord &a, const PlayRecord &b) { return a.startedAt < b.startedAt; });
+    const auto earlier = [](const PlayRecord &a, const PlayRecord &b) { return a.startedAt < b.startedAt; };
+    if (!std::is_sorted(m_records.cbegin(), m_records.cend(), earlier)) {
+        std::stable_sort(m_records.begin(), m_records.end(), earlier);
+    }
 }
 
 void PlayHistory::append(const PlayRecord &record)
