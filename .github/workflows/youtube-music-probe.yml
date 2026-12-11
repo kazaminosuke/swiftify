@@ -2,7 +2,7 @@ name: YouTube Music guest audio probe
 
 on:
   push:
-    branches: [integration]
+    branches: [main]
     paths:
       - .github/workflows/youtube-music-probe.yml
       - tools/probe-youtube-music.py
@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   probe:
-    if: github.ref == 'refs/heads/integration'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:

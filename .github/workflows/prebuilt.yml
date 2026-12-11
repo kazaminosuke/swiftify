@@ -6,7 +6,7 @@ name: prebuilt
 
 on:
   push:
-    branches: [integration]
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
     inputs:
@@ -34,7 +34,7 @@ permissions:
 
 jobs:
   windows:
-    if: github.ref != 'refs/heads/integration'
+    if: github.ref != 'refs/heads/main'
     # windows-2025 and windows-latest come with visual studio 2026, which
     # build-windows.ps1 does not take
     runs-on: windows-2022
@@ -218,7 +218,7 @@ jobs:
           if-no-files-found: error
 
   macos:
-    if: github.event_name != 'pull_request' && github.ref != 'refs/heads/integration'
+    if: github.event_name != 'pull_request' && github.ref != 'refs/heads/main'
     # apple silicon with xcode 27. the icon uses icon composer features xcode
     # 26's actool can't open. the image is still a preview
     runs-on: xcode-27

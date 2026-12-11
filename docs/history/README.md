@@ -27,6 +27,11 @@ of the retired YouTube integration and earlier verification limits.
 
 - [クラウドでの保守・上流追従](audits/2026-12-08.md)
 
+## Maintenance, 10–11 December 2026 JST
+
+- [機能拡充・保守（2026-12-10）](audits/2026-12-10.md) and its [handoff](handoff-2026-12-10.md)
+- [UI 改善・AI 統合・音声の修正（2026-12-11）](audits/2026-12-11.md)
+
 ## Lyrics alignment, November 2026 JST
 
 - [Alignment Lab の強制アラインメントのモデル評価](lyrics-alignment-models-2026-11.md) and its [CPU measurements](lyrics-alignment-cpu-2026-11-27.json). The tool is part of Swiftify since 2026-12-11: [AI features](../ai-features.md)
@@ -47,3 +52,5 @@ The 28 November 2026 mapping files retain the references and commit identities
 from a prior co-author trailer migration.
 [Branch mapping](repository/coauthor-20261128-branches.tsv) ·
 [Commit mapping](repository/coauthor-20261128-commits.tsv)
+
+- [main への統合とブランチの整理（2026-12-11）](repository/consolidation-2026-12-11.md)

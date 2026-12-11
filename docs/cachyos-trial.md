@@ -1,11 +1,11 @@
 # CachyOS で Swiftify を試す
 
-フォークの開発と実機検証には `integration`、上流追従には `main` を使います。
+フォークの開発と実機検証には `main` を使います。
 試用対象は x86_64 の CachyOS、Hyprland、Wayland、PipeWire です。
 
 ## ダウンロードと起動
 
-GitHub の Actions で `integration` に絞り込み、試したいコミットの
+GitHub の Actions で `main` に絞り込み、試したいコミットの
 `prebuilt` が成功したことを確認します。Artifacts から `linux-disabled` を取得して
 ZIP を展開します。アーカイブは Qt を同梱した Spotify 無効構成です。
 `.dependencies.txt` にはビルド元コミット、Cargo の有効な依存グラフ、
@@ -75,7 +75,7 @@ sudo pacman -S --needed base-devel git cmake ninja pkgconf qcoro \
 
 ```bash
 rustup show active-toolchain
-git switch integration
+git switch main
 cmake -S . -B build-cachyos -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DENABLE_SPOTIFY=OFF -DBUILD_TESTING=OFF \
   -DCMAKE_INSTALL_PREFIX="$HOME/.local/opt/swiftify-cachyos"

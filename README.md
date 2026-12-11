@@ -11,13 +11,13 @@ This fork is developing fully native YouTube Music playback alongside a local mu
 
 ## Development status
 
-`integration` is the development and trial branch. It plays YouTube Music
+`main` is the development and trial branch. It plays YouTube Music
 natively through the Rust audio engine in the main window (home, search,
 albums, artists, playlists, library, history, radio, lyrics) next to the local
 library; Spotify is optional and off in the CachyOS release. See the
 [feature audit](docs/feature-audit.md) and [roadmap](docs/development-roadmap.md)
-for what is verified, and [AGENTS.md](AGENTS.md) for the requirements. `main`
-tracks [upstream Swiftify](https://github.com/swiftify-org/swiftify).
+for what is verified, and [AGENTS.md](AGENTS.md) for the requirements. It is a
+fork of [Swiftify](https://github.com/swiftify-org/swiftify).
 
 The desktop application includes a local library and playlists, metadata
 editing, visualizers, EQ, ReplayGain, independent tempo and pitch, and
@@ -66,7 +66,7 @@ uses the system font fallback for Japanese glyphs.
 
 ## Build from source
 
-Use an `integration` checkout. The build needs CMake 3.24+, Ninja, a C++20
+The build needs CMake 3.24+, Ninja, a C++20
 compiler, stable Rust, Qt 6.12.1+ (Base, Declarative and Shader Tools), and QCoro
 Core and Network for Qt 6. Qt Test and QuickTest are required when testing.
 On Linux, install the ALSA, PulseAudio, and libsecret development libraries

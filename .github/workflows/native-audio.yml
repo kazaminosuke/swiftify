@@ -2,7 +2,7 @@ name: Native audio engine
 
 on:
   push:
-    branches: [integration]
+    branches: [main]
   workflow_dispatch:
   pull_request:
     paths:

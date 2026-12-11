@@ -4,7 +4,7 @@ Swiftify uses C++ and Qt Quick for its Material 3 Expressive desktop UI, with
 Rust for playback. See [AGENTS.md](AGENTS.md) for the product, technical and
 verification requirements.
 
-Use an up-to-date `integration` checkout for development. `main` tracks upstream.
+Use an up-to-date `main` checkout for development.
 Check existing issues for related work. Report substantial design or dependency
 changes before implementation.
 
