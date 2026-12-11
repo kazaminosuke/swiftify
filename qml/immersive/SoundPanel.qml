@@ -397,7 +397,7 @@ Item {
             StyledText {
                 objectName: "songTempo"
                 width: parent.width
-                visible: Settings.songAnalysis && Analysis.bpm > 0
+                visible: Analysis.bpm > 0
                 text: root.tempoModified
                     ? qsTr("This song: %1 BPM, %2 at this speed").arg(Math.round(Analysis.bpm)).arg(Math.round(Analysis.bpm * Sound.tempo))
                     : qsTr("This song: %1 BPM").arg(Math.round(Analysis.bpm))

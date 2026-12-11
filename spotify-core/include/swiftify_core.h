@@ -123,11 +123,11 @@ void swiftify_core_play_file(const SwiftifyCore *core, uint64_t request_id, cons
 /* shortens silences over two seconds to half a second at either side, in
  * files and YouTube Music songs. null on success, else an error to free. */
 char *swiftify_core_set_skip_silence(const SwiftifyCore *core, bool enabled);
-/* whether songs are analysed for their waveform and tempo, from the next song */
-char *swiftify_core_set_analysis(const SwiftifyCore *core, bool enabled);
+/* whether songs are analysed for their waveform, and for their tempo */
+char *swiftify_core_set_analysis(const SwiftifyCore *core, bool waveform, bool tempo);
 /* the song playing's waveform and tempo as JSON: generation, bucketMs, peaks
- * (base64, a byte per bar: 0 not heard yet, else 1-255), bpm (or null) and
- * complete. a string to free, or null without a core */
+ * (base64, a byte per bar: 0 not heard yet, else 1-255), bpm (or null),
+ * complete and tempoComplete. a string to free, or null without a core */
 char *swiftify_core_analysis(const SwiftifyCore *core);
 /* balance -1..1, mono, swapped sides, crossfeed 0 off, 1 default, 2 Chu Moy,
  * 3 Jan Meier (libbs2b levels). null on success, else an error to free. */

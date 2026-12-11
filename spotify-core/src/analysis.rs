@@ -70,7 +70,8 @@ struct TrackAnalysis {
 #[derive(Clone, Default)]
 pub(crate) struct SharedAnalysis {
     state: Arc<Mutex<TrackAnalysis>>,
-    enabled: Arc<AtomicBool>,
+    waveform: Arc<AtomicBool>,
+    tempo: Arc<AtomicBool>,
 }
 
 /// the song's waveform and tempo as they stand
@@ -80,15 +81,25 @@ pub(crate) struct AnalysisSnapshot {
     pub(crate) bpm: Option<f64>,
     /// every bar is known
     pub(crate) complete: bool,
+    /// and the whole of the song went into its tempo
+    pub(crate) tempo_complete: bool,
 }
 
 impl SharedAnalysis {
-    pub(crate) fn set_enabled(&self, enabled: bool) {
-        self.enabled.store(enabled, Ordering::Relaxed);
+    /// what songs are looked through for; true if that is now more than before
+    pub(crate) fn set_wanted(&self, waveform: bool, tempo: bool) -> bool {
+        let had_waveform = self.waveform.swap(waveform, Ordering::Relaxed);
+        let had_tempo = self.tempo.swap(tempo, Ordering::Relaxed);
+        (waveform && !had_waveform) || (tempo && !had_tempo)
     }
 
+    /// either the waveform or the tempo is wanted
     pub(crate) fn is_enabled(&self) -> bool {
-        self.enabled.load(Ordering::Relaxed)
+        self.waveform.load(Ordering::Relaxed) || self.wants_tempo()
+    }
+
+    fn wants_tempo(&self) -> bool {
+        self.tempo.load(Ordering::Relaxed)
     }
 
     /// a new song begins: what is known of the last one goes. Its number
@@ -121,12 +132,15 @@ impl SharedAnalysis {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let complete = state.complete;
+        let missing = state.flux.iter().filter(|flux| flux.is_nan()).count();
+        let tempo_complete = self.wants_tempo() && complete && missing * 50 <= state.flux.len();
         let bpm = match state.settled_bpm {
+            _ if !self.wants_tempo() => None,
             Some(bpm) => bpm,
             None => {
                 let bpm = estimate_bpm(&state.flux);
                 // once the whole song is known, it is worked out only once
-                if complete {
+                if tempo_complete {
                     state.settled_bpm = Some(bpm);
                 }
                 bpm
@@ -137,6 +151,7 @@ impl SharedAnalysis {
             peaks: state.peaks.clone(),
             bpm,
             complete,
+            tempo_complete,
         }
     }
 
@@ -290,7 +305,8 @@ impl AnalysisTap {
             self.ring_at = (self.ring_at + 1) % self.ring.len();
             let hop = (self.frame as f64 / self.hop_frames) as usize;
             if self.hop != Some(hop) {
-                if self.hop.is_some_and(|last| last + 1 == hop) {
+                // the tempo takes most of the work, so none is done unasked
+                if self.hop.is_some_and(|last| last + 1 == hop) && self.shared.wants_tempo() {
                     self.close_hop(hop);
                 } else {
                     // a fresh start, after a seek: no frame before to compare with
@@ -324,6 +340,7 @@ impl AnalysisTap {
             if state.generation == self.generation {
                 let heard = self.bucket.map_or(0, |bucket| bucket + 1);
                 state.peaks.truncate(heard.max(1));
+                state.flux.truncate(self.hop.map_or(0, |hop| hop + 1));
                 state.complete = state.peaks.iter().all(|&peak| peak > 0);
             }
         }
@@ -473,6 +490,7 @@ mod tests {
 
     fn analyse(samples: &[f32], seconds: f64) -> AnalysisSnapshot {
         let shared = SharedAnalysis::default();
+        shared.set_wanted(true, true);
         let generation = shared.begin((seconds * 1000.0) as u64);
         let mut tap = shared.tap(generation, RATE, Duration::ZERO);
         for block in samples.chunks(8_192) {
@@ -518,6 +536,37 @@ mod tests {
             .collect();
         assert_eq!(analyse(&hum, 30.0).bpm, None);
         assert_eq!(analyse(&beats(120.0, 10.0), 10.0).bpm, None);
+    }
+
+    #[test]
+    fn the_tempo_is_worked_out_only_when_wanted() {
+        let shared = SharedAnalysis::default();
+        assert!(!shared.is_enabled());
+        assert!(shared.set_wanted(true, false));
+        assert!(shared.is_enabled());
+        let generation = shared.begin(40_000);
+        let mut tap = shared.tap(generation, RATE, Duration::ZERO);
+        let samples = beats(128.0, 40.0);
+        let (start, rest) = samples.split_at(samples.len() / 2);
+        assert!(tap.push(start));
+        assert!(shared.state.lock().unwrap().flux.iter().all(|flux| flux.is_nan()));
+        let snapshot = shared.snapshot();
+        assert!(snapshot.bpm.is_none() && !snapshot.tempo_complete);
+        // turned on half way, it goes by what comes after
+        assert!(shared.set_wanted(true, true));
+        assert!(!shared.set_wanted(true, true));
+        assert!(tap.push(rest));
+        tap.finish(true);
+        let snapshot = shared.snapshot();
+        assert!(snapshot.complete);
+        assert!((snapshot.bpm.expect("a tempo") - 128.0).abs() < 1.0);
+        assert!(!snapshot.tempo_complete, "only half of the song went into it");
+        // and off again, it is not told, though the waveform may be unwanted too
+        assert!(!shared.set_wanted(false, false));
+        assert!(shared.snapshot().bpm.is_none());
+        // the tempo alone still counts as something to do
+        assert!(shared.set_wanted(false, true));
+        assert!(shared.is_enabled());
     }
 
     #[test]

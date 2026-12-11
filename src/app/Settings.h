@@ -53,7 +53,10 @@ class Settings : public QObject {
     Q_PROPERTY(int streamingQuality READ streamingQuality WRITE setStreamingQuality NOTIFY streamingQualityChanged FINAL)
     Q_PROPERTY(bool normalizeVolume READ normalizeVolume WRITE setNormalizeVolume NOTIFY normalizeVolumeChanged FINAL)
     Q_PROPERTY(bool skipSilence READ skipSilence WRITE setSkipSilence NOTIFY skipSilenceChanged FINAL)
-    Q_PROPERTY(bool songAnalysis READ songAnalysis WRITE setSongAnalysis NOTIFY songAnalysisChanged FINAL)
+    /// the song's waveform over the progress line
+    Q_PROPERTY(bool waveform READ waveform WRITE setWaveform NOTIFY waveformChanged FINAL)
+    /// working out the song's tempo
+    Q_PROPERTY(bool tempoAnalysis READ tempoAnalysis WRITE setTempoAnalysis NOTIFY tempoAnalysisChanged FINAL)
     Q_PROPERTY(bool artistInfo READ artistInfo WRITE setArtistInfo NOTIFY artistInfoChanged FINAL)
     Q_PROPERTY(bool artistInfoAsked READ artistInfoAsked WRITE setArtistInfoAsked NOTIFY artistInfoAskedChanged FINAL)
     Q_PROPERTY(bool externalLyricsEnabled READ externalLyricsEnabled WRITE setExternalLyricsEnabled NOTIFY externalLyricsEnabledChanged FINAL)
@@ -189,8 +192,10 @@ public:
     void setNormalizeVolume(bool value);
     bool skipSilence() const { return m_skipSilence; }
     void setSkipSilence(bool value);
-    bool songAnalysis() const { return m_songAnalysis; }
-    void setSongAnalysis(bool value);
+    bool waveform() const { return m_waveform; }
+    void setWaveform(bool value);
+    bool tempoAnalysis() const { return m_tempoAnalysis; }
+    void setTempoAnalysis(bool value);
     bool artistInfo() const { return m_artistInfo; }
     void setArtistInfo(bool value);
     bool artistInfoAsked() const { return m_artistInfoAsked; }
@@ -344,7 +349,8 @@ signals:
     void streamingQualityChanged();
     void normalizeVolumeChanged();
     void skipSilenceChanged();
-    void songAnalysisChanged();
+    void waveformChanged();
+    void tempoAnalysisChanged();
     void artistInfoChanged();
     void artistInfoAskedChanged();
     void externalLyricsEnabledChanged();
@@ -414,7 +420,8 @@ private:
     int m_streamingQuality = 160;
     bool m_normalizeVolume = false;
     bool m_skipSilence = false;
-    bool m_songAnalysis = true;
+    bool m_waveform = true;
+    bool m_tempoAnalysis = true;
     bool m_artistInfo = false;
     bool m_artistInfoAsked = false;
     bool m_externalLyricsEnabled = false;

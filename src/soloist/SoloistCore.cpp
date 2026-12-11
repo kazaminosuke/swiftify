@@ -1058,9 +1058,9 @@ void SoloistCore::setSkipSilence(bool enabled)
     m_fallback->setSkipSilence(enabled);
 }
 
-void SoloistCore::setAnalysis(bool enabled)
+void SoloistCore::setAnalysis(bool waveform, bool tempo)
 {
-    m_fallback->setAnalysis(enabled);
+    m_fallback->setAnalysis(waveform, tempo);
 }
 
 QString SoloistCore::analysisJson()

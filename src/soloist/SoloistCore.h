@@ -94,7 +94,7 @@ public:
     void setStreamQuality(int kbps) override;
     void setVolumeNormalization(bool enabled) override;
     void setSkipSilence(bool enabled) override;
-    void setAnalysis(bool enabled) override;
+    void setAnalysis(bool waveform, bool tempo) override;
     QString analysisJson() override;
     void setReplayGain(bool preferAlbum, float preampDb, float untaggedDb) override;
     void setAudioCache(const QString &path, qint64 limitBytes) override;

@@ -162,7 +162,12 @@ void Settings::load()
     }
     m_normalizeVolume = stored<bool>(m_store, "normalizeVolume", m_normalizeVolume);
     m_skipSilence = stored<bool>(m_store, "skipSilence", m_skipSilence);
-    m_songAnalysis = stored<bool>(m_store, "songAnalysis", m_songAnalysis);
+    {
+        // one setting for both before 2026-12-11
+        const bool both = stored<bool>(m_store, "songAnalysis", true);
+        m_waveform = stored<bool>(m_store, "waveform", both);
+        m_tempoAnalysis = stored<bool>(m_store, "tempoAnalysis", both);
+    }
     m_artistInfo = stored<bool>(m_store, "artistInfo", m_artistInfo);
     m_artistInfoAsked = stored<bool>(m_store, "artistInfoAsked", m_artistInfoAsked);
     m_externalLyricsEnabled = stored<bool>(m_store, "externalLyricsEnabled", m_externalLyricsEnabled);
@@ -409,14 +414,24 @@ void Settings::setSkipSilence(bool value)
     emit skipSilenceChanged();
 }
 
-void Settings::setSongAnalysis(bool value)
+void Settings::setWaveform(bool value)
 {
-    if (m_songAnalysis == value) {
+    if (m_waveform == value) {
         return;
     }
-    m_songAnalysis = value;
-    m_store.setValue(QStringLiteral("songAnalysis"), value);
-    emit songAnalysisChanged();
+    m_waveform = value;
+    m_store.setValue(QStringLiteral("waveform"), value);
+    emit waveformChanged();
+}
+
+void Settings::setTempoAnalysis(bool value)
+{
+    if (m_tempoAnalysis == value) {
+        return;
+    }
+    m_tempoAnalysis = value;
+    m_store.setValue(QStringLiteral("tempoAnalysis"), value);
+    emit tempoAnalysisChanged();
 }
 
 void Settings::setArtistInfo(bool value)

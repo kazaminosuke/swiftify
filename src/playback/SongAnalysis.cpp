@@ -68,11 +68,9 @@ SongAnalysis::SongAnalysis(PlaybackController *player, PlaybackCore *core, Setti
     m_timer.setInterval(1000);
     connect(&m_timer, &QTimer::timeout, this, &SongAnalysis::poll);
     connect(m_player, &PlaybackController::currentSongChanged, this, &SongAnalysis::songChanged);
-    connect(m_settings, &Settings::songAnalysisChanged, this, [this] {
-        m_core->setAnalysis(m_settings->songAnalysis());
-        follow();
-    });
-    m_core->setAnalysis(m_settings->songAnalysis());
+    connect(m_settings, &Settings::waveformChanged, this, &SongAnalysis::settingsChanged);
+    connect(m_settings, &Settings::tempoAnalysisChanged, this, &SongAnalysis::settingsChanged);
+    m_core->setAnalysis(m_settings->waveform(), m_settings->tempoAnalysis());
     songChanged();
     s_instance = this;
 }
@@ -86,6 +84,26 @@ SongAnalysis *SongAnalysis::create(QQmlEngine *, QJSEngine *)
 {
     QJSEngine::setObjectOwnership(s_instance, QJSEngine::CppOwnership);
     return s_instance;
+}
+
+QByteArray SongAnalysis::peaks() const
+{
+    return m_settings->waveform() ? m_peaks : QByteArray();
+}
+
+double SongAnalysis::bpm() const
+{
+    return m_settings->tempoAnalysis() ? m_bpm : 0;
+}
+
+bool SongAnalysis::isWanted() const
+{
+    return m_settings->waveform() || m_settings->tempoAnalysis();
+}
+
+bool SongAnalysis::isDone() const
+{
+    return m_complete && (m_tempoKnown || !m_settings->tempoAnalysis());
 }
 
 QJsonObject SongAnalysis::read() const
@@ -109,32 +127,38 @@ void SongAnalysis::songChanged()
     // started after it is chosen
     const QJsonObject before = read();
     m_staleGeneration = before.isEmpty() ? -1 : qint64(before.value(QStringLiteral("generation")).toDouble());
-    show({}, 50, 0, false);
-    if (m_hasSong && m_settings->songAnalysis()) loadCache();
+    show({}, 50, 0, false, false);
+    if (m_hasSong && isWanted()) loadCache();
     follow();
+}
+
+void SongAnalysis::settingsChanged()
+{
+    m_core->setAnalysis(m_settings->waveform(), m_settings->tempoAnalysis());
+    if (m_hasSong && isWanted() && !m_complete) loadCache();
+    follow();
+    emit changed();
 }
 
 void SongAnalysis::follow()
 {
-    const bool wanted = m_hasSong && m_settings->songAnalysis() && !m_complete;
+    const bool wanted = m_hasSong && isWanted() && !isDone();
     if (wanted && !m_timer.isActive()) {
         m_timer.start();
     } else if (!wanted) {
         m_timer.stop();
     }
-    if (!m_settings->songAnalysis() && isAvailable()) show({}, 50, 0, false);
 }
 
 void SongAnalysis::poll()
 {
-    if (!m_hasSong || !m_settings->songAnalysis() || m_complete) {
-        follow();
-        return;
+    const bool wasComplete = m_complete;
+    const bool knewTempo = m_tempoKnown;
+    if (m_hasSong && isWanted() && !isDone() && accept(read())
+        && ((m_complete && !wasComplete) || (m_tempoKnown && !knewTempo))) {
+        saveCache();
     }
-    if (accept(read()) && m_complete) {
-        if (m_song.isYoutubeMusic()) saveCache();
-        follow();
-    }
+    follow();
 }
 
 bool SongAnalysis::accept(const QJsonObject &snapshot)
@@ -144,19 +168,31 @@ bool SongAnalysis::accept(const QJsonObject &snapshot)
     if (generation <= m_staleGeneration) return false;
     const int bucketMs = snapshot.value(QStringLiteral("bucketMs")).toInt();
     if (bucketMs < 10 || bucketMs > 1000) return false;
-    const QByteArray peaks = QByteArray::fromBase64(snapshot.value(QStringLiteral("peaks")).toString().toLatin1());
+    QByteArray peaks = QByteArray::fromBase64(snapshot.value(QStringLiteral("peaks")).toString().toLatin1());
     if (peaks.size() > kMostPeaks) return false;
     // a song skipped past before it was heard is not this one
     if (!fitsSong(peaks.size(), bucketMs, m_song.durationMs)) return false;
-    const bool heard = std::any_of(peaks.cbegin(), peaks.cend(), [](char peak) { return peak != 0; });
-    const double bpm = snapshot.value(QStringLiteral("bpm")).toDouble();
-    show(heard ? peaks : QByteArray(), bucketMs, std::isfinite(bpm) && bpm > 0 && bpm < 400 ? bpm : 0,
-         heard && snapshot.value(QStringLiteral("complete")).toBool());
+    if (std::all_of(peaks.cbegin(), peaks.cend(), [](char peak) { return peak == 0; })) peaks.clear();
+    bool complete = !peaks.isEmpty() && snapshot.value(QStringLiteral("complete")).toBool();
+    bool tempoKnown = complete && snapshot.value(QStringLiteral("tempoComplete")).toBool();
+    double bpm = snapshot.value(QStringLiteral("bpm")).toDouble();
+    if (!std::isfinite(bpm) || bpm <= 0 || bpm >= 400) bpm = 0;
+    // what was kept from an earlier play stands until as much is known again
+    if (m_tempoKnown) {
+        bpm = m_bpm;
+        tempoKnown = true;
+    }
+    if (m_complete) {
+        peaks = m_peaks;
+        complete = true;
+    }
+    show(peaks, m_complete ? m_bucketMs : bucketMs, bpm, complete, tempoKnown);
     return true;
 }
 
-void SongAnalysis::show(QByteArray peaks, int bucketMs, double bpm, bool complete)
+void SongAnalysis::show(QByteArray peaks, int bucketMs, double bpm, bool complete, bool tempoKnown)
 {
+    m_tempoKnown = tempoKnown;
     if (peaks == m_peaks && bucketMs == m_bucketMs && bpm == m_bpm && complete == m_complete) return;
     m_peaks = std::move(peaks);
     m_bucketMs = bucketMs;
@@ -185,12 +221,14 @@ bool SongAnalysis::loadCache()
     float bpm = 0;
     std::memcpy(&bpm, &bits, sizeof bpm);
     const QByteArray peaks = data.mid(kHeaderBytes);
-    if (bucketMs < 10 || bucketMs > 1000 || !std::isfinite(bpm) || bpm < 0 || bpm >= 400
+    // less than none where the tempo was not asked for
+    const bool tempoKnown = bpm >= 0;
+    if (bucketMs < 10 || bucketMs > 1000 || !std::isfinite(bpm) || bpm >= 400
         || !fitsSong(peaks.size(), bucketMs, m_song.durationMs)
         || std::any_of(peaks.cbegin(), peaks.cend(), [](char peak) { return peak == 0; })) {
         return false;
     }
-    show(peaks, bucketMs, bpm, true);
+    show(peaks, bucketMs, std::max(bpm, 0.0f), true, tempoKnown);
     return true;
 }
 
@@ -201,7 +239,7 @@ void SongAnalysis::saveCache()
     QByteArray data(kHeaderBytes, Qt::Uninitialized);
     std::memcpy(data.data(), kMagic, 4);
     qToLittleEndian<quint16>(quint16(m_bucketMs), data.data() + 4);
-    const float bpm = float(m_bpm);
+    const float bpm = m_tempoKnown ? float(m_bpm) : -1.0f;
     quint32 bits = 0;
     std::memcpy(&bits, &bpm, sizeof bits);
     qToLittleEndian<quint32>(bits, data.data() + 6);

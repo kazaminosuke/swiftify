@@ -140,11 +140,19 @@ SettingsPage {
             onToggledTo: (checked) => Settings.roundArtwork = checked
         }
         ConfigSwitch {
-            objectName: "songAnalysisSwitch"
-            text: qsTr("Waveform and tempo")
-            note: qsTr("The immersive player shows the song's waveform above the progress line, and the sound panel its tempo. Files are read through as they start; YouTube Music songs fill in as they play and are kept once heard to the end.")
-            checked: Settings.songAnalysis
-            onToggledTo: (checked) => Settings.songAnalysis = checked
+            objectName: "waveformSwitch"
+            text: qsTr("Waveform over the progress line")
+            note: qsTr("In the immersive player. Files show theirs at once; YouTube Music songs fill in as they play, and show whole once heard to the end.")
+            checked: Settings.waveform
+            onToggledTo: (checked) => Settings.waveform = checked
+        }
+        ConfigSwitch {
+            objectName: "tempoSwitch"
+            text: qsTr("Work out the tempo (BPM)")
+            note: qsTr("Shown in the sound panel.")
+            keywords: qsTr("beats per minute")
+            checked: Settings.tempoAnalysis
+            onToggledTo: (checked) => Settings.tempoAnalysis = checked
         }
     }
 }

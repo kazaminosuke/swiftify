@@ -126,9 +126,9 @@ public:
     /// silences over two seconds in files and YouTube Music songs are cut to
     /// half a second at either side; the position skips what is left out
     virtual void setSkipSilence(bool) {}
-    /// whether files and YouTube Music songs are analysed for their waveform
-    /// and tempo, from the next song on
-    virtual void setAnalysis(bool) {}
+    /// whether files and YouTube Music songs are analysed for their waveform,
+    /// and for their tempo
+    virtual void setAnalysis(bool /*waveform*/, bool /*tempo*/) {}
     /// the song playing's waveform and tempo as JSON (see swiftify_core.h);
     /// empty where nothing analyses songs
     virtual QString analysisJson() { return {}; }

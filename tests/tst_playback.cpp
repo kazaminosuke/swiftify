@@ -2786,12 +2786,13 @@ private slots:
                 {QStringLiteral("peaks"), QString::fromLatin1(peaks.toBase64())},
                 {QStringLiteral("bpm"), bpm > 0 ? QJsonValue(bpm) : QJsonValue()},
                 {QStringLiteral("complete"), complete},
+                {QStringLiteral("tempoComplete"), complete && bpm > 0},
             }).toJson(QJsonDocument::Compact));
         };
         // the song before, still in the core
         reply(5, QByteArray(40, char(200)), 90, true);
         SongAnalysis analysis(&rig.player, &rig.core, &rig.settings, rig.directory.filePath(QStringLiteral("waveforms")));
-        QVERIFY(rig.core.analysis);
+        QVERIFY(rig.core.analysesWaveform && rig.core.analysesTempo);
         Song song = youtubeSong(1);
         song.durationMs = 10'000;
         rig.player.play(song, {song});
@@ -2827,9 +2828,48 @@ private slots:
         QCOMPARE(analysis.peaks(), peaks);
         QVERIFY(std::abs(analysis.bpm() - 128.4) < 0.01);
 
-        // turned off, nothing is shown and the core stops analysing
-        rig.settings.setSongAnalysis(false);
-        QVERIFY(!rig.core.analysis);
+        // either goes without the other
+        QSignalSpy changed(&analysis, &SongAnalysis::changed);
+        rig.settings.setWaveform(false);
+        QCOMPARE(changed.count(), 1);
+        QVERIFY(!rig.core.analysesWaveform && rig.core.analysesTempo);
+        QVERIFY(!analysis.isAvailable());
+        QVERIFY(analysis.bpm() > 0);
+        rig.settings.setWaveform(true);
+        rig.settings.setTempoAnalysis(false);
+        QVERIFY(rig.core.analysesWaveform && !rig.core.analysesTempo);
+        QCOMPARE(analysis.peaks(), peaks);
+        QCOMPARE(analysis.bpm(), 0.0);
+
+        // a song heard whole without its tempo is kept all the same, and
+        // once the tempo is asked for, it is found the next time
+        rig.player.play(other, {other});
+        const QByteArray others(100, char(50));
+        reply(8, others, 0, true);
+        analysis.poll();
+        QVERIFY(analysis.isComplete());
+        rig.settings.setTempoAnalysis(true);
+        rig.player.play(song, {song});
+        rig.player.play(other, {other});
+        QVERIFY(analysis.isComplete());
+        QCOMPARE(analysis.bpm(), 0.0);
+        // the waveform kept stays whole while the song plays anew
+        QByteArray start(100, 0);
+        start[0] = char(50);
+        reply(9, start, 0, false);
+        analysis.poll();
+        QCOMPARE(analysis.peaks(), others);
+        reply(9, others, 99, true);
+        analysis.poll();
+        QCOMPARE(analysis.bpm(), 99.0);
+        rig.player.play(song, {song});
+        rig.player.play(other, {other});
+        QCOMPARE(analysis.bpm(), 99.0);
+
+        // with both off, nothing is shown and nothing is worked out
+        rig.settings.setWaveform(false);
+        rig.settings.setTempoAnalysis(false);
+        QVERIFY(!rig.core.analysesWaveform && !rig.core.analysesTempo);
         QVERIFY(!analysis.isAvailable());
     }
 

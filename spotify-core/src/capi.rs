@@ -962,14 +962,15 @@ fallible_call!(swiftify_core_set_skip_silence(enabled: bool) => |core| {
     core.set_skip_silence(enabled);
     Ok::<(), String>(())
 });
-fallible_call!(swiftify_core_set_analysis(enabled: bool) => |core| {
-    core.set_analysis(enabled);
+fallible_call!(swiftify_core_set_analysis(waveform: bool, tempo: bool) => |core| {
+    core.set_analysis(waveform, tempo);
     Ok::<(), String>(())
 });
 
 /// the waveform and tempo of the song playing, as JSON: `generation` (which
 /// song), `bucketMs`, `peaks` (base64, a byte a bar: 0 not heard yet, else
-/// 1–255 from -48 dBFS to full scale), `bpm` (or null) and `complete`.
+/// 1–255 from -48 dBFS to full scale), `bpm` (or null), `complete` (every bar
+/// is known) and `tempoComplete` (the whole song went into `bpm`).
 /// returns a string to free, or null without a core.
 ///
 /// # Safety
@@ -989,6 +990,7 @@ pub unsafe extern "C" fn swiftify_core_analysis(core: *const SwiftifyCore) -> *m
             "peaks": STANDARD.encode(&snapshot.peaks),
             "bpm": snapshot.bpm,
             "complete": snapshot.complete,
+            "tempoComplete": snapshot.tempo_complete,
         })
         .to_string(),
     )

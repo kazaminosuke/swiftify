@@ -19,6 +19,7 @@
 #include "app/Settings.h"
 #include "app/Translations.h"
 
+#include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -40,6 +41,26 @@ private slots:
         }
         Settings reopened(path);
         QVERIFY(reopened.externalLyricsEnabled());
+    }
+
+    void theWaveformAndTheTempoAreSetApart()
+    {
+        QTemporaryDir directory;
+        const QString path = directory.filePath(QStringLiteral("swiftify.conf"));
+        {
+            // turned off when one setting was for both
+            QSettings before(path, QSettings::IniFormat);
+            before.setValue(QStringLiteral("songAnalysis"), false);
+        }
+        {
+            Settings settings(path);
+            QVERIFY(!settings.waveform());
+            QVERIFY(!settings.tempoAnalysis());
+            settings.setTempoAnalysis(true);
+        }
+        Settings reopened(path);
+        QVERIFY(!reopened.waveform());
+        QVERIFY(reopened.tempoAnalysis());
     }
 
     void lyricsHighlightingPreferencePersists()

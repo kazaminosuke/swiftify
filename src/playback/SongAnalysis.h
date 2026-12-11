@@ -56,10 +56,10 @@ public:
     ~SongAnalysis() override;
     static SongAnalysis *create(QQmlEngine *, QJSEngine *);
 
-    QByteArray peaks() const { return m_peaks; }
+    QByteArray peaks() const;
     int bucketMs() const { return m_bucketMs; }
-    double bpm() const { return m_bpm; }
-    bool isAvailable() const { return !m_peaks.isEmpty(); }
+    double bpm() const;
+    bool isAvailable() const { return !peaks().isEmpty(); }
     bool isComplete() const { return m_complete; }
 
     /// reads what the core knows now; the timer does this every second
@@ -71,9 +71,13 @@ signals:
 private:
     QJsonObject read() const;
     void songChanged();
+    void settingsChanged();
+    bool isWanted() const;
+    /// nothing more is to be learnt of this song
+    bool isDone() const;
     void follow();
     bool accept(const QJsonObject &snapshot);
-    void show(QByteArray peaks, int bucketMs, double bpm, bool complete);
+    void show(QByteArray peaks, int bucketMs, double bpm, bool complete, bool tempoKnown);
     QString cachePath() const;
     bool loadCache();
     void saveCache();
@@ -87,10 +91,13 @@ private:
     bool m_hasSong = false;
     /// snapshots of this generation and before are of songs gone by
     qint64 m_staleGeneration = -1;
+    /// as known, whether it is wanted now or not
     QByteArray m_peaks;
     int m_bucketMs = 50;
     double m_bpm = 0;
     bool m_complete = false;
+    /// `m_bpm` is of the whole song, 0 if it has none to speak of
+    bool m_tempoKnown = false;
     int m_saves = 0;
 };
 

@@ -340,7 +340,7 @@ Item {
                 Item {
                     id: waveform
                     objectName: "immersiveWaveform"
-                    readonly property bool shown: Settings.songAnalysis && Analysis.available && Player.hasSong
+                    readonly property bool shown: Analysis.available && Player.hasSong
                                                   && seek.durationMs > 0
                     x: seek.x
                     width: seek.width

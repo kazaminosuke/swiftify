@@ -1167,10 +1167,19 @@ impl SpotifyCore {
         Ok(())
     }
 
-    /// whether songs are analysed for their waveform and tempo, from the
-    /// next song on
-    pub fn set_analysis(&self, enabled: bool) {
-        self.analysis.set_enabled(enabled);
+    /// whether songs are analysed for their waveform, and for their tempo.
+    /// A file playing is read through at once for what it was not read for;
+    /// a stream is followed from the next song or seek on
+    pub fn set_analysis(&self, waveform: bool, tempo: bool) {
+        if !self.analysis.set_wanted(waveform, tempo) {
+            return;
+        }
+        let playing = self.lock_state().ok().and_then(|state| {
+            state.local_playback.as_ref().map(|playback| (playback.analysis_generation, playback.media.clone()))
+        });
+        if let Some((generation, PlaybackMedia::File(path))) = playing {
+            self.analysis.analyse_file(generation, path);
+        }
     }
 
     /// the waveform and tempo of the song playing, as far as known

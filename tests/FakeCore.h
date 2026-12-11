@@ -176,9 +176,10 @@ public:
     void setVolumeNormalization(bool) override {}
     void setSkipSilence(bool enabled) override { skipSilence = enabled; }
     bool skipSilence = false;
-    void setAnalysis(bool enabled) override { analysis = enabled; }
+    void setAnalysis(bool waveform, bool tempo) override { analysesWaveform = waveform; analysesTempo = tempo; }
     QString analysisJson() override { return analysisReply; }
-    bool analysis = false;
+    bool analysesWaveform = false;
+    bool analysesTempo = false;
     QString analysisReply;
     void setReplayGain(bool preferAlbum, float preampDb, float untaggedDb) override
     {

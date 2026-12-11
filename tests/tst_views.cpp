@@ -557,8 +557,30 @@ private slots:
         QVERIFY(waveform->mapToScene(QPointF(0, waveform->height())).y() <= seek->mapToScene(QPointF()).y() + 1);
         if (qEnvironmentVariableIsSet("SWIFTIFY_DUMP_FRAME")) rig.render().save(qEnvironmentVariable("SWIFTIFY_DUMP_FRAME"));
         // turned off, it goes
-        rig.settings.setSongAnalysis(false);
+        rig.settings.setWaveform(false);
         QTRY_VERIFY(!waveform->isVisible());
+    }
+
+    void theWaveformAndTheTempoHaveSwitchesOfTheirOwn()
+    {
+        Rig rig;
+        const auto pages = rig.show(QStringLiteral("SettingsPages"));
+        QVERIFY(pages);
+        pages->setProperty("page", QStringLiteral("player"));
+        auto *waveform = pages->findChild<QQuickItem *>(QStringLiteral("waveformSwitch"));
+        auto *tempo = pages->findChild<QQuickItem *>(QStringLiteral("tempoSwitch"));
+        QVERIFY(waveform && tempo);
+        QVERIFY(waveform->property("checked").toBool() && tempo->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(waveform, "toggledTo", Q_ARG(bool, false)));
+        QVERIFY(!rig.settings.waveform());
+        QVERIFY(rig.settings.tempoAnalysis());
+        QVERIFY(!waveform->property("checked").toBool() && tempo->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(tempo, "toggledTo", Q_ARG(bool, false)));
+        QVERIFY(QMetaObject::invokeMethod(waveform, "toggledTo", Q_ARG(bool, true)));
+        QVERIFY(rig.settings.waveform());
+        QVERIFY(!rig.settings.tempoAnalysis());
+        QVERIFY(rig.core.analysesWaveform && !rig.core.analysesTempo);
+        if (qEnvironmentVariableIsSet("SWIFTIFY_DUMP_FRAME")) rig.render().save(qEnvironmentVariable("SWIFTIFY_DUMP_FRAME"));
     }
 
     void immersivePlayerFitsShortWindows_data()

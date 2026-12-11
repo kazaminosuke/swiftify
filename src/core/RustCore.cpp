@@ -117,8 +117,8 @@ void RustCore::open()
     if (m_skipSilence) {
         swiftify_string_free(swiftify_core_set_skip_silence(m_core, true));
     }
-    if (m_analysis) {
-        swiftify_string_free(swiftify_core_set_analysis(m_core, true));
+    if (m_analysesWaveform || m_analysesTempo) {
+        swiftify_string_free(swiftify_core_set_analysis(m_core, m_analysesWaveform, m_analysesTempo));
     }
     swiftify_string_free(swiftify_core_set_replay_gain(m_core, m_replayGainPreferAlbum, m_replayGainPreampDb,
                                                        m_replayGainUntaggedDb));
@@ -391,10 +391,11 @@ void RustCore::setSkipSilence(bool enabled)
     throwIfError(swiftify_core_set_skip_silence(m_core, enabled));
 }
 
-void RustCore::setAnalysis(bool enabled)
+void RustCore::setAnalysis(bool waveform, bool tempo)
 {
-    m_analysis = enabled;
-    throwIfError(swiftify_core_set_analysis(m_core, enabled));
+    m_analysesWaveform = waveform;
+    m_analysesTempo = tempo;
+    throwIfError(swiftify_core_set_analysis(m_core, waveform, tempo));
 }
 
 QString RustCore::analysisJson()
