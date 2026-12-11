@@ -213,6 +213,7 @@ StyledDialog {
 
     OutlinedTextField {
         id: titleField
+        labelRises: true
         width: parent.width
         placeholder: qsTr("Title")
         onAccepted: root.save()
@@ -220,6 +221,7 @@ StyledDialog {
 
     OutlinedTextField {
         id: artistField
+        labelRises: true
         width: parent.width
         placeholder: qsTr("Artist")
         onAccepted: root.save()
@@ -227,6 +229,7 @@ StyledDialog {
 
     OutlinedTextField {
         id: albumField
+        labelRises: true
         width: parent.width
         placeholder: qsTr("Album")
         onAccepted: root.save()
@@ -234,6 +237,7 @@ StyledDialog {
 
     OutlinedTextField {
         id: albumArtistField
+        labelRises: true
         width: parent.width
         placeholder: qsTr("Album Artist")
         onAccepted: root.save()
@@ -245,12 +249,14 @@ StyledDialog {
 
         OutlinedTextField {
             id: genreField
+            labelRises: true
             width: (parent.width - parent.spacing) / 2
             placeholder: qsTr("Genre")
             onAccepted: root.save()
         }
         OutlinedTextField {
             id: dateField
+            labelRises: true
             width: (parent.width - parent.spacing) / 2
             placeholder: qsTr("Year")
             onAccepted: root.save()
@@ -263,15 +269,17 @@ StyledDialog {
 
         OutlinedTextField {
             id: trackField
+            labelRises: true
             width: (parent.width - parent.spacing) / 2
-            placeholder: qsTr("Track")
+            placeholder: qsTr("Track Number")
             inputItem.inputMethodHints: Qt.ImhDigitsOnly
             onAccepted: root.save()
         }
         OutlinedTextField {
             id: discField
+            labelRises: true
             width: (parent.width - parent.spacing) / 2
-            placeholder: qsTr("Disc")
+            placeholder: qsTr("Disc Number")
             inputItem.inputMethodHints: Qt.ImhDigitsOnly
             onAccepted: root.save()
         }

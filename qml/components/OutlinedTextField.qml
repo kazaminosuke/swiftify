@@ -20,22 +20,25 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Swiftify
 
-// a material outlined text field, with its label as the placeholder.
+// a material outlined text field, with its label as the placeholder, or, for
+// one of several in a form, rising to the top of the field to make room.
 Rectangle {
     id: root
 
     property alias text: input.text
     property string placeholder
+    property bool labelRises: false
     property int maximumLines: 1
     /// a description field starts this tall, and grows to maximumLines
     property int minimumLines: 1
     property alias inputItem: input
     property bool tabChangesFocus: true
+    readonly property bool labelRisen: labelRises && (input.activeFocus || input.text.length > 0 || input.preeditText.length > 0)
     signal accepted()
     signal textEdited()
 
     implicitWidth: 280
-    implicitHeight: Math.max(48, Math.min(Math.max(input.lineCount, minimumLines), maximumLines) * metrics.lineSpacing + 26)
+    implicitHeight: (labelRises ? 8 : 0) + Math.max(48, Math.min(Math.max(input.lineCount, minimumLines), maximumLines) * metrics.lineSpacing + 26)
     radius: Appearance.rounding.verySmall
     color: "transparent"
     border.width: input.activeFocus ? 2 : 1
@@ -48,11 +51,12 @@ Rectangle {
 
     TextEdit {
         id: input
+        Accessible.name: root.placeholder
         anchors.fill: parent
         anchors.leftMargin: 16
         anchors.rightMargin: 16
-        anchors.topMargin: 13
-        anchors.bottomMargin: 13
+        anchors.topMargin: root.labelRises ? 25 : 13
+        anchors.bottomMargin: root.labelRises ? 9 : 13
         wrapMode: root.maximumLines > 1 ? TextEdit.Wrap : TextEdit.NoWrap
         clip: true
         selectByMouse: true
@@ -111,12 +115,21 @@ Rectangle {
         }
         Keys.onEnterPressed: root.accepted()
 
-        StyledText {
-            objectName: "fieldPlaceholder"
-            Reveal.shown: input.text.length === 0 && input.preeditText.length === 0
-            text: root.placeholder
-            color: Appearance.colors.onSurfaceVariant
-            font.pixelSize: Appearance.fontSize.small
+    }
+
+    StyledText {
+        objectName: "fieldPlaceholder"
+        x: input.x
+        y: root.labelRisen ? 7 : root.labelRises ? input.y - 8 : input.y
+        width: input.width
+        Reveal.shown: root.labelRises || (input.text.length === 0 && input.preeditText.length === 0)
+        text: root.placeholder
+        elide: Text.ElideRight
+        color: root.labelRisen && input.activeFocus ? Appearance.colors.primary : Appearance.colors.onSurfaceVariant
+        font.pixelSize: root.labelRisen ? Appearance.fontSize.smallest : Appearance.fontSize.small
+
+        Behavior on y {
+            NumberAnimation { duration: Appearance.duration(120); easing.type: Easing.OutCubic }
         }
     }
 

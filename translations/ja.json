@@ -124,7 +124,6 @@
   "Delete “": "「",
   "Description": "説明",
   "Disable shuffle": "シャッフルをオフにする",
-  "Disc": "ディスク",
   "Discord Application ID": "Discord アプリケーション ID",
   "Duration": "長さ",
   "Edit": "編集",
@@ -1069,5 +1068,7 @@
   "YouTube Music returned an unsupported audio locator.": "YouTube Music から対応していない形式の音声が返されました。",
   "YouTube Music audio worker failed": "YouTube Music の音声処理に失敗しました",
   "Spotify will not play this track.": "Spotify ではこの曲を再生できません。",
-  "could not open audio input: %1": "音声を開けませんでした：%1"
+  "could not open audio input: %1": "音声を開けませんでした：%1",
+  "Track Number": "トラック番号",
+  "Disc Number": "ディスク番号"
 }

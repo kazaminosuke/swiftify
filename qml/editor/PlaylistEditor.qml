@@ -297,6 +297,7 @@ iconShape: "bun"
 
     OutlinedTextField {
         id: nameField
+        labelRises: true
         width: parent.width
         placeholder: qsTr("Name")
         onAccepted: root.save()
@@ -304,6 +305,7 @@ iconShape: "bun"
 
     OutlinedTextField {
         id: descriptionField
+        labelRises: true
         width: parent.width
         placeholder: qsTr("Description")
         minimumLines: 3
