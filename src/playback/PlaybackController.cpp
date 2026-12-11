@@ -106,6 +106,10 @@ constexpr quint32 kRestartThresholdMs = 3'000;
 /// stream to open while the last song still plays
 constexpr quint32 kCrossfadeStreamLeadMs = 1'500;
 
+/// songs that will not load are passed over until there are this many of them
+/// in a row: a queue that fills itself might have no end of them
+constexpr int kMostSkippedInARow = 20;
+
 /// one album for crossfading: the same release, or for files without one,
 /// the same album name and artists
 bool sameAlbum(const Song &a, const Song &b)
@@ -1270,7 +1274,7 @@ QCoro::Task<> PlaybackController::runStartPlayback(Song song, CancelToken token,
         // the core started the song anyway, because nobody told it the request
         // had been withdrawn.
         silenceWithdrawnPlayback();
-    } else if (unavailable && skipUnavailable(song, steppingBack)) {
+    } else if (unavailable && skipUnavailable(song, steppingBack, crossfadeDurationMs)) {
         // the next song is loading in its place
     } else if (!failure.isNull()) {
         // a load that timed out here is still running in the core, and would
@@ -1295,6 +1299,7 @@ QCoro::Task<> PlaybackController::runStartPlayback(Song song, CancelToken token,
             reportError(QStringLiteral("Playing %1").arg(song.uri), failure);
         }
     } else {
+        m_skippedInARow = 0;
         updateStreamFormat(song);
         setStatus(QStringLiteral("Playing"));
         m_playbackNeedsLoad = false;
@@ -1552,7 +1557,7 @@ bool PlaybackController::stepBack()
     return true;
 }
 
-bool PlaybackController::skipUnavailable(const Song &song, bool steppingBack)
+bool PlaybackController::skipUnavailable(const Song &song, bool steppingBack, quint32 crossfadeDurationMs)
 {
     // every occurrence of it, so the queue never stops on it again
     bool marked = false;
@@ -1567,15 +1572,23 @@ bool PlaybackController::skipUnavailable(const Song &song, bool steppingBack)
     if (marked) {
         queueDidChange();
     }
+    if (++m_skippedInARow >= kMostSkippedInARow) {
+        m_skippedInARow = 0;
+        return false;
+    }
     if (steppingBack && stepBack()) {
         return true;
     }
     const std::optional<Song> next = nextQueueSong(m_repeatMode == RepeatMode::All);
     if (!next) {
+        m_skippedInARow = 0;
+        // a radio that is still being filled goes on from here
+        m_resumeQueueAtTail = true;
         return false;
     }
-    // left out of the history, as it never played
-    startPlayback(*next, false);
+    // left out of the history, as it never played. what it was to fade into
+    // is still playing, and fades into the next instead
+    startPlayback(*next, false, false, crossfadeDurationMs);
     return true;
 }
 

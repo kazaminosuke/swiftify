@@ -584,6 +584,91 @@ private slots:
         QCOMPARE(rig.errors.message(), QString::fromLatin1(SWIFTIFY_CORE_UNAVAILABLE));
     }
 
+    void aQueueOfSongsThatWillNotLoadIsGivenUpOn()
+    {
+        Rig rig;
+        rig.player.cycleRepeatMode();
+        const QList<Song> queue = makeQueue(60);
+        rig.player.play(queue[0], queue);
+        int tried = 0;
+        rig.settle();
+        while (const auto call = rig.core.take(QStringLiteral("playFile"))) {
+            QVERIFY(++tried <= 60);
+            call->fail(QString::fromLatin1(SWIFTIFY_CORE_UNAVAILABLE));
+            rig.settle();
+        }
+        QCOMPARE(tried, 20);
+        QVERIFY(!rig.player.isPlaying());
+        QCOMPARE(rig.errors.message(), QString::fromLatin1(SWIFTIFY_CORE_UNAVAILABLE));
+
+        // a few of them, and it keeps at it
+        rig.player.skipForward();
+        for (int index = 0; index < 15; ++index) {
+            rig.settle();
+            const auto call = rig.core.take(QStringLiteral("playFile"));
+            QVERIFY(call);
+            call->fail(QString::fromLatin1(SWIFTIFY_CORE_UNAVAILABLE));
+        }
+        rig.finishLoading();
+        QVERIFY(rig.player.isPlaying());
+        QVERIFY(rig.player.currentSong().isSameInstance(queue[35]));
+    }
+
+    void aRadioPassesOverWhatCannotBePlayed()
+    {
+        RadioRig rig;
+        const Song seed = youtubeSong(0);
+        rig.library.startRadio(seed);
+        const auto initial = rig.takeRadio();
+        QVERIFY(initial);
+        initial->succeed(radioPage({seed, youtubeSong(1)}, QStringLiteral("next")));
+        Rig::settle();
+        const auto pending = rig.takeRadio(QStringLiteral("next"));
+        QVERIFY(pending);
+        // neither of the two there are can be played, and there are more to come
+        for (int index = 0; index < 2; ++index) {
+            const auto call = rig.core.take(QStringLiteral("playTrack"));
+            QVERIFY(call);
+            QCOMPARE(call->argument, youtubeSong(index).uri);
+            call->fail(QString::fromLatin1(SWIFTIFY_CORE_UNAVAILABLE));
+            Rig::settle();
+        }
+        QVERIFY(!rig.player.isPlaying());
+        pending->succeed(radioPage({youtubeSong(2)}));
+        Rig::settle();
+        const auto call = rig.core.take(QStringLiteral("playTrack"));
+        QVERIFY(call);
+        QCOMPARE(call->argument, youtubeSong(2).uri);
+        call->succeed();
+        Rig::settle();
+        QVERIFY(rig.player.isPlaying());
+    }
+
+    void aRadioOutlivesARequestThatFailed()
+    {
+        RadioRig rig;
+        const Song seed = youtubeSong(0);
+        rig.library.startRadio(seed);
+        const auto initial = rig.takeRadio();
+        QVERIFY(initial);
+        initial->succeed(radioPage({seed, youtubeSong(1), youtubeSong(2)}, QStringLiteral("next")));
+        Rig::settle();
+        const auto pending = rig.takeRadio(QStringLiteral("next"));
+        QVERIFY(pending);
+        pending->fail(QStringLiteral("Could not communicate with YouTube Music."));
+        Rig::settle();
+        // not at once, but with the next song
+        QVERIFY(!rig.takeRadio(QStringLiteral("next")));
+        QVERIFY(rig.errors.message().isEmpty());
+        rig.player.skipForward();
+        Rig::settle();
+        const auto again = rig.takeRadio(QStringLiteral("next"));
+        QVERIFY(again);
+        again->succeed(radioPage({youtubeSong(3)}));
+        Rig::settle();
+        QCOMPARE(rig.player.activeQueue().last().uri, youtubeSong(3).uri);
+    }
+
     void seekingNeverStartsSound()
     {
         Rig rig;

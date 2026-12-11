@@ -421,10 +421,11 @@ private:
     std::optional<Song> nextQueueSong(bool allowWrap) const;
     /// plays the preceding song, false when there is none
     bool stepBack();
-    /// `song` would not load because spotify will not play it here. it is
+    /// `song` would not load because the service will not play it here. it is
     /// marked so, and the queue goes on the way it was going, or forwards
-    /// when nothing is left that way. false when nothing playable is left
-    bool skipUnavailable(const Song &song, bool steppingBack);
+    /// when nothing is left that way. false when nothing playable is left, or
+    /// so many in a row would not load that the rest seems no better
+    bool skipUnavailable(const Song &song, bool steppingBack, quint32 crossfadeDurationMs);
     void queueDidChange();
     void preloadNextTrack();
     void syncMediaSession();
@@ -561,6 +562,8 @@ private:
     int m_loopEndMs = -1;
 
     QCache<QString, YoutubeLyrics> m_lyricsCache;
+    /// songs passed over since the last that played
+    int m_skippedInARow = 0;
     void invalidateLyricsCache(const QString &uri);
     void updateYoutubeHistoryTimer();
     void triggerYoutubeHistoryReport();

@@ -1061,7 +1061,6 @@
   "YouTube Music returned an unexpected response.": "YouTube Music から予期しない応答が返されました。",
   "YouTube Music returned an unsupported audio locator.": "YouTube Music から対応していない形式の音声が返されました。",
   "YouTube Music audio worker failed": "YouTube Music の音声処理に失敗しました",
-  "Spotify will not play this track.": "Spotify ではこの曲を再生できません。",
   "could not open audio input: %1": "音声を開けませんでした：%1",
   "Track Number": "トラック番号",
   "Disc Number": "ディスク番号",
@@ -1083,5 +1082,6 @@
   "Large": "大",
   "Larger": "特大",
   "Text size": "文字の大きさ",
-  "Instrumental": "間奏"
+  "Instrumental": "間奏",
+  "This song cannot be played.": "この曲は再生できません。"
 }

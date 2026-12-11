@@ -24,7 +24,7 @@ use ytmapi_rs::{
     parse::{
         AlbumSong, BasicSearchResultCommunityPlaylist, HistoryItem, ParseFrom,
         ParsedSongAlbum, ParsedSongArtist, PlaylistItem, SearchResultAlbum, SearchResultArtist,
-        SearchResultPlaylist, SearchResultSong, TableListSong, WatchPlaylistTrack,
+        SearchResultPlaylist, SearchResultSong, TableListSong,
     },
     query::{
         AddHistoryItemQuery, EditSongLibraryStatusQuery, GetAlbumQuery,
@@ -469,6 +469,16 @@ fn is_music_video(item: &Value) -> bool {
         | "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC" | "MUSIC_VIDEO_TYPE_SHOULDER"))
 }
 
+/// a live stream, which YouTube Music calls a station when it goes on and on.
+/// It looks like a song among songs, but has no end and nothing to play it by.
+fn is_live(item: &Value) -> bool {
+    ["badges", "subtitleBadges"]
+        .into_iter()
+        .filter_map(|key| item.get(key)?.as_array())
+        .flatten()
+        .any(|badge| badge.get("liveBadge").is_some() || badge.get("liveBadgeRenderer").is_some())
+}
+
 fn playable_media_id(item: &Value) -> Option<&str> {
     item.pointer("/playlistItemData/videoId")
         .and_then(Value::as_str)
@@ -526,6 +536,7 @@ fn parse_mrlir_song(mrlir: &Value) -> Option<Song> {
         return None;
     }
     let mut song = Song::new(video_id, title)?;
+    song.is_playable = !is_live(mrlir);
     song.artwork_url = artwork(mrlir);
     song.artist_items = responsive_artist_links(mrlir);
 
@@ -739,15 +750,15 @@ fn enrich_search_songs(songs: &mut [Song], response: &Value, continuing: bool) {
     }
 }
 
-fn watch_rows(response: &Value, continuing: bool) -> impl Iterator<Item = &Value> {
-    let contents = if continuing {
-        response.pointer("/continuationContents/playlistPanelContinuation/contents")
-    } else {
-        response.pointer("/contents/singleColumnMusicWatchNextResultsRenderer/tabbedRenderer/watchNextTabbedResultsRenderer/tabs/0/tabRenderer/content/musicQueueRenderer/content/playlistPanelRenderer/contents")
-    };
-    contents.and_then(Value::as_array).into_iter().flatten()
-        .filter_map(|row| row.get("playlistPanelVideoRenderer")
-            .or_else(|| row.pointer("/playlistPanelVideoWrapperRenderer/primaryRenderer/playlistPanelVideoRenderer")))
+fn watch_row(row: &Value) -> Option<&Value> {
+    row.get("playlistPanelVideoRenderer")
+        .or_else(|| row.pointer("/playlistPanelVideoWrapperRenderer/primaryRenderer/playlistPanelVideoRenderer"))
+}
+
+fn watch_rows(response: &Value) -> impl Iterator<Item = &Value> {
+    response.pointer("/contents/singleColumnMusicWatchNextResultsRenderer/tabbedRenderer/watchNextTabbedResultsRenderer/tabs/0/tabRenderer/content/musicQueueRenderer/content/playlistPanelRenderer/contents")
+        .and_then(Value::as_array).into_iter().flatten()
+        .filter_map(watch_row)
 }
 
 fn watch_artist_links(panel: &Value) -> Vec<ArtistLink> {
@@ -757,20 +768,6 @@ fn watch_artist_links(panel: &Value) -> Vec<ArtistLink> {
         .map(|runs| extract_artist_links(runs))
         .find(|links| !links.is_empty())
         .unwrap_or_default()
-}
-
-fn enrich_watch_songs(songs: &mut [Song], response: &Value, continuing: bool) {
-    let artist_map = watch_rows(response, continuing)
-        .filter_map(|panel| Some((panel.get("videoId")?.as_str()?, watch_artist_links(panel))))
-        .filter(|(_, links)| !links.is_empty())
-        .collect::<HashMap<_, _>>();
-    for song in songs {
-        if song.artist_items.is_empty()
-            && let Some(links) = artist_map.get(song.id.as_str())
-        {
-            song.artist_items = links.clone();
-        }
-    }
 }
 
 fn parse_linked_watch_song(panel: &Value, id: &str) -> Option<Song> {
@@ -791,7 +788,35 @@ fn parse_linked_watch_song(panel: &Value, id: &str) -> Option<Song> {
     song.duration_ms = panel.get("lengthText").map(runs_text)
         .as_deref().map(duration_millis).unwrap_or_default();
     song.artwork_url = artwork(panel);
+    song.is_playable = !is_live(panel) && panel.get("unplayableText").is_none();
     Some(song)
+}
+
+/// A page of what goes on from a song. Each row is taken for itself: one that
+/// is something else than a song, or lacks what songs have, only leaves out
+/// itself.
+fn radio_page(response: &Value, continuing: bool) -> Option<(Vec<Song>, Option<String>)> {
+    let panel = if continuing {
+        response.pointer("/continuationContents/playlistPanelContinuation")
+    } else {
+        response.pointer("/contents/singleColumnMusicWatchNextResultsRenderer/tabbedRenderer/watchNextTabbedResultsRenderer/tabs/0/tabRenderer/content/musicQueueRenderer/content/playlistPanelRenderer")
+    }?;
+    let songs = panel.get("contents")?.as_array()?;
+    let songs = songs
+        .iter()
+        .filter_map(watch_row)
+        .filter_map(|row| {
+            let id = row.get("videoId").and_then(Value::as_str).or_else(|| playable_media_id(row))?;
+            parse_linked_watch_song(row, id)
+        })
+        .filter(|song| song.is_playable)
+        .collect();
+    let next = ["nextRadioContinuationData", "nextContinuationData"]
+        .into_iter()
+        .find_map(|kind| panel.pointer(&format!("/continuations/0/{kind}/continuation"))?.as_str())
+        .filter(|token| !token.is_empty() && token.len() <= 8192)
+        .map(str::to_owned);
+    Some((songs, next))
 }
 
 fn parse_library_songs_fallback(response: &Value, continuing: bool) -> Result<Value, YoutubeError> {
@@ -882,7 +907,9 @@ fn home_item(value: &Value) -> Option<Value> {
             "name": name, "artists": subtitle, "artworkURL": artwork(item) }),
         );
     }
-    parse_media_song(item).map(|song| json!({ "kind": "song", "song": song }))
+    parse_media_song(item)
+        .filter(|song| song.is_playable)
+        .map(|song| json!({ "kind": "song", "song": song }))
 }
 
 fn parse_media_song(item: &Value) -> Option<Song> {
@@ -909,6 +936,7 @@ fn parse_media_song(item: &Value) -> Option<Song> {
         };
     }
     song.artwork_url = artwork(item);
+    song.is_playable = !is_live(item);
     Some(song)
 }
 
@@ -939,7 +967,9 @@ fn add_mixed_search_videos(raw: &Value, tracks: Vec<Song>) -> Vec<Song> {
         let Some(media) = media_card(row).filter(|media| is_music_video(media)) else {
             continue;
         };
-        let Some(song) = parse_media_song(media).filter(|song| present.insert(song.id.clone())) else {
+        let Some(song) = parse_media_song(media)
+            .filter(|song| song.is_playable && present.insert(song.id.clone()))
+        else {
             continue;
         };
         if row.get("musicCardShelfRenderer").is_some() {
@@ -1216,14 +1246,6 @@ fn rating_acknowledged(_operation: &str, response: &Value) -> bool {
     response
         .get("responseContext")
         .is_some_and(Value::is_object)
-}
-
-fn radio_song(row: WatchPlaylistTrack) -> Option<Song> {
-    let mut song = Song::new(row.video_id.get_raw(), row.title)?;
-    song.artists = row.author;
-    song.duration_ms = duration_millis(&row.duration);
-    song.artwork_url = thumbnail(&row.thumbnails);
-    Some(song)
 }
 
 fn rows(items: impl Iterator<Item = Song>, continuation: Option<String>) -> Value {
@@ -1576,6 +1598,7 @@ impl Session {
             if let Some(source) = source_items.get(index)
                 && let Some(row) = source.get("musicResponsiveListItemRenderer")
                 && playable_media_id(row) == Some(song.id.as_str()) {
+                song.is_playable &= !is_live(row);
                 if song.artist_items.is_empty() {
                     song.artist_items = responsive_artist_links(row);
                 }
@@ -1942,7 +1965,7 @@ impl Session {
                             Err(YoutubeError::Unavailable) if allow_missing => return Ok(rows(std::iter::empty(), None)),
                             Err(error) => return Err(error),
                         };
-                        let song = watch_rows(&raw, false).find_map(|panel| parse_linked_watch_song(panel, id));
+                        let song = watch_rows(&raw).find_map(|panel| parse_linked_watch_song(panel, id));
                         if song.is_none() && !allow_missing {
                             return Err(YoutubeError::Unavailable);
                         }
@@ -1951,9 +1974,7 @@ impl Session {
                     "radio" => {
                         let query = GetWatchPlaylistQuery::new_from_video_id(VideoID::from_raw(id));
                         let raw = self.catalogue_response(&query, continuation).await?;
-                        let (items, next) = parse_page(&query, raw.clone(), continuation.is_some()).map_err(|_| YoutubeError::Response)?;
-                        let mut songs: Vec<_> = items.into_iter().filter_map(radio_song).collect();
-                        enrich_watch_songs(&mut songs, &raw, continuation.is_some());
+                        let (songs, next) = radio_page(&raw, continuation.is_some()).ok_or(YoutubeError::Response)?;
                         Ok(rows(songs.into_iter(), next))
                     }
                     "recordHistory" => self.record_playback_history(id).await,
@@ -2231,6 +2252,71 @@ mod tests {
         println!("Creator: {} videos, {} releases; recording artist: {} songs, {} releases, {} videos",
             videos.len(), albums.len(), artist["items"].as_array().unwrap().len(),
             artist["albums"].as_array().unwrap().len(), artist["videos"].as_array().unwrap().len());
+    }
+
+    #[test]
+    fn a_station_among_songs_only_leaves_out_itself() {
+        let live = |badge: &str| json!([{ badge: { "label": { "runs": [{ "text": "ステーション" }] } } }]);
+        let row = |id: &str, name: &str| json!({ "playlistPanelVideoRenderer": {
+            "videoId": id, "title": { "runs": [{ "text": name }] },
+            "shortBylineText": { "runs": [{ "text": "DECO*27" }] },
+            "lengthText": { "runs": [{ "text": "2:43" }] },
+        }});
+        let mut station = row("h4hy2Gn-FVE", "DECO*27 - MV STATION");
+        station["playlistPanelVideoRenderer"]["badges"] = live("liveBadge");
+        station["playlistPanelVideoRenderer"].as_object_mut().unwrap().remove("lengthText");
+        // a video without a length that isn't live might still be played
+        let mut unmeasured = row("abcdefgh124", "Unmeasured");
+        unmeasured["playlistPanelVideoRenderer"].as_object_mut().unwrap().remove("lengthText");
+        let mut refused = row("abcdefgh125", "Refused");
+        refused["playlistPanelVideoRenderer"]["unplayableText"] = json!({ "simpleText": "…" });
+        let panel = json!({
+            "contents": [station, row("eSW2LVbPThw", "ラビットホール"), refused, unmeasured,
+                         { "automixPreviewVideoRenderer": {} }],
+            "continuations": [{ "nextRadioContinuationData": { "continuation": "next" } }],
+        });
+        for (response, continuing) in [
+            (json!({ "continuationContents": { "playlistPanelContinuation": panel.clone() } }), true),
+            (json!({ "contents": { "singleColumnMusicWatchNextResultsRenderer": { "tabbedRenderer": {
+                "watchNextTabbedResultsRenderer": { "tabs": [{ "tabRenderer": { "content": {
+                    "musicQueueRenderer": { "content": { "playlistPanelRenderer": panel } } } } }] } } } } }), false),
+        ] {
+            let (songs, next) = radio_page(&response, continuing).unwrap();
+            assert!(songs.iter().map(|song| song.name.as_str()).eq(["ラビットホール", "Unmeasured"]));
+            assert_eq!(songs[0].duration_ms, 163_000);
+            assert_eq!(next.as_deref(), Some("next"));
+        }
+        assert!(radio_page(&json!({}), false).is_none());
+
+        // and neither among what is found, nor on the home page
+        let mut found = json!({
+            "badges": live("liveBadgeRenderer"), "playlistItemData": { "videoId": "ovhB2g13uPk" },
+            "flexColumns": [{ "musicResponsiveListItemFlexColumnRenderer": {
+                "text": { "runs": [{ "text": "MGA POPS STATION" }] } } }],
+        });
+        assert!(!parse_mrlir_song(&found).unwrap().is_playable);
+        assert!(home_item(&json!({ "musicResponsiveListItemRenderer": found.clone() })).is_none());
+        found.as_object_mut().unwrap().remove("badges");
+        assert!(parse_mrlir_song(&found).unwrap().is_playable);
+        assert!(home_item(&json!({ "musicResponsiveListItemRenderer": found })).is_some());
+    }
+
+    #[tokio::test]
+    #[ignore = "uses the public YouTube Music next endpoint"]
+    async fn live_radio_from_a_station() {
+        let transport = std::sync::Arc::new(super::super::transport::Transport::new().unwrap());
+        transport.set_locale("ja");
+        let session = Session::new(transport, None);
+        // DECO*27 - MV STATION
+        let mut request = json!({"operation": "radio", "id": "h4hy2Gn-FVE"});
+        for _ in 0..2 {
+            let page = session.catalogue(request.clone()).await.unwrap();
+            let songs = page["items"].as_array().unwrap();
+            assert!(songs.len() > 10);
+            assert!(songs.iter().all(|song| song["id"] != "h4hy2Gn-FVE" && song["durationMs"].as_u64() > Some(0)));
+            println!("{} songs: {} – {}", songs.len(), songs[0]["artists"], songs[0]["name"]);
+            request["continuation"] = page["continuation"].clone();
+        }
     }
 
     #[test]

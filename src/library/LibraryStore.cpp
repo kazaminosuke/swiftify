@@ -2241,6 +2241,7 @@ QCoro::Task<> LibraryStore::runYoutubeRadio(YoutubeRadio radio, quint64 currentS
     const QPointer<LibraryStore> owner(this);
     const QPointer<PlaybackController> player(m_attachedPlayer);
     const bool starting = radio.cursor.isEmpty();
+    bool failed = false;
     try {
         QJsonObject request {
             {QStringLiteral("operation"), QStringLiteral("radio")},
@@ -2278,19 +2279,30 @@ QCoro::Task<> LibraryStore::runYoutubeRadio(YoutubeRadio radio, quint64 currentS
             }
         }
         throwIfCancelled(token);
+        radio.failures = 0;
         if (!tracks.isEmpty() && !radio.cursor.isEmpty()) m_youtubeRadio = std::move(radio);
         else m_youtubeRadio.reset();
     } catch (const Cancelled &) {
         if (owner && !isCancelled(token)) m_youtubeRadio.reset();
     } catch (const SpotifyError &error) {
         if (owner && !isCancelled(token)) {
+            failed = true;
+            // songs are left to play yet, and it is asked again when the next
+            // of them starts
+            const auto upcoming = player ? player->upNext()->songs() : QList<Song>();
+            if (!starting && m_youtubeRadio && ++m_youtubeRadio->failures < 3
+                && std::any_of(upcoming.cbegin(), upcoming.cend(), [](const Song &song) { return song.isPlayable; })) {
+                qCInfo(lcLibrary).noquote() << "more of the radio could not be had:" << error.message();
+                m_radioLoad.finish(token);
+                co_return;
+            }
             m_youtubeRadio.reset();
             reportError(starting ? tr("Starting YouTube Music radio") : tr("Loading YouTube Music"), error.message());
         }
     }
     if (owner && !isCancelled(token)) {
         m_radioLoad.finish(token);
-        refillYoutubeRadio();
+        if (!failed) refillYoutubeRadio();
     }
 }
 

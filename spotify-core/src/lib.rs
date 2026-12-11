@@ -227,9 +227,10 @@ impl PlaybackTimeline {
 /// withdrawn it already, or asks again for the song it still wants.
 pub const SUPERSEDED: &str = "the request was replaced by a newer one";
 
-/// what a play request ends with when spotify will not give this account the
-/// track (SWIFTIFY_CORE_UNAVAILABLE in the c header). the front end skips it
-pub const UNAVAILABLE: &str = "Spotify will not play this track.";
+/// what a play request ends with when the service will not give this account
+/// the track, or it is nothing that can be played
+/// (SWIFTIFY_CORE_UNAVAILABLE in the c header). the front end skips it
+pub const UNAVAILABLE: &str = "This song cannot be played.";
 /// a crossfade shorter than this is played as a plain change of song
 const CROSSFADE_SHORTEST: Duration = Duration::from_millis(200);
 
@@ -711,7 +712,10 @@ impl SpotifyCore {
         let (media, duration, format) = tokio::select! {
             biased;
             _ = self.until_replaced(ticket) => return Err(SUPERSEDED.to_owned()),
-            offer = music.media(id, quality) => offer.map_err(|error| error.to_string())?,
+            offer = music.media(id, quality) => offer.map_err(|error| match error {
+                youtube::YoutubeError::Unavailable => UNAVAILABLE.to_owned(),
+                error => error.to_string(),
+            })?,
         };
         let core = Arc::clone(self);
         // A cancelled coroutine also has to stop the decoder's blocking open.

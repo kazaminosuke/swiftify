@@ -460,6 +460,8 @@ private:
         quint64 queueRevision = 0;
         QSet<QString> seenTracks;
         QSet<QString> usedCursors;
+        /// how often in a row more of it couldn't be had
+        int failures = 0;
     };
 
     struct Destination {

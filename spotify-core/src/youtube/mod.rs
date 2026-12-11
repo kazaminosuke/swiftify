@@ -354,14 +354,14 @@ impl YoutubeMusic {
             .and_then(Value::as_str)
         {
             Some("OK") => {}
-            Some(
-                "LOGIN_REQUIRED"
-                | "AGE_CHECK_REQUIRED"
-                | "CONTENT_CHECK_REQUIRED"
-                | "AGE_VERIFICATION_REQUIRED",
-            ) => return Err(YoutubeError::Denied),
+            // what asks for a login may ask for it of every song. Anything else,
+            // such as a check of age, is about this one.
+            Some("LOGIN_REQUIRED") => return Err(YoutubeError::Denied),
             Some(_) => return Err(YoutubeError::Unavailable),
             None => return Err(YoutubeError::Response),
+        }
+        if result.pointer("/videoDetails/isLive") == Some(&Value::Bool(true)) {
+            return Err(YoutubeError::Unavailable);
         }
 
         let offers = result

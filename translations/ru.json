@@ -1044,7 +1044,6 @@
   "YouTube Music returned an unexpected response.": "YouTube Music вернул неожиданный ответ.",
   "YouTube Music returned an unsupported audio locator.": "YouTube Music вернул неподдерживаемый источник звука.",
   "YouTube Music audio worker failed": "Сбой обработки звука YouTube Music",
-  "Spotify will not play this track.": "Spotify не воспроизводит эту песню.",
   "could not open audio input: %1": "не удалось открыть источник звука: %1",
   "Track Number": "Номер песни",
   "Disc Number": "Номер диска",
@@ -1070,5 +1069,6 @@
   "Large": "Крупный",
   "Larger": "Очень крупный",
   "Text size": "Размер текста",
-  "Instrumental": "Проигрыш"
+  "Instrumental": "Проигрыш",
+  "This song cannot be played.": "Эту песню нельзя воспроизвести."
 }

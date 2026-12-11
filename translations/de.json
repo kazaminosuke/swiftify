@@ -1032,7 +1032,6 @@
   "YouTube Music returned an unexpected response.": "YouTube Music hat unerwartet geantwortet.",
   "YouTube Music returned an unsupported audio locator.": "YouTube Music hat eine nicht unterstützte Audioquelle geliefert.",
   "YouTube Music audio worker failed": "Die Audioverarbeitung für YouTube Music ist fehlgeschlagen",
-  "Spotify will not play this track.": "Spotify spielt diesen Song nicht ab.",
   "could not open audio input: %1": "Audioquelle konnte nicht geöffnet werden: %1",
   "Track Number": "Titelnummer",
   "Disc Number": "CD-Nummer",
@@ -1054,5 +1053,6 @@
   "Large": "Groß",
   "Larger": "Größer",
   "Text size": "Schriftgröße",
-  "Instrumental": "Instrumental"
+  "Instrumental": "Instrumental",
+  "This song cannot be played.": "Dieser Song kann nicht abgespielt werden."
 }

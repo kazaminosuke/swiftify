@@ -185,7 +185,7 @@ pub(super) fn parse_page(
                     continue;
                 }
                 if let Some(mut song) = parse_media_song(media) {
-                    if !seen_tracks.insert(song.id.clone()) {
+                    if !song.is_playable || !seen_tracks.insert(song.id.clone()) {
                         continue;
                     }
                     if song.artist_items.is_empty()
