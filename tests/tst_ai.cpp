@@ -24,6 +24,7 @@
 #include "ai/AiHelper.h"
 #include "ai/AiModels.h"
 #include "ai/LyricsTools.h"
+#include "playback/LyricsEditor.h"
 #include "app/ErrorCenter.h"
 #include "app/Settings.h"
 #include "playback/PlaybackController.h"
@@ -425,6 +426,88 @@ private slots:
         QCOMPARE(start(), 3000u);
         QCOMPARE(rig.player.lyricsDelayMs(), 300);
         QVERIFY(!rig.tools.canUndo());
+    }
+
+    void lyricsAreEditedByHand()
+    {
+        Rig rig;
+        LyricsEditor editor(&rig.player, &rig.tools);
+        const Song song = rig.song(u"Edited"_s, "[00:03.00]静かな夜に\n[00:04.00]星が降る\n[00:06.00]<00:06.00>ひとつ<00:06.50> ふたつ<00:07.00>\n");
+        rig.play(song);
+        rig.player.setLyricsDelayMs(200);
+        const auto shown = [&] {
+            QStringList lines;
+            for (const auto &line : rig.player.shownLyrics()->lines) {
+                if (!line.rest) lines.append(u"%1 %2"_s.arg(line.startTimeMs).arg(line.words));
+            }
+            return lines.join(u" / ");
+        };
+        const auto time = [&](int row) { return editor.data(editor.index(row), LyricsEditor::TimeRole).toInt(); };
+        const QString before = shown();
+
+        QCOMPARE(editor.begin(int(rig.player.shownLyrics()->lines.size()) - 1), 2);
+        QVERIFY(editor.isPlaying());
+        QVERIFY(!editor.isChanged());
+        QCOMPARE(editor.count(), 3);
+        QCOMPARE(editor.untimed(), 0);
+        QCOMPARE(editor.rowAt(5000), 1);
+        QCOMPARE(editor.rowAt(1000), -1);
+
+        // a line moves with the times of its words, and loses them with its words
+        editor.nudge(2, 250);
+        QCOMPARE(editor.result().lines.at(2).timings.at(1).startTimeMs, 6750u);
+        editor.setWords(2, u"みっつ"_s);
+        QVERIFY(editor.result().lines.at(2).timings.isEmpty());
+        // one above another that is sung later is marked, and one with no time
+        // of its own goes between its neighbours
+        editor.setTime(0, 4500);
+        QVERIFY(editor.data(editor.index(1), LyricsEditor::EarlyRole).toBool());
+        editor.setTime(0, 2000);
+        QVERIFY(!editor.data(editor.index(1), LyricsEditor::EarlyRole).toBool());
+        editor.insertAfter(0);
+        editor.setWords(1, u"空から"_s);
+        QCOMPARE(editor.untimed(), 1);
+        QCOMPARE(editor.result().lines.at(1).startTimeMs, 3000u);
+        QVERIFY(editor.save());
+        QCOMPARE(shown(), u"2000 静かな夜に / 3000 空から / 4000 星が降る / 6250 みっつ"_s);
+        // the song keeps how late its lyrics are shown, and they can be taken back
+        QCOMPARE(rig.player.lyricsDelayMs(), 200);
+        QVERIFY(rig.tools.canUndo());
+        rig.tools.undo();
+        QCOMPARE(shown(), before);
+
+        // as text, what stays as it was keeps its time
+        editor.begin();
+        editor.setText(u"はじめに\n静かな夜に\n\n  星の降る \nひとつ ふたつ\nおしまい"_s);
+        QCOMPARE(editor.count(), 5);
+        QCOMPARE(time(0), -1);
+        QCOMPARE(time(1), 3000);
+        QCOMPARE(time(2), 4000);
+        QCOMPARE(time(3), 6000);
+        QCOMPARE(time(4), -1);
+        QCOMPARE(editor.result().lines.at(3).timings.size(), 2);
+        QCOMPARE(editor.result().lines.at(0).startTimeMs, 1500u);
+        QCOMPARE(editor.result().lines.at(4).startTimeMs, 9000u);
+        // and an lrc's brings its own
+        editor.setText(u"[00:01.50]いち\n[00:02.50]に"_s);
+        QCOMPARE(time(1), 2500);
+        // with no times at all, they are read as they are
+        editor.clearTimes();
+        QVERIFY(!editor.result().synchronized);
+        QVERIFY(editor.save());
+        QVERIFY(!rig.player.lyricsSynchronized());
+        QCOMPARE(rig.player.shownLyrics()->lines.at(1).words, u"に"_s);
+
+        // another song playing, the first one's are still saved
+        const Song other = rig.song(u"Other"_s, "[00:01.00]ほかの歌\n");
+        rig.play(other);
+        QTRY_COMPARE(rig.player.shownLyrics()->lines.first().words, u"ほかの歌"_s);
+        QVERIFY(!editor.isPlaying());
+        editor.setTime(0, 1000);
+        QVERIFY(editor.save());
+        QCOMPARE(rig.player.shownLyrics()->lines.first().words, u"ほかの歌"_s);
+        rig.play(song);
+        QTRY_COMPARE(shown(), u"1000 いち / 4000 に"_s);
     }
 
     void anotherSongLeavesWhatWasTriedOut()

@@ -2393,12 +2393,6 @@ QString PlaybackController::lyricLineTextAt(int positionMs) const
     return m_lyrics->lines.at(index).words.simplified();
 }
 
-bool PlaybackController::canEditLyrics() const
-{
-    return m_currentSong && (m_currentSong->isLocalFile() || m_currentSong->isYoutubeMusic())
-        && m_lyrics && m_lyrics->synchronized && !m_lyrics->lines.isEmpty() && !m_loadingLyrics;
-}
-
 QString PlaybackController::youtubeLyricsBase(const Song &song)
 {
     const QString id = song.spotifyId();
@@ -2548,50 +2542,6 @@ QString PlaybackController::managedLocalLyricsBase(const Song &song)
     if (data.isEmpty() || !song.isLocalFile()) return {};
     const auto identity = QCryptographicHash::hash(song.uri.toUtf8(), QCryptographicHash::Sha256).toHex();
     return data + QStringLiteral("/Swiftify/lyrics/local-") + QString::fromLatin1(identity) + QStringLiteral(".track");
-}
-
-QVariantMap PlaybackController::lyricLineForEditing(int index) const
-{
-    if (!canEditLyrics() || index < 0 || index >= m_lyrics->lines.size()) {
-        return {};
-    }
-    const auto &line = m_lyrics->lines.at(index);
-    return {{QStringLiteral("time"), QString::number(line.startTimeMs)},
-            {QStringLiteral("text"), line.words}, {QStringLiteral("track"), m_currentSong->uri}};
-}
-
-bool PlaybackController::saveLyricLine(int index, QString timeMs, QString text)
-{
-    if (!canEditLyrics()) {
-        return false;
-    }
-    bool valid = false;
-    const quint32 time = timeMs.toUInt(&valid);
-    Lyrics edited = *m_lyrics;
-    if (!valid || !edited.editLine(index, time, text)) {
-        reportError(QStringLiteral("Saving lyrics"), QStringLiteral("Enter a time in milliseconds and nonempty text."));
-        return false;
-    }
-
-    const QByteArray document = edited.toTtml();
-    const QString musicPath = m_currentSong->isYoutubeMusic() ? youtubeLyricsBase(*m_currentSong)
-        : hasLocalLyrics() ? managedLocalLyricsBase(*m_currentSong) : m_currentSong->localPath();
-    if (musicPath.isEmpty()) return false;
-    QDir().mkpath(QFileInfo(musicPath).absolutePath());
-    QSaveFile file(Lyrics::editedPath(musicPath));
-    if (document.isEmpty() || !file.open(QIODevice::WriteOnly)
-        || file.write(document) != document.size() || !file.commit()) {
-        reportError(QStringLiteral("Saving lyrics"), QStringLiteral("The local lyrics file could not be written."));
-        return false;
-    }
-    edited.provider = QStringLiteral("TTML file");
-    edited.markRests(quint32(std::max(m_currentSong->durationMs, 0)));
-    invalidateLyricsCache(m_currentSong->uri);
-    m_lyrics = std::move(edited);
-    m_lyricsModel->setLines(m_lyrics->lines);
-    updateActiveLyricLine();
-    emit lyricsChanged();
-    return true;
 }
 
 void PlaybackController::seekToLyricLine(int index)

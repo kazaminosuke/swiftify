@@ -3,7 +3,9 @@
 For a local recording, Swiftify first checks for lyrics kept with Lyrics Tools
 for that file URL. It then looks in the same directory for an edited `.swiftify.ttml` sidecar, then a matching
 `.lrc`, then a matching `.ttml`. For example, use `Track.lrc` alongside
-`Track.flac`. The LRC parser accepts a UTF-8 BOM, multiple timestamps per
+`Track.flac`. Without any of those, lyrics among the file's own tags are used:
+timed ones straight away, and plain ones when no other source has any.
+The LRC parser accepts a UTF-8 BOM, multiple timestamps per
 line and signed `[offset:]` metadata. Enhanced LRC and timed TTML can supply
 word cues. Plain lyrics retain their untimed reading view.
 
@@ -50,6 +52,10 @@ least-recently used lyrics within an 8 MiB estimated storage budget.
 Lyrics Tools, in the song's menu and beside the lyrics, can time lyrics to the
 recording, translate them, show how they are read and correct their spelling.
 See [AI features](ai-features.md).
+
+The search page also looks through the lyrics kept on the computer, and plays
+a song from the line that was found. What it looks through is gathered when
+something is searched for, without asking any service.
 
 When checking synchronization, cover pause, seek in both directions, tempo
 changes and audio-device recovery. The [CachyOS trial guide](cachyos-trial.md)

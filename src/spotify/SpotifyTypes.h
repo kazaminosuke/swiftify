@@ -165,6 +165,8 @@ struct Playlist {
     /// made on this computer from files of the person's own (LocalLibrary),
     /// not a spotify playlist
     Q_PROPERTY(bool isLocal READ isLocal FINAL)
+    /// one that fills itself (SmartPlaylists), kept on this computer too
+    Q_PROPERTY(bool isSmart READ isSmart FINAL)
     Q_PROPERTY(QString youtubePrivacy MEMBER youtubePrivacy FINAL)
 
 public:
@@ -184,6 +186,7 @@ public:
 
     bool isValid() const { return !id.isEmpty(); }
     bool isLocal() const { return id.startsWith(QLatin1StringView("local:")); }
+    bool isSmart() const { return id.startsWith(QLatin1StringView("smart:")); }
     bool isYoutubeMusic() const { return uri.startsWith(QLatin1StringView("youtube:playlist:")); }
     bool operator==(const Playlist &) const = default;
     QString ownerDisplayName() const { return ownerName.isEmpty() ? QStringLiteral("Spotify") : ownerName; }

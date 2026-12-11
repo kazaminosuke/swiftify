@@ -34,7 +34,9 @@ StyledDialog {
 symbol: "delete"
 iconShape: "ghostish"
     body: playlist.isLocal ? qsTr("This deletes the playlist from this computer. Its music files stay where they are.")
-                           : qsTr("This removes the playlist from your Spotify library.")
+        : playlist.isSmart ? qsTr("This deletes the playlist and its rules. The songs in it stay where they are.")
+        : Library.youtubeMusic ? qsTr("This deletes the playlist from your YouTube Music account.")
+                               : qsTr("This removes the playlist from your Spotify library.")
 
     buttons: [
         TextButton {

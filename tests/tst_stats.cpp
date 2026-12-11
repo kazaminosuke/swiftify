@@ -18,6 +18,7 @@
 
 #include "app/Settings.h"
 #include "FakeCore.h"
+#include "library/SmartPlaylists.h"
 #include "spotify/SpotifySession.h"
 #include "stats/HistoryPause.h"
 #include "stats/PlayHistory.h"
@@ -529,6 +530,130 @@ private slots:
         QVERIFY(resolvedIds.contains(QStringLiteral("UCartist1")));
         QVERIFY(resolvedIds.contains(QStringLiteral("UCyoasobi")));
         QVERIFY(core2.pending.isEmpty());
+    }
+
+    void smartPlaylistsPickByTheirRules()
+    {
+        const QDateTime now = QDateTime(QDate(2026, 6, 15), QTime(12, 0), QTimeZone::UTC);
+        const auto song = [&](const char *name, int plays, int recent, int firstDaysAgo, int lastDaysAgo,
+                              double tempo = 0) {
+            SmartPlaylists::Candidate candidate;
+            candidate.song = makeSong(QString::fromLatin1(name), QString::fromLatin1(name), QStringLiteral("x"),
+                                      QStringLiteral("ＡＢＣ"));
+            candidate.plays = plays;
+            candidate.recentPlays = recent;
+            if (plays > 0) {
+                candidate.first = now.addDays(-firstDaysAgo);
+                candidate.last = now.addDays(-lastDaysAgo);
+            }
+            candidate.tempo = tempo;
+            return candidate;
+        };
+        QList<SmartPlaylists::Candidate> all {
+            song("Daily", 40, 12, 300, 1, 128), song("Old", 25, 0, 500, 90, 90), song("New", 2, 2, 5, 2),
+            song("Once", 1, 0, 200, 200, 140),  song("Never", 0, 0, 0, 0),
+        };
+        all.last().song.uri = QStringLiteral("file:///music/never.flac");
+        const auto names = [&](const QVariantMap &definition) {
+            QStringList found;
+            const auto songs = SmartPlaylists::pick(SmartPlaylists::sanitised(definition), all, now);
+            for (const Song &picked : songs) found.append(picked.name);
+            return found.join(u' ');
+        };
+        const auto rule = [](const char *field, const char *op, const QVariant &value) {
+            return QVariantMap {{QStringLiteral("field"), QString::fromLatin1(field)},
+                                {QStringLiteral("op"), QString::fromLatin1(op)}, {QStringLiteral("value"), value}};
+        };
+        const auto made = [](const QVariantList &rules, const char *sort, int limit = 0, const char *match = "all") {
+            return QVariantMap {{QStringLiteral("rules"), rules}, {QStringLiteral("sort"), QString::fromLatin1(sort)},
+                                {QStringLiteral("limit"), limit}, {QStringLiteral("match"), QString::fromLatin1(match)}};
+        };
+
+        QCOMPARE(names(made({}, "plays")), QStringLiteral("Daily Old New Once Never"));
+        QCOMPARE(names(made({}, "plays", 2)), QStringLiteral("Daily Old"));
+        // often played, and not lately
+        QCOMPARE(names(made({rule("plays", "atLeast", 5), rule("lastPlayed", "before", 60)}, "plays")),
+                 QStringLiteral("Old"));
+        QCOMPARE(names(made({rule("plays", "atLeast", 5), rule("firstPlayed", "within", 14)}, "added", 0, "any")),
+                 QStringLiteral("New Daily Old"));
+        // one never played wasn't played lately, and one of no known tempo has none
+        QCOMPARE(names(made({rule("lastPlayed", "before", 100)}, "title")), QStringLiteral("Never Once"));
+        QCOMPARE(names(made({rule("tempo", "atMost", 130)}, "tempo")), QStringLiteral("Old Daily"));
+        QCOMPARE(names(made({rule("plays", "atMost", 0)}, "plays")), QStringLiteral("Never"));
+        QCOMPARE(names(made({rule("source", "is", "file")}, "plays")), QStringLiteral("Never"));
+        // however wide the letters
+        QCOMPARE(names(made({rule("artist", "contains", "abc"), rule("title", "lacks", "e")}, "plays")),
+                 QStringLiteral("Daily Old"));
+        QCOMPARE(names(made({rule("title", "is", "old")}, "plays")), QStringLiteral("Old"));
+        QCOMPARE(names(made({}, "oldest", 3)), QStringLiteral("Never Once Old"));
+        // the same all day
+        QCOMPARE(names(made({}, "random")), names(made({}, "random")));
+
+        // what isn't understood is left out
+        const auto clean = SmartPlaylists::sanitised(
+            made({rule("mood", "is", "happy"), rule("plays", "never", 3), rule("plays", "atLeast", "many"),
+                  rule("title", "contains", "  ")}, "backwards", 99'999, "some"));
+        QCOMPARE(clean.value(QStringLiteral("rules")).toArray().size(), 1);
+        QCOMPARE(clean.value(QStringLiteral("rules")).toArray().first().toObject().value(QStringLiteral("op")).toString(),
+                 QStringLiteral("atLeast"));
+        QCOMPARE(clean.value(QStringLiteral("sort")).toString(), QStringLiteral("plays"));
+        QCOMPARE(clean.value(QStringLiteral("match")).toString(), QStringLiteral("all"));
+        QCOMPARE(clean.value(QStringLiteral("limit")).toInt(), 1000);
+    }
+
+    void smartPlaylistsAreKeptAndFillThemselves()
+    {
+        QTemporaryDir directory;
+        const QString path = directory.filePath(QStringLiteral("smart-playlists.json"));
+        PlayHistory history {QString {}};
+        const Song often = makeSong(QStringLiteral("a"), QStringLiteral("Often"), QStringLiteral("x"), QStringLiteral("X"));
+        const Song once = makeSong(QStringLiteral("b"), QStringLiteral("Once"), QStringLiteral("x"), QStringLiteral("X"));
+        const QDateTime now = QDateTime::currentDateTimeUtc();
+        history.record(once, now.addDays(-2), 60'000);
+        history.record(often, now.addDays(-2), 60'000);
+        history.record(often, now.addDays(-1), 60'000);
+
+        QString id;
+        const QVariantMap twice {
+            {QStringLiteral("name"), QStringLiteral("  Twice  or more ")},
+            {QStringLiteral("rules"), QVariantList {QVariantMap {{QStringLiteral("field"), QStringLiteral("plays")},
+                                                                 {QStringLiteral("op"), QStringLiteral("atLeast")},
+                                                                 {QStringLiteral("value"), 2}}}}};
+        {
+            SmartPlaylists smart(&history, nullptr, path);
+            QSignalSpy changed(&smart, &SmartPlaylists::changed);
+            QCOMPARE(smart.preview(twice).value(QStringLiteral("names")).toStringList(), QStringList {QStringLiteral("Often")});
+            QVERIFY(smart.save({}, {}).isEmpty());
+            id = smart.save({}, twice);
+            QVERIFY(SmartPlaylists::isSmartId(id));
+            QCOMPARE(changed.count(), 1);
+            QCOMPARE(smart.playlist(id).name, QStringLiteral("Twice or more"));
+            QCOMPARE(smart.playlist(id).songCount, 1);
+        }
+        SmartPlaylists smart(&history, nullptr, path);
+        QCOMPARE(smart.playlists()->count(), 1);
+        QCOMPARE(smart.songsOf(id).size(), 1);
+        // it has the songs that meet its rules by now
+        history.record(once, now, 60'000);
+        QCOMPARE(smart.songsOf(id).size(), 2);
+        QVariantMap definition = smart.definition(id);
+        definition.insert(QStringLiteral("limit"), 1);
+        QCOMPARE(smart.save(id, definition), id);
+        QCOMPARE(smart.songsOf(id).size(), 1);
+        QVERIFY(smart.remove(id));
+        QVERIFY(!smart.remove(id));
+        QCOMPARE(SmartPlaylists(&history, nullptr, path).playlists()->count(), 0);
+
+        // what can't be read isn't written over
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("{\"version\": 99}");
+        file.close();
+        SmartPlaylists later(&history, nullptr, path);
+        QVERIFY(later.save({}, twice).isEmpty());
+        QCOMPARE(later.playlists()->count(), 0);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), QByteArray("{\"version\": 99}"));
     }
 
     void aggregatorMergesLegacyUnlinkedArtistPlaysWithKnownIds()

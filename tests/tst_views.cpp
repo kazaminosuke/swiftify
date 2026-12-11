@@ -3550,6 +3550,188 @@ private slots:
         QVERIFY(publicRow()->isVisible());
     }
 
+    void lyricsAreEditedInTheirDialog()
+    {
+        Rig rig;
+        QFile lyrics(rig.directory.filePath(QStringLiteral("sung.lrc")));
+        QVERIFY(lyrics.open(QIODevice::WriteOnly));
+        lyrics.write("[00:10.00]first line\n[00:20.00]second line\n[00:30.00]third line\n");
+        lyrics.close();
+        Song song;
+        song.uri = QUrl::fromLocalFile(rig.directory.filePath(QStringLiteral("sung.flac"))).toString();
+        song.name = QStringLiteral("Sung");
+        song.durationMs = 60'000;
+        rig.player.play(song, {song});
+        Rig::settle();
+        QTRY_VERIFY(rig.player.lyricsSynchronized());
+
+        QQmlComponent component(&rig.engine);
+        component.setData("import QtQuick\nimport Swiftify\nItem {\n"
+                          "    property alias dialog: dialog\n"
+                          "    LyricsEditorDialog { id: dialog }\n"
+                          "}\n",
+                          QUrl());
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        qobject_cast<QQuickItem *>(object.get())->setParentItem(rig.window->contentItem());
+        auto *dialog = object->property("dialog").value<QObject *>();
+        const std::function<QQuickItem *(QQuickItem *, const char *)> find = [&](QQuickItem *item, const char *name) -> QQuickItem * {
+            if (item->objectName() == QLatin1StringView(name)) return item;
+            for (QQuickItem *child : item->childItems()) {
+                if (QQuickItem *found = find(child, name)) return found;
+            }
+            return nullptr;
+        };
+        const auto named = [&](const char *name) { return find(rig.window->contentItem(), name); };
+
+        // it opens on the line it was asked for
+        int second = -1;
+        for (int row = 0; row < rig.player.lyrics()->rowCount(); ++row) {
+            const auto words = rig.player.lyrics()->data(rig.player.lyrics()->index(row), LyricsModel::WordsRole);
+            if (words.toString() == QStringLiteral("second line")) second = row;
+        }
+        QVERIFY(second >= 0);
+        QMetaObject::invokeMethod(dialog, "openAt", Q_ARG(int, second));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        auto *list = named("lyricsEditorList");
+        QVERIFY(list);
+        QCOMPARE(list->property("count").toInt(), 3);
+        QCOMPARE(list->property("currentIndex").toInt(), 1);
+        auto *save = named("lyricsEditorSave");
+        QVERIFY(save && !save->isEnabled());
+
+        // a line is marked where the song is, and the next one is ready
+        const auto time = [&](int row) {
+            return rig.lyricsEditor.data(rig.lyricsEditor.index(row), LyricsEditor::TimeRole).toInt();
+        };
+        auto *mark = named("lyricsEditorMark");
+        QVERIFY(mark && mark->isEnabled());
+        QMetaObject::invokeMethod(mark, "clicked");
+        QCOMPARE(time(1), int(rig.player.lyricPlayheadMs()));
+        QCOMPARE(list->property("currentIndex").toInt(), 2);
+        list->forceActiveFocus();
+        QTest::keyClick(rig.window.get(), Qt::Key_Right);
+        QCOMPARE(time(2), 30'050);
+        QTest::keyClick(rig.window.get(), Qt::Key_Up);
+        QCOMPARE(list->property("currentIndex").toInt(), 1);
+        rig.lyricsEditor.setTime(1, 21'000);
+        QVERIFY(save->isEnabled());
+
+        // as text, and back
+        QMetaObject::invokeMethod(dialog, "showText", Q_ARG(bool, true));
+        auto *area = named("lyricsEditorText");
+        QVERIFY(area);
+        QCOMPARE(area->property("text").toString(), QStringLiteral("first line\nsecond line\nthird line"));
+        area->setProperty("text", QStringLiteral("first line\nsecond line\nthe third line"));
+        QMetaObject::invokeMethod(dialog, "showText", Q_ARG(bool, false));
+        QCOMPARE(list->property("count").toInt(), 3);
+        QCOMPARE(time(2), 30'050);
+        rig.render();
+
+        QMetaObject::invokeMethod(save, "clicked");
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QTRY_VERIFY(rig.player.lyricsSynchronized());
+        QStringList shown;
+        for (const auto &line : rig.player.shownLyrics()->lines) {
+            if (!line.rest) shown.append(QString::number(line.startTimeMs) + u' ' + line.words);
+        }
+        QCOMPARE(shown.join(u", "), QStringLiteral("10000 first line, 21000 second line, 30050 the third line"));
+        rig.player.detachLocalLyrics();
+    }
+
+    void aSmartPlaylistIsMadeAndOpened()
+    {
+        Rig rig;
+        const std::function<QQuickItem *(QQuickItem *, const std::function<bool(QQuickItem *)> &)> find =
+            [&](QQuickItem *item, const std::function<bool(QQuickItem *)> &wanted) -> QQuickItem * {
+            if (wanted(item)) {
+                return item;
+            }
+            for (QQuickItem *child : item->childItems()) {
+                if (QQuickItem *found = find(child, wanted)) {
+                    return found;
+                }
+            }
+            return nullptr;
+        };
+        Song heard;
+        heard.uri = QStringLiteral("ytmusic:track:abcdefghijk");
+        heard.name = QStringLiteral("Heard");
+        heard.artists = QStringLiteral("Someone");
+        heard.durationMs = 200'000;
+        for (int day = 1; day <= 3; ++day) {
+            QVERIFY(rig.listeningHistory.record(heard, QDateTime::currentDateTimeUtc().addDays(-day), 120'000));
+        }
+
+        // the page offers some that are made with a press
+        rig.library.showSmartPlaylists();
+        QCOMPARE(rig.library.page(), LibraryStore::Page::SmartPlaylists);
+        {
+            QQmlComponent component(&rig.engine);
+            component.setData("import QtQuick\nimport Swiftify\nPlaylistsView { smart: true }", QUrl());
+            std::unique_ptr<QObject> object(component.create());
+            QVERIFY2(object, qPrintable(component.errorString()));
+            auto *page = qobject_cast<QQuickItem *>(object.get());
+            page->setSize(rig.window->size());
+            page->setParentItem(rig.window->contentItem());
+            const auto onRepeat = [&] {
+                return find(page, [&](QQuickItem *item) {
+                    return item->objectName() == QStringLiteral("smartTemplate") && item->isVisible();
+                });
+            };
+            QTRY_VERIFY(onRepeat());
+            QMetaObject::invokeMethod(onRepeat(), "clicked");
+            QCOMPARE(rig.smartPlaylists.playlists()->count(), 1);
+        }
+        QCOMPARE(rig.library.page(), LibraryStore::Page::Playlist);
+        const QString id = rig.library.selectedPlaylistId();
+        QVERIFY(SmartPlaylists::isSmartId(id));
+        QCOMPARE(rig.library.playlistSongs()->count(), 1);
+
+        // opened, it can have its rules edited, and no song put in
+        const auto page = rig.show(QStringLiteral("PlaylistView"));
+        QVERIFY(page);
+        QTRY_VERIFY(find(page.get(), [&](QQuickItem *item) {
+            return item->property("kind").toString() == QStringLiteral("SMART PLAYLIST");
+        }));
+        QVERIFY(find(page.get(), [&](QQuickItem *item) {
+            return item->objectName() == QStringLiteral("editRulesButton") && item->isVisible();
+        }));
+        QVERIFY(!rig.library.isSelectedPlaylistEditable());
+
+        QQmlComponent component(&rig.engine);
+        component.setData("import QtQuick\nimport Swiftify\nItem {\n"
+                          "    property alias editor: editor\n"
+                          "    SmartPlaylistEditor { id: editor }\n"
+                          "}\n",
+                          QUrl());
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        qobject_cast<QQuickItem *>(object.get())->setParentItem(rig.window->contentItem());
+        auto *editor = object->property("editor").value<QObject *>();
+        const auto named = [&](const char *name) {
+            return find(rig.window->contentItem(), [&](QQuickItem *item) {
+                return item->objectName() == QLatin1StringView(name) && item->isVisible();
+            });
+        };
+        QMetaObject::invokeMethod(editor, "openFor", Q_ARG(QString, id));
+        QTRY_VERIFY(editor->property("opened").toBool());
+        QCOMPARE(editor->property("found").toMap().value(QStringLiteral("count")).toInt(), 1);
+        QVERIFY(named("smartRule"));
+        // a rule none meets
+        QMetaObject::invokeMethod(editor, "changeField", Q_ARG(int, 0), Q_ARG(QString, QStringLiteral("minutes")));
+        QCOMPARE(editor->property("found").toMap().value(QStringLiteral("count")).toInt(), 0);
+        QMetaObject::invokeMethod(editor, "save");
+        QTRY_VERIFY(!editor->property("visible").toBool());
+        QCOMPARE(rig.smartPlaylists.definition(id).value(QStringLiteral("rules")).toList().size(), 1);
+        QTRY_COMPARE(rig.library.playlistSongs()->count(), 0);
+
+        // deleted, its page goes back to the others
+        rig.library.deletePlaylist(rig.library.selectedPlaylist());
+        QCOMPARE(rig.smartPlaylists.playlists()->count(), 0);
+        QCOMPARE(rig.library.page(), LibraryStore::Page::SmartPlaylists);
+    }
+
     void aNarrowWindowClosesItsRightPanels()
     {
         Rig rig;

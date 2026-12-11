@@ -31,9 +31,11 @@
 #include "ai/AiHelper.h"
 #include "ai/AiModels.h"
 #include "ai/LyricsTools.h"
+#include "playback/LyricsEditor.h"
 #include "playback/SongAnalysis.h"
 #include "library/LibraryStore.h"
 #include "library/LyricsSearch.h"
+#include "library/SmartPlaylists.h"
 #include "library/LocalLibrary.h"
 #include "playback/PlaybackController.h"
 #include "render/SpectrumSource.h"
@@ -85,6 +87,7 @@ struct ViewRig {
     AiHelper aiHelper {QString()};
     LyricsTools lyricsTools {&player, &core, &settings, &aiModels, &aiHelper,
                              directory.filePath(QStringLiteral("translations"))};
+    LyricsEditor lyricsEditor {&player, &lyricsTools};
     LocalLibrary localFiles {&settings, nullptr, directory.path()};
     AppController app {nullptr};
     ArtworkCache artwork {&network};
@@ -95,6 +98,7 @@ struct ViewRig {
     PlayTracker listeningTracker {&player, &listeningHistory};
     LyricsSearch lyricsSearch {&player, &localFiles, &listeningHistory, directory.filePath(QStringLiteral("lyrics"))};
     StatsStore stats {&settings, &session, &network, &listeningHistory, &listeningTracker};
+    SmartPlaylists smartPlaylists {&listeningHistory, &localFiles, directory.filePath(QStringLiteral("smart.json"))};
     QQmlEngine engine;
 
     static constexpr QSize kSize {1280, 780};
@@ -121,6 +125,7 @@ struct ViewRig {
         engine.addImageProvider(QStringLiteral("art"), new ArtworkImageProvider);
         library.attachPlayer(&player);
         library.attachLocalFiles(&localFiles);
+        library.attachSmartPlaylists(&smartPlaylists);
         if (mode == RenderMode::OffscreenRhi) {
             control = std::make_unique<QQuickRenderControl>();
             window = std::make_unique<QQuickWindow>(control.get());

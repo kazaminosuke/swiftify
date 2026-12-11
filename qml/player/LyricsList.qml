@@ -154,6 +154,38 @@ ListView {
         follow(animated, true)
     }
 
+    /// what can be done with a line, at a point of it
+    function openMenu(line: LyricLineView, x: real, y: real) {
+        menuLine = line.index
+        menu.popupAt(line, x, y)
+    }
+
+    property int menuLine: -1
+
+    MenuLoader {
+        id: menu
+        sourceComponent: StyledMenu {
+            StyledMenuItem {
+                visible: Player.lyricsSynchronized
+                height: visible ? implicitHeight : 0
+                text: qsTr("Play from this line")
+                symbol: "play_arrow"
+                onTriggered: list.seekToLine(list.menuLine)
+            }
+            StyledMenuItem {
+                objectName: "editThisLine"
+                text: qsTr("Edit this line…")
+                symbol: "edit"
+                onTriggered: UiState.lyricsEditorRequested(list.menuLine)
+            }
+            StyledMenuItem {
+                text: qsTr("Lyrics Tools")
+                symbol: "lyrics"
+                onTriggered: UiState.lyricsToolsRequested()
+            }
+        }
+    }
+
     function seekToLine(index: int) {
         resetFollow()
         Player.seekToLyricLine(index)

@@ -23,6 +23,7 @@
 #include "core/BoundedRead.h"
 #include "core/PlaybackCore.h"
 #include "library/LocalLibrary.h"
+#include "library/SmartPlaylists.h"
 #include "library/YoutubeCards.h"
 #include "playback/PlaybackController.h"
 #include "spotify/SpotifyJson.h"
@@ -316,15 +317,42 @@ void LibraryStore::attachLocalFiles(LocalLibrary *localFiles)
     refreshPinnedPlaylists();
 }
 
+void LibraryStore::attachSmartPlaylists(SmartPlaylists *smart)
+{
+    m_smart = smart;
+    connect(smart, &SmartPlaylists::changed, this, [this] {
+        refreshPinnedPlaylists();
+        refreshLocalPlaylist();
+    });
+    refreshPinnedPlaylists();
+}
+
+bool LibraryStore::isKeptHere(const QString &id) const
+{
+    return isLocalId(id) ? m_localFiles != nullptr : SmartPlaylists::isSmartId(id) && m_smart;
+}
+
+Playlist LibraryStore::keptHere(const QString &id) const
+{
+    if (!isKeptHere(id)) return {};
+    return isLocalId(id) ? m_localFiles->playlist(id) : m_smart->playlist(id);
+}
+
+QList<Song> LibraryStore::songsKeptHere(const QString &id) const
+{
+    if (!isKeptHere(id)) return {};
+    return isLocalId(id) ? m_localFiles->songsOf(id) : m_smart->songsOf(id);
+}
+
 void LibraryStore::refreshLocalPlaylist()
 {
     const QString id = selectedPlaylistId();
-    if (!isLocalId(id) || !m_localFiles) {
+    if (!isKeptHere(id)) {
         return;
     }
     // its name, cover or count may be what changed
     emit selectedPlaylistChanged();
-    const QList<Song> next = m_localFiles->songsOf(id);
+    const QList<Song> next = songsKeptHere(id);
     if (!sameSongs(next, m_playlistSongs->songs())) {
         setSongs(keepingInstances(m_playlistSongs->songs(), next));
     }
@@ -351,8 +379,8 @@ Playlist LibraryStore::selectedPlaylist() const
     if (m_destination.page != Page::Playlist) {
         return {};
     }
-    if (isLocalId(m_destination.playlistId)) {
-        const Playlist local = m_localFiles ? m_localFiles->playlist(m_destination.playlistId) : Playlist {};
+    if (isLocalId(m_destination.playlistId) || SmartPlaylists::isSmartId(m_destination.playlistId)) {
+        const Playlist local = keptHere(m_destination.playlistId);
         return local.isValid() ? local : m_destination.playlist;
     }
     for (const Playlist &playlist : m_playlistList) {
@@ -425,6 +453,13 @@ void LibraryStore::refreshPinnedPlaylists()
     }
     if (m_localFiles) {
         for (const Playlist &playlist : m_localFiles->playlists()->items()) {
+            if (m_pinnedIds.contains(playlist.id)) {
+                pinned.append(playlist);
+            }
+        }
+    }
+    if (m_smart) {
+        for (const Playlist &playlist : m_smart->playlists()->items()) {
             if (m_pinnedIds.contains(playlist.id)) {
                 pinned.append(playlist);
             }
@@ -767,6 +802,7 @@ void LibraryStore::goBack()
     case Page::Songs: destination.liked ? showLikedSongs() : showSavedSongs(); break;
     case Page::Playlists: showPlaylists(); break;
     case Page::PinnedPlaylists: showPinnedPlaylists(); break;
+    case Page::SmartPlaylists: showSmartPlaylists(); break;
     case Page::LocalFiles: showLocalFiles(); break;
     case Page::LocalTracks: showLocalTracks(); break;
     case Page::Stats: showStats(); break;
@@ -774,10 +810,12 @@ void LibraryStore::goBack()
     case Page::Artists: showLibraryArtists(); break;
     case Page::History: showPlayHistory(); break;
     case Page::Playlist: {
-        if (isLocalId(destination.playlistId)) {
-            const Playlist local = m_localFiles ? m_localFiles->playlist(destination.playlistId) : Playlist {};
+        if (isLocalId(destination.playlistId) || SmartPlaylists::isSmartId(destination.playlistId)) {
+            const Playlist local = keptHere(destination.playlistId);
             if (local.isValid()) {
                 selectPlaylist(local);
+            } else if (SmartPlaylists::isSmartId(destination.playlistId)) {
+                showSmartPlaylists();
             } else {
                 showLocalFiles();
             }
@@ -857,6 +895,12 @@ void LibraryStore::showPinnedPlaylists()
     navigate({Page::PinnedPlaylists});
 }
 
+void LibraryStore::showSmartPlaylists()
+{
+    cancelDetailLoads();
+    navigate({Page::SmartPlaylists});
+}
+
 void LibraryStore::showLocalFiles()
 {
     cancelDetailLoads();
@@ -877,8 +921,8 @@ void LibraryStore::showStats()
 
 void LibraryStore::selectPlaylistById(const QString &id)
 {
-    if (isLocalId(id)) {
-        const Playlist local = m_localFiles ? m_localFiles->playlist(id) : Playlist {};
+    if (isLocalId(id) || SmartPlaylists::isSmartId(id)) {
+        const Playlist local = keptHere(id);
         if (local.isValid()) {
             selectPlaylist(local);
         }
@@ -905,7 +949,7 @@ void LibraryStore::selectPlaylist(const Playlist &playlist)
     const bool alreadyShown = selectedPlaylistId() == playlist.id;
     std::unique_ptr<QList<Song>> opened(m_openedPlaylists.take(playlist.id));
     // not opened since the app started: what was loaded last time, if any
-    if (!opened && !playlist.isLocal() && !m_youtubeMusic) {
+    if (!opened && !playlist.isLocal() && !playlist.isSmart() && !m_youtubeMusic) {
         if (std::optional<QList<Song>> stored = m_songListCache.load(playlist.id)) {
             opened = std::make_unique<QList<Song>>(std::move(*stored));
         }
@@ -915,10 +959,10 @@ void LibraryStore::selectPlaylist(const Playlist &playlist)
     for (SongListModel *model : {m_playlistSongs, m_projectedPlaylistSongs}) {
         model->setCollection(QStringLiteral("playlist:") + playlist.id, playlist.name);
     }
-    if (playlist.isLocal()) {
-        // nothing to load: the files are already known
+    if (playlist.isLocal() || playlist.isSmart()) {
+        // nothing to load: the files are already known, and what was heard
         const QList<Song> openedSongs = alreadyShown ? m_playlistSongs->songs() : opened ? *opened : QList<Song> {};
-        setSongs(keepingInstances(openedSongs, m_localFiles ? m_localFiles->songsOf(playlist.id) : QList<Song> {}));
+        setSongs(keepingInstances(openedSongs, songsKeptHere(playlist.id)));
         return;
     }
     if (alreadyShown) {
@@ -1326,7 +1370,7 @@ void LibraryStore::openYoutubeMusicLink(const QString &text)
 QString LibraryStore::selectedYoutubePlaylistLink() const
 {
     const Playlist playlist = selectedPlaylist();
-    if (!m_youtubeMusic || !playlist.isValid() || playlist.isLocal()) return {};
+    if (!m_youtubeMusic || !playlist.isValid() || playlist.isLocal() || playlist.isSmart()) return {};
     return youtubeMusicShareLink(YouTubeMusicLink::Kind::Playlist, playlist.id);
 }
 
@@ -1929,7 +1973,7 @@ void LibraryStore::setYoutubeSignedIn(bool signedIn, bool explicitChange)
     m_artistTopSongs->clear();
     m_artistVideos->clear();
     m_artistAlbums->setItems({});
-    if (!isLocalId(selectedPlaylistId())) setSongs({});
+    if (!isKeptHere(selectedPlaylistId())) setSongs({});
     m_searchSongs->clear();
     m_searchAlbums->setItems({});
     m_searchArtists->setItems({});
@@ -1944,7 +1988,7 @@ void LibraryStore::setYoutubeSignedIn(bool signedIn, bool explicitChange)
     emit searchChanged();
     emit youtubeAccountChanged();
     if (page() == Page::LocalTracks || page() == Page::LocalFiles || page() == Page::Stats
-        || (page() == Page::Playlist && isLocalId(selectedPlaylistId()))) {
+        || page() == Page::SmartPlaylists || (page() == Page::Playlist && isKeptHere(selectedPlaylistId()))) {
         emit destinationChanged();
     } else {
         m_destination = {Page::Home};
@@ -2913,7 +2957,7 @@ QCoro::Task<> LibraryStore::runMove(Playlist playlist, int from, int count, int 
 
 void LibraryStore::deletePlaylist(const Playlist &playlist)
 {
-    if (playlist.isLocal()) {
+    if (playlist.isLocal() || playlist.isSmart()) {
         deleteLocalPlaylist(playlist);
         return;
     }
@@ -2922,7 +2966,8 @@ void LibraryStore::deletePlaylist(const Playlist &playlist)
 
 void LibraryStore::deleteLocalPlaylist(const Playlist &playlist)
 {
-    if (!m_localFiles || !m_localFiles->deletePlaylist(playlist.id)) {
+    if (!isKeptHere(playlist.id)
+        || !(playlist.isSmart() ? m_smart->remove(playlist.id) : m_localFiles->deletePlaylist(playlist.id))) {
         return;
     }
     if (m_pinnedIds.remove(playlist.id)) {
@@ -2936,7 +2981,7 @@ void LibraryStore::deleteLocalPlaylist(const Playlist &playlist)
     if (selectedPlaylistId() == playlist.id) {
         setSongs({});
         m_playlistFilterQuery.clear();
-        navigate({Page::LocalFiles});
+        navigate({playlist.isSmart() ? Page::SmartPlaylists : Page::LocalFiles});
     }
     emit playlistDeleted(playlist.id);
 }

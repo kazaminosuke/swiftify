@@ -25,6 +25,7 @@
 #include "library/SongListModel.h"
 #include "playback/InteractionState.h"
 #include "library/LyricsSearch.h"
+#include "playback/LyricsEditor.h"
 #include "playback/LyricsFinder.h"
 #include "stats/PlayHistory.h"
 #include "playback/PlaybackController.h"
@@ -1527,14 +1528,12 @@ private slots:
         QCOMPARE(lyrics->lines[0].startTimeMs, 1500u);
         QCOMPARE(lyrics->lines[0].timings[1].startTimeMs, 2500u);
         QCOMPARE(lyrics->wordIndex(0, 2000), -1);
-        QVERIFY(lyrics->editLine(0, 3000, lyrics->lines[0].words));
+        lyrics->lines[0] = LyricsEditor::begunAt(lyrics->lines[0], 3000);
         const auto edited = Lyrics::fromTtml(QString::fromUtf8(lyrics->toTtml()));
         QVERIFY(edited.has_value());
         QCOMPARE(edited->lines[0].words, QStringLiteral("歌 う"));
         QCOMPARE(edited->lines[0].timings[1].endTimeMs, 5000u);
         QCOMPARE(edited->wordIndex(0, 4100), 1);
-        QVERIFY(lyrics->editLine(0, 3000, QStringLiteral("新しい歌詞")));
-        QVERIFY(lyrics->lines[0].timings.isEmpty());
         QVERIFY(!Lyrics::fromTtml(QStringLiteral("<!DOCTYPE tt><tt><body><p>Bad</p></body></tt>")));
     }
 
@@ -1588,7 +1587,7 @@ private slots:
 
         // an edited sidecar keeps the backing vocal and the duet
         auto edited = *lyrics;
-        QVERIFY(edited.editLine(0, 153654, first.words));
+        edited.lines[0] = LyricsEditor::begunAt(first, 153654);
         const auto saved = Lyrics::fromTtml(QString::fromUtf8(edited.toTtml()));
         QVERIFY(saved.has_value());
         QCOMPARE(saved->lines[0].background, QStringLiteral("Move it oh"));

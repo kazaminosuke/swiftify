@@ -36,8 +36,10 @@
 #include "core/RustCore.h"
 #include "library/LibraryStore.h"
 #include "library/LyricsSearch.h"
+#include "library/SmartPlaylists.h"
 #include "library/LocalLibrary.h"
 #include "motion/ScrollMomentum.h"
+#include "playback/LyricsEditor.h"
 #include "playback/LyricsFinder.h"
 #include "playback/PlaybackController.h"
 #include "render/SpectrumSource.h"
@@ -422,12 +424,18 @@ int main(int argc, char *argv[])
     AiHelper aiHelper(AiHelper::find());
     LyricsTools lyricsTools(&player, &core, &settings, &aiModels, &aiHelper,
                             paths::cacheDirectory() + QStringLiteral("/translations"));
+    LyricsEditor lyricsEditor(&player, &lyricsTools);
     lyricsTools.setAppLanguage(translations.effectiveLanguage());
     QObject::connect(&translations, &Translations::languageChanged, &lyricsTools,
                      [&] { lyricsTools.setAppLanguage(translations.effectiveLanguage()); });
     // the Favourites shuffle leans on what was heard most, and lately
     player.setPlayCounts([&listeningHistory] { return listeningHistory.songPlays(); });
     StatsStore stats(&settings, &session, &network, &listeningHistory, &listeningTracker);
+    SmartPlaylists smartPlaylists(&listeningHistory, &localFiles,
+                                  paths::dataDirectory() + QStringLiteral("/smart-playlists.json"),
+                                  paths::cacheDirectory() + QStringLiteral("/waveforms"),
+                                  [&session](const Song &song) { return song.isYoutubeMusic() || session.isEnabled(); });
+    library.attachSmartPlaylists(&smartPlaylists);
 
     QObject::connect(&instance, &SingleInstance::commandReceived, &app, &AppController::handleCommand);
 

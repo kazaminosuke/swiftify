@@ -134,6 +134,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.kind === "ALBUM" ? "album" : root.kind === "ARTIST" ? "person"
                         : root.kind === "HISTORY" ? "history"
+                        : root.kind === "SMART PLAYLIST" ? "auto_awesome"
                         : root.kind === "LOCAL FILES" ? "folder" : "queue_music"
                     iconSize: 15
                     fill: 1

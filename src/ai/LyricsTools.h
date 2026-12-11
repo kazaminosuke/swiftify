@@ -128,6 +128,8 @@ public:
     Q_INVOKABLE void keep();
     Q_INVOKABLE void discard();
     Q_INVOKABLE void undo();
+    /// keeps lyrics of a song edited by hand
+    bool keepEdited(const Song &song, const Lyrics &lyrics);
     /// looks for misspelled lines, into `corrections`
     Q_INVOKABLE void checkSpelling();
     Q_INVOKABLE void applyCorrections();

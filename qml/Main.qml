@@ -177,6 +177,11 @@ ApplicationWindow {
             const dialog = lyricsFinderDialog.item as LyricsFinderDialog
             dialog.open()
         }
+        function onLyricsEditorRequested(line: int) {
+            lyricsEditorDialog.active = true
+            const dialog = lyricsEditorDialog.item as LyricsEditorDialog
+            dialog.openAt(line)
+        }
         function onPlaybackProfileRequested(collection: string, name: string) {
             profileDialog.active = true
             const dialog = profileDialog.item as PlaybackProfileDialog
@@ -218,6 +223,11 @@ ApplicationWindow {
             } else {
                 settings.active = true
             }
+        }
+        function onSmartPlaylistRequested(id: string) {
+            smartEditor.active = true
+            const editor = smartEditor.item as SmartPlaylistEditor
+            editor.openFor(id)
         }
         function onEditPlaylistRequested() {
             playlistEditor.active = true
@@ -992,6 +1002,16 @@ ApplicationWindow {
     }
 
     Loader {
+        id: lyricsEditorDialog
+        active: false
+        sourceComponent: LyricsEditorDialog {
+            onClosed: Qt.callLater(() => {
+                lyricsEditorDialog.active = false
+            })
+        }
+    }
+
+    Loader {
         id: profileDialog
         active: false
         sourceComponent: PlaybackProfileDialog {
@@ -1018,6 +1038,17 @@ ApplicationWindow {
         sourceComponent: PlaylistEditor {
             onClosed: Qt.callLater(() => {
                 playlistEditor.active = false
+                App.trimMemory()
+            })
+        }
+    }
+
+    Loader {
+        id: smartEditor
+        active: false
+        sourceComponent: SmartPlaylistEditor {
+            onClosed: Qt.callLater(() => {
+                smartEditor.active = false
                 App.trimMemory()
             })
         }

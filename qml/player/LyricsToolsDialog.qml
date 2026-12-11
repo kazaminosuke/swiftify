@@ -262,6 +262,18 @@ StyledDialog {
                     }
                 }
                 SettingRow {
+                    objectName: "editLyrics"
+                    available: Player.canAttachLyrics
+                    text: Player.hasLyrics ? qsTr("Edit the lyrics…") : qsTr("Write the lyrics…")
+                    note: qsTr("Change the words, and set when each line is sung.")
+                    symbol: "edit"
+                    interactive: true
+                    onClicked: {
+                        root.accept()
+                        UiState.lyricsEditorRequested(-1)
+                    }
+                }
+                SettingRow {
                     available: Player.canAttachLyrics
                     text: qsTr("Use a lyrics file for this song…")
                     note: qsTr("LRC or TTML")

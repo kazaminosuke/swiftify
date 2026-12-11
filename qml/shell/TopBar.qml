@@ -130,22 +130,22 @@ Item {
                 iconSize: root.compact ? 19 : 26
                 shape: "clover4"
                 symbol: "add"
-                onClicked: Library.selectedPlaylist.isLocal ? UiState.createLocalPlaylistRequested(null) : UiState.beginCreatePlaylist()
+                onClicked: root.newPlaylist()
                 tooltip: qsTr("New Playlist")
             }
             ToolbarButton {
                 effect: ToolbarButton.Pop
-                Reveal.shown: Library.selectedPlaylistEditable
+                Reveal.shown: Library.selectedPlaylistEditable || Library.selectedPlaylist.isSmart
                 size: root.buttonSize
                 iconSize: root.compact ? 19 : 26
                 shape: "puffy"
                 symbol: "edit"
-                onClicked: UiState.editPlaylistRequested()
+                onClicked: root.editPlaylist()
                 tooltip: qsTr("Edit Playlist")
             }
             ToolbarButton {
                 effect: ToolbarButton.Pop
-                Reveal.shown: !Library.selectedPlaylist.isLocal
+                Reveal.shown: !Library.selectedPlaylist.isLocal && !Library.selectedPlaylist.isSmart
                 size: root.buttonSize
                 iconSize: root.compact ? 19 : 26
                 shape: "cookie6"
@@ -294,6 +294,25 @@ Item {
         }
     }
 
+    /// another playlist of the kind that is open
+    function newPlaylist() {
+        if (Library.selectedPlaylist.isLocal) {
+            UiState.createLocalPlaylistRequested(null)
+        } else if (Library.selectedPlaylist.isSmart) {
+            UiState.smartPlaylistRequested("")
+        } else {
+            UiState.beginCreatePlaylist()
+        }
+    }
+
+    function editPlaylist() {
+        if (Library.selectedPlaylist.isSmart) {
+            UiState.smartPlaylistRequested(Library.selectedPlaylist.id)
+        } else {
+            UiState.editPlaylistRequested()
+        }
+    }
+
     MusicPicker {
         id: trackPicker
         playlistId: Library.selectedPlaylist.isLocal ? Library.selectedPlaylist.id : ""
@@ -310,14 +329,14 @@ Item {
             StyledMenuItem {
                 text: qsTr("New Playlist")
                 symbol: "add"
-                onTriggered: Library.selectedPlaylist.isLocal ? UiState.createLocalPlaylistRequested(null) : UiState.beginCreatePlaylist()
+                onTriggered: root.newPlaylist()
             }
             StyledMenuItem {
-                visible: Library.selectedPlaylistEditable
+                visible: Library.selectedPlaylistEditable || Library.selectedPlaylist.isSmart
                 height: visible ? implicitHeight : 0
                 text: qsTr("Edit Playlist")
                 symbol: "edit"
-                onTriggered: UiState.editPlaylistRequested()
+                onTriggered: root.editPlaylist()
             }
             StyledMenuItem {
                 visible: Library.selectedPlaylist.isLocal
@@ -334,25 +353,25 @@ Item {
                 onTriggered: trackPicker.pickFolder()
             }
             StyledMenuItem {
-                visible: Library.youtubeMusic && !Library.selectedPlaylist.isLocal
+                visible: Library.youtubeMusic && !Library.selectedPlaylist.isLocal && !Library.selectedPlaylist.isSmart
                 height: visible ? implicitHeight : 0
                 text: qsTr("Copy Link")
                 symbol: "link"
                 onTriggered: App.copyToClipboard(Library.selectedYoutubePlaylistLink())
             }
             StyledMenuItem {
-                visible: Session.enabled && !Library.selectedPlaylist.isLocal
+                visible: Session.enabled && !Library.selectedPlaylist.isLocal && !Library.selectedPlaylist.isSmart
                 height: visible ? implicitHeight : 0
                 text: qsTr("Open in Spotify")
                 symbol: "open_in_new"
                 onTriggered: App.openUrl(root.playlistLink)
             }
             StyledMenuSeparator {
-                visible: Library.selectedPlaylistEditable
+                visible: Library.selectedPlaylistEditable || Library.selectedPlaylist.isSmart
                 height: visible ? implicitHeight : 0
             }
             StyledMenuItem {
-                visible: Library.selectedPlaylistEditable
+                visible: Library.selectedPlaylistEditable || Library.selectedPlaylist.isSmart
                 height: visible ? implicitHeight : 0
                 text: qsTr("Delete Playlist")
                 symbol: "delete"

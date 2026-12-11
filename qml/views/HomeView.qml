@@ -444,7 +444,7 @@ Flickable {
                 artworkUrl: playlist.artworkUrl
                 fallbackKey: playlist.id.length > 0 ? playlist.id : playlist.name
                 title: playlist.name
-                subtitle: playlist.ownerDisplayName
+                subtitle: playlist.isSmart ? qsTr("Smart Playlists") : playlist.isLocal ? qsTr("Local Files") : playlist.ownerDisplayName
                 onClicked: Library.selectPlaylist(playlist)
             }
         }

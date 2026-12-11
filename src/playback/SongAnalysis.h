@@ -62,6 +62,10 @@ public:
     bool isAvailable() const { return !peaks().isEmpty(); }
     bool isComplete() const { return m_complete; }
 
+    /// the tempo of a song that was heard to its end, as it is kept in
+    /// `cacheDirectory`; 0 when it isn't known
+    static double keptTempo(const QString &cacheDirectory, const Song &song);
+
     /// reads what the core knows now; the timer does this every second
     void poll();
 
@@ -79,7 +83,8 @@ private:
     void follow();
     bool accept(const QJsonObject &snapshot);
     void show(QByteArray peaks, int bucketMs, double bpm, bool complete, bool tempoKnown);
-    QString cachePath() const;
+    QString cachePath() const { return cachePath(m_cacheDirectory, m_song); }
+    static QString cachePath(const QString &cacheDirectory, const Song &song);
     bool loadCache();
     void saveCache();
 

@@ -852,33 +852,6 @@ void Lyrics::markRests(quint32 durationMs)
     lines = std::move(marked);
 }
 
-bool Lyrics::editLine(int index, quint32 start, const QString &text)
-{
-    if (!synchronized || index < 0 || index >= lines.size() || text.trimmed().isEmpty()) {
-        return false;
-    }
-    auto &line = lines[index];
-    line.rest = false;
-    const qint64 delta = qint64(boundedTime(start)) - line.startTimeMs;
-    line.startTimeMs = boundedTime(qint64(line.startTimeMs) + delta);
-    line.endTimeMs = boundedTime(qint64(line.endTimeMs) + delta);
-    for (auto &word : line.backgroundTimings) {
-        word.startTimeMs = boundedTime(qint64(word.startTimeMs) + delta);
-        if (word.endTimeMs) word.endTimeMs = boundedTime(qint64(word.endTimeMs) + delta);
-    }
-    if (line.words == text) {
-        for (auto &word : line.timings) {
-            word.startTimeMs = boundedTime(qint64(word.startTimeMs) + delta);
-            if (word.endTimeMs) word.endTimeMs = boundedTime(qint64(word.endTimeMs) + delta);
-        }
-    } else {
-        line.words = text.trimmed();
-        line.timings.clear();
-    }
-    sortAndFinish(lines);
-    return true;
-}
-
 std::optional<Lyrics> Lyrics::fromJson(const QByteArray &json)
 {
     QJsonParseError error;

@@ -251,11 +251,15 @@ Item {
     MouseArea {
         id: pointer
         anchors.fill: parent
-        enabled: Player.lyricsSynchronized
         hoverEnabled: true
-        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-        acceptedButtons: Qt.LeftButton
-        onClicked: {
+        cursorShape: Player.lyricsSynchronized ? Qt.PointingHandCursor : Qt.ArrowCursor
+        acceptedButtons: (Player.lyricsSynchronized ? Qt.LeftButton : Qt.NoButton)
+                         | (Player.canAttachLyrics ? Qt.RightButton : Qt.NoButton)
+        onClicked: (mouse) => {
+            if (mouse.button === Qt.RightButton) {
+                line.list.openMenu(line, mouse.x, mouse.y)
+                return
+            }
             line.highlighted = true
             flash.restart()
             line.list.seekToLine(line.index)

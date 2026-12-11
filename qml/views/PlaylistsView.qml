@@ -23,17 +23,20 @@ import Swiftify
 
 // My Playlists, or the pinned ones (PlaylistGridView / PinnedPlaylistsView):
 // an adaptive grid of 180-240 px tiles. `local`, it is Local Files: the
-// playlists made on this computer, after a card for every file.
+// playlists made on this computer, after a card for every file. `smart`, it
+// is those that fill themselves, and some more to make.
 GridView {
     id: root
 
     property bool pinnedOnly: false
     property bool local: false
+    property bool smart: false
     readonly property PlaylistListModel source: local ? LocalFiles.playlists
+                                                : smart ? SmartPlaylists.playlists
                                                 : pinnedOnly ? Library.pinnedPlaylists
                                                 : Library.youtubeMusic ? Library.displayedPlaylists : Library.playlists
     /// the library's own list filters and sorts like Albums and Artists
-    readonly property bool showsTools: !local && !pinnedOnly && Library.youtubeMusic && Library.youtubeSignedIn
+    readonly property bool showsTools: !local && !smart && !pinnedOnly && Library.youtubeMusic && Library.youtubeSignedIn
     /// the tiles ahead of the playlists: a new playlist's, then local tracks'
     readonly property int leading: pinnedOnly ? 0 : (local ? 2 : 1)
     readonly property real margin: Appearance.sizes.pageMargin
@@ -45,7 +48,7 @@ GridView {
     readonly property int columns: Math.max(1, Math.floor(available / 200))
     readonly property real tile: Math.max(100, available / columns - 20)
     property playlist menuPlaylist
-    readonly property bool canDelete: local || (Library.youtubeMusic && Library.youtubeSignedIn
+    readonly property bool canDelete: local || smart || menuPlaylist.isSmart || (Library.youtubeMusic && Library.youtubeSignedIn
         && Library.canEditPlaylist(menuPlaylist))
 
     leftMargin: margin - 10
@@ -58,6 +61,13 @@ GridView {
     boundsBehavior: Flickable.StopAtBounds
     reuseItems: true
     ScrollBar.vertical: StyledScrollBar { topPadding: 3 + Appearance.sizes.topBarHeight }
+
+    // what they hold changes with what is listened to
+    Component.onCompleted: {
+        if (smart) {
+            SmartPlaylists.refresh()
+        }
+    }
 
     // the new-playlist tile comes first on the full grid; a persistent model
     // wrapper prevents header destruction (and filter focus loss) while typing.
@@ -78,7 +88,7 @@ GridView {
             anchors.fill: parent
             anchors.topMargin: -24
             anchors.bottomMargin: -24
-            key: root.local ? "local" : root.pinnedOnly ? "pinned" : "playlists"
+            key: root.local ? "local" : root.smart ? "smart" : root.pinnedOnly ? "pinned" : "playlists"
             count: 4
             maximumSize: 150
         }
@@ -111,7 +121,7 @@ GridView {
         TitleText {
             x: 10
             y: 32 - height / 2
-            text: root.local ? qsTr("Local Files") : root.pinnedOnly ? qsTr("Pinned Playlists") : qsTr("My Playlists")
+            text: root.local ? qsTr("Local Files") : root.smart ? qsTr("Smart Playlists") : root.pinnedOnly ? qsTr("Pinned Playlists") : qsTr("My Playlists")
             font.pixelSize: Appearance.fontSize.display
             font.weight: Font.Bold
         }
@@ -149,11 +159,32 @@ GridView {
 
     footer: Item {
         readonly property bool asksForFolder: root.local && LocalFiles.sources.length === 0
-        readonly property bool asksForAccount: !root.local && !root.pinnedOnly && Library.youtubeMusic
+        readonly property bool asksForAccount: !root.local && !root.smart && !root.pinnedOnly && Library.youtubeMusic
                                                && !Library.youtubeSignedIn && root.source.count === 0
 
         width: root.available
-        height: prompt.active ? prompt.height + 48 : 0
+        height: prompt.active ? prompt.height + 48 : templates.active ? templates.height + 48 : 0
+
+        Loader {
+            id: templates
+            x: 10
+            y: 12
+            width: parent.width - 20
+            active: root.smart
+            sourceComponent: Column {
+                spacing: 16
+
+                SectionHeader {
+                    width: parent.width
+                    title: qsTr("Make One")
+                    symbol: "auto_awesome"
+                    iconShape: "sunny"
+                }
+                SmartTemplates {
+                    width: parent.width
+                }
+            }
+        }
 
         Loader {
             id: prompt
@@ -240,7 +271,8 @@ GridView {
             colBackground: Appearance.colors.surfaceContainerHigh
             colBackgroundHover: Appearance.colors.surfaceContainerHighest
             // a local one holds files, and is kept on this computer
-            onClicked: root.local ? UiState.createLocalPlaylistRequested(null) : UiState.beginCreatePlaylist()
+            onClicked: root.local ? UiState.createLocalPlaylistRequested(null)
+                     : root.smart ? UiState.smartPlaylistRequested("") : UiState.beginCreatePlaylist()
 
             contentItem: Column {
                 spacing: 10
@@ -263,7 +295,7 @@ GridView {
                 }
                 StyledText {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: qsTr("New Playlist")
+                    text: root.smart ? qsTr("New Smart Playlist") : qsTr("New Playlist")
                     font.weight: Font.DemiBold
                 }
             }
@@ -293,6 +325,13 @@ GridView {
                     }
                     Library.togglePinned(root.menuPlaylist)
                 }
+            }
+            StyledMenuItem {
+                visible: root.menuPlaylist.isSmart
+                height: visible ? implicitHeight : 0
+                text: qsTr("Edit Rules")
+                symbol: "edit"
+                onTriggered: UiState.smartPlaylistRequested(root.menuPlaylist.id)
             }
             // spotify's are deleted from their own page, a local one from
             // here too: nothing else lists it

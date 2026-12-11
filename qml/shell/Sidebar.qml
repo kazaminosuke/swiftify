@@ -30,7 +30,7 @@ Item {
     /// its icons alone, their names in tooltips
     property bool rail: false
     property playlist menuPlaylist
-    readonly property bool menuPlaylistEditable: menuPlaylist.isLocal || (Library.youtubeMusic
+    readonly property bool menuPlaylistEditable: menuPlaylist.isLocal || menuPlaylist.isSmart || (Library.youtubeMusic
         ? Library.youtubeSignedIn && Library.canEditPlaylist(menuPlaylist)
         : menuPlaylist.isCollaborative || (Library.profileId.length > 0 && menuPlaylist.ownerId === Library.profileId))
 
@@ -169,6 +169,17 @@ Item {
                 }
             }
 
+            NavigationItem {
+                objectName: "smartPlaylistsItem"
+                width: parent.width
+                compact: root.rail
+                text: qsTr("Smart Playlists")
+                iconShape: "sunny"
+                symbol: "auto_awesome"
+                selected: root.isSelected(Library.Page.SmartPlaylists)
+                          || (root.isSelected(Library.Page.Playlist) && Library.selectedPlaylist.isSmart)
+                onClicked: Library.showSmartPlaylists()
+            }
             NavigationItem {
                 width: parent.width
                 compact: root.rail

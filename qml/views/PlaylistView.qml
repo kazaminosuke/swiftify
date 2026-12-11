@@ -64,7 +64,7 @@ Item {
         showsEmpty: Library.playlistSongs.count === 0 || Library.displayedPlaylistSongs.count === 0
         emptySymbol: Library.playlistSongs.count === 0 ? "music_note" : "search_off"
         emptyTitle: Library.playlistSongs.count === 0 ? qsTr("No Songs") : qsTr("No Results for “%1”").arg(Library.playlistFilterQuery.trim())
-        emptyDescription: Library.playlistSongs.count > 0 ? qsTr("Check the spelling or try a new search.") : root.playlist.isLocal ? qsTr("Add tracks from anywhere on your computer, or drop them here.") : qsTr("Add songs from Search using the More menu.")
+        emptyDescription: Library.playlistSongs.count > 0 ? qsTr("Check the spelling or try a new search.") : root.playlist.isLocal ? qsTr("Add tracks from anywhere on your computer, or drop them here.") : root.playlist.isSmart ? qsTr("No songs meet its rules yet. Songs you play here are added as you listen.") : qsTr("Add songs from Search using the More menu.")
 
         MusicPicker {
             id: trackPicker
@@ -74,10 +74,10 @@ Item {
         hero: CollectionHero {
             artworkUrl: root.playlist.artworkUrl
             fallbackKey: root.playlist.id.length > 0 ? root.playlist.id : root.playlist.name
-            kind: root.playlist.isLocal ? "LOCAL PLAYLIST" : "PLAYLIST"
+            kind: root.playlist.isLocal ? "LOCAL PLAYLIST" : root.playlist.isSmart ? "SMART PLAYLIST" : "PLAYLIST"
             title: root.playlist.name
             description: root.playlist.description
-            facts: Format.joined([root.playlist.ownerDisplayName, Format.songCount(root.playlist.songCount), Format.totalDuration(Library.playlistSongs.totalDurationMs)], "  •  ")
+            facts: Format.joined([root.playlist.isSmart ? "" : root.playlist.ownerDisplayName, Format.songCount(root.playlist.isSmart ? Library.playlistSongs.count : root.playlist.songCount), Format.totalDuration(Library.playlistSongs.totalDurationMs)], "  •  ")
 
             actions: [
                 HeroButton {
@@ -128,6 +128,14 @@ Item {
                     text: qsTr("Add Tracks")
                     busy: LocalFiles.copying
                     onClicked: trackPicker.pickFiles()
+                },
+                HeroButton {
+                    objectName: "editRulesButton"
+                    visible: root.playlist.isSmart
+                    variant: TextButton.Tonal
+                    symbol: "edit"
+                    text: qsTr("Edit Rules")
+                    onClicked: UiState.smartPlaylistRequested(root.playlist.id)
                 },
                 // its own speed, curve, crossfade and silence skipping
                 TextButton {

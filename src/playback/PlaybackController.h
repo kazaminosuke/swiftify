@@ -100,7 +100,6 @@ class PlaybackController : public QObject {
     Q_PROPERTY(int firstSungLyric READ firstSungLyric NOTIFY sungLyricsChanged FINAL)
     Q_PROPERTY(int lastSungLyric READ lastSungLyric NOTIFY sungLyricsChanged FINAL)
     Q_PROPERTY(int activeLyricWord READ activeLyricWord NOTIFY activeLyricWordChanged FINAL)
-    Q_PROPERTY(bool canEditLyrics READ canEditLyrics NOTIFY lyricsChanged FINAL)
     /// the song can take a lyrics file of the person's own
     Q_PROPERTY(bool canAttachLyrics READ canAttachLyrics NOTIFY lyricsChanged FINAL)
     /// the current song shows a lyrics file kept for it on this computer
@@ -201,7 +200,6 @@ public:
     /// the synchronized line sung at `positionMs` of the song, offsets
     /// applied; empty between lines and for unsynchronized lyrics
     Q_INVOKABLE QString lyricLineTextAt(int positionMs) const;
-    bool canEditLyrics() const;
     int lyricsDelayMs() const { return m_lyricsDelayMs; }
     int lyricsOffsetMs() const;
     void setLyricsDelayMs(int delayMs);
@@ -296,8 +294,6 @@ public:
     /// shows a side panel, or puts it away if it is the one shown
     Q_INVOKABLE void toggleSidePanel(const QString &panel);
     Q_INVOKABLE void seekToLyricLine(int index);
-    Q_INVOKABLE QVariantMap lyricLineForEditing(int index) const;
-    Q_INVOKABLE bool saveLyricLine(int index, QString timeMs, QString text);
     /// copies an .lrc or .ttml file to this computer's lyrics for the current
     /// song, where it takes priority over every provider
     Q_INVOKABLE bool attachLyricsFile(const QUrl &file);

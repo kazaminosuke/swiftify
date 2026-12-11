@@ -57,6 +57,7 @@ Item {
         case Library.Page.Playlist: return playlistPage
         case Library.Page.Album: return albumPage
         case Library.Page.Artist: return artistPage
+        case Library.Page.SmartPlaylists: return smartPage
         case Library.Page.LocalFiles: return localFilesPage
         case Library.Page.LocalTracks: return localTracksPage
         case Library.Page.Stats: return statsPage
@@ -240,6 +241,7 @@ Item {
     Component { id: albumPage; AlbumView {} }
     Component { id: artistPage; ArtistView {} }
     Component { id: localFilesPage; LocalFilesView {} }
+    Component { id: smartPage; PlaylistsView { smart: true } }
     Component { id: localTracksPage; LocalTracksView {} }
     Component { id: statsPage; StatsView {} }
     Component { id: albumsPage; CollectionGridView {} }

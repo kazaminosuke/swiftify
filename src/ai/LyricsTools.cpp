@@ -720,6 +720,20 @@ void LyricsTools::keep()
     emit lyricsChanged();
 }
 
+bool LyricsTools::keepEdited(const Song &song, const Lyrics &lyrics)
+{
+    // another song may be playing by now
+    if (song.uri != m_song.uri) return m_player->keepLyrics(song, lyrics.toTtml());
+    const int delay = m_player->lyricsDelayMs();
+    if (!keepShown(lyrics)) return false;
+    m_player->setLyricsDelayMs(delay);
+    m_error.clear();
+    m_outcome = tr("The lyrics were saved.");
+    emit jobChanged();
+    emit lyricsChanged();
+    return true;
+}
+
 void LyricsTools::discard()
 {
     if (!isPreviewing()) return;

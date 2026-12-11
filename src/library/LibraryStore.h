@@ -44,6 +44,7 @@ namespace swiftify {
 
 class ErrorCenter;
 class LocalLibrary;
+class SmartPlaylists;
 class PlaybackController;
 class Settings;
 class SpotifySession;
@@ -210,7 +211,7 @@ public:
     /// LocalFiles is the grid of playlists made on this computer, opening on
     /// LocalTracks, every music file of the person's own as a list
     enum class Page { Home, Search, Songs, Playlists, PinnedPlaylists, Playlist, Album, Artist, LocalFiles, LocalTracks, Stats,
-                      Albums, Artists, History };
+                      Albums, Artists, History, SmartPlaylists };
     Q_ENUM(Page)
     enum class SortOrder { Playlist, Title, Artist, Album, Duration };
     Q_ENUM(SortOrder)
@@ -229,6 +230,8 @@ public:
     /// playlists made on this computer open, and are edited, like the
     /// person's own spotify playlists
     void attachLocalFiles(LocalLibrary *localFiles);
+    /// and those that fill themselves open like any other
+    void attachSmartPlaylists(SmartPlaylists *smart);
 
     Page page() const { return m_destination.page; }
     QString selectedPlaylistId() const { return m_destination.page == Page::Playlist ? m_destination.playlistId : QString(); }
@@ -381,6 +384,7 @@ public:
     Q_INVOKABLE void showPinnedPlaylists();
     /// music files of the person's own (LocalLibrary): the playlists made of
     /// them, and a way to all of them
+    Q_INVOKABLE void showSmartPlaylists();
     Q_INVOKABLE void showLocalFiles();
     /// every music file of the person's own, as a list
     Q_INVOKABLE void showLocalTracks();
@@ -508,6 +512,10 @@ private:
     /// the open playlist's songs again, once a playlist made here or the
     /// files it holds changed
     void refreshLocalPlaylist();
+    /// a playlist kept on this computer, and what it holds
+    bool isKeptHere(const QString &id) const;
+    Playlist keptHere(const QString &id) const;
+    QList<Song> songsKeptHere(const QString &id) const;
     void removeFromLocalPlaylist(const Song &song, const Playlist &playlist);
     void deleteLocalPlaylist(const Playlist &playlist);
 
@@ -602,6 +610,7 @@ private:
     QSet<QString> m_youtubeHomeUris;
     QPointer<PlaybackController> m_attachedPlayer;
     LocalLibrary *m_localFiles = nullptr;
+    SmartPlaylists *m_smart = nullptr;
 
     Destination m_destination;
     QList<Destination> m_history;

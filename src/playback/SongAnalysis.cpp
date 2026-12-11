@@ -210,11 +210,23 @@ void SongAnalysis::show(QByteArray peaks, int bucketMs, double bpm, bool complet
     emit changed();
 }
 
-QString SongAnalysis::cachePath() const
+QString SongAnalysis::cachePath(const QString &cacheDirectory, const Song &song)
 {
-    if (m_cacheDirectory.isEmpty() || !m_song.isYoutubeMusic() || m_song.uri.isEmpty()) return {};
-    const QByteArray name = QCryptographicHash::hash(m_song.uri.toUtf8(), QCryptographicHash::Sha256).toHex();
-    return m_cacheDirectory + QLatin1Char('/') + QString::fromLatin1(name) + QStringLiteral(".peaks");
+    if (cacheDirectory.isEmpty() || !song.isYoutubeMusic() || song.uri.isEmpty()) return {};
+    const QByteArray name = QCryptographicHash::hash(song.uri.toUtf8(), QCryptographicHash::Sha256).toHex();
+    return cacheDirectory + QLatin1Char('/') + QString::fromLatin1(name) + QStringLiteral(".peaks");
+}
+
+double SongAnalysis::keptTempo(const QString &cacheDirectory, const Song &song)
+{
+    QFile file(cachePath(cacheDirectory, song));
+    if (file.fileName().isEmpty() || !file.open(QIODevice::ReadOnly)) return 0;
+    const QByteArray header = file.read(kHeaderBytes);
+    if (header.size() != kHeaderBytes || std::memcmp(header.constData(), kMagic, 4) != 0) return 0;
+    const quint32 bits = qFromLittleEndian<quint32>(header.constData() + 6);
+    float bpm = 0;
+    std::memcpy(&bpm, &bits, sizeof bpm);
+    return std::isfinite(bpm) && bpm > 0 && bpm < 400 ? bpm : 0;
 }
 
 bool SongAnalysis::loadCache()

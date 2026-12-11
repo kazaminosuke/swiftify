@@ -140,6 +140,8 @@ QtObject {
     /// a music file of one's own, to edit what its tags say
     signal editLocalTrackRequested(song song)
     signal editPlaylistRequested()
+    /// the rules of a playlist that fills itself; a new one's, with no id
+    signal smartPlaylistRequested(string id)
     signal deletePlaylistRequested(playlist playlist)
     signal settingsRequested()
     /// the page the settings open at, and were last left at
@@ -167,6 +169,8 @@ QtObject {
     signal lyricsToolsRequested()
     /// other lyrics for the playing song
     signal lyricsFinderRequested()
+    /// the lyrics of the playing song to be edited, at one of their lines (or -1)
+    signal lyricsEditorRequested(int line)
     /// the playback profile of an album ("album:<id>") or a playlist
     signal playbackProfileRequested(string collection, string name)
 

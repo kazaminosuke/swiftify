@@ -31,6 +31,7 @@ of the retired YouTube integration and earlier verification limits.
 
 - [機能拡充・保守（2026-12-10）](audits/2026-12-10.md) and its [handoff](handoff-2026-12-10.md)
 - [UI 改善・AI 統合・音声の修正（2026-12-11）](audits/2026-12-11.md)
+- [歌詞・再生・ライブラリの機能拡充（2026-12-11〜12）](audits/2026-12-11-features.md)
 
 ## Lyrics alignment, November 2026 JST
 
