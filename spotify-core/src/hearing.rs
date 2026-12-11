@@ -36,7 +36,8 @@ const PASSED: f64 = 0.94;
 
 /// the whole of a recording, or an error once `cancellation` is cancelled
 pub(crate) fn hear(media: &PlaybackMedia, cancellation: &MediaCancellation) -> Result<Vec<i16>, String> {
-    let decoder = media.open(cancellation.clone())?.decoder;
+    let opened = media.open(cancellation.clone())?;
+    let (decoder, failure) = (opened.decoder, opened.failure);
     let channels = usize::from(decoder.channels().max(1));
     let mut converter = Converter::new(decoder.sample_rate());
     let mut heard = Vec::new();
@@ -62,6 +63,11 @@ pub(crate) fn hear(media: &PlaybackMedia, cancellation: &MediaCancellation) -> R
     }
     if cancellation.is_cancelled() {
         return Err("cancelled".to_owned());
+    }
+    // a read that fails ends the sound as its end would, and words would be
+    // found in whatever came before
+    if let Some(kind) = failure.kind() {
+        return Err(format!("could not read audio input: {kind}"));
     }
     converter.finish(&mut heard);
     Ok(heard)
@@ -201,6 +207,33 @@ mod tests {
         let heard = hear(&media, &MediaCancellation::default()).unwrap();
         assert!(heard.len().abs_diff(8_000) <= 2, "{}", heard.len());
         assert!((loudness(&heard) - 0.25 / 2f64.sqrt()).abs() < 0.01);
+
+        // half of it, and then a refusal
+        struct Cut(std::path::PathBuf);
+        impl swiftify_native_audio::media::MediaProvider for Cut {
+            fn open(&self) -> std::io::Result<swiftify_native_audio::media::MediaInput> {
+                struct Half(std::io::Cursor<Vec<u8>>, u64);
+                impl std::io::Read for Half {
+                    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+                        if self.0.position() >= self.1 {
+                            return Err(std::io::ErrorKind::PermissionDenied.into());
+                        }
+                        self.0.read(out)
+                    }
+                }
+                impl std::io::Seek for Half {
+                    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+                        self.0.seek(to)
+                    }
+                }
+                let bytes = std::fs::read(&self.0)?;
+                let len = bytes.len() as u64;
+                let half = Half(std::io::Cursor::new(bytes), len / 2);
+                Ok(swiftify_native_audio::media::MediaInput::new(half, Some(len), Some("wav".to_owned())))
+            }
+        }
+        let cut = PlaybackMedia::Provider(std::sync::Arc::new(Cut(file.path().to_owned())));
+        assert!(hear(&cut, &MediaCancellation::default()).is_err());
 
         let stopped = MediaCancellation::default();
         stopped.cancel();

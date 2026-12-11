@@ -1887,6 +1887,30 @@ private slots:
         QCOMPARE(rig.errors.message(), QStringLiteral("YouTube Music refused this request."));
     }
 
+    void aRefusedStreamIsAskedForOnceMore()
+    {
+        RadioRig rig;
+        const Song song = youtubeSong(1);
+        rig.player.play(song, {song});
+        Rig::settle();
+        auto load = rig.core.take(QStringLiteral("playTrack"));
+        QVERIFY(load);
+        load->succeed();
+        QTRY_VERIFY(rig.player.isPlaying());
+        rig.core.position = 57'000;
+        rig.core.inputError = true;
+        rig.core.refused = true;
+        // its address may have expired: a new one is asked for
+        QTRY_VERIFY_WITH_TIMEOUT(rig.player.isReconnecting(), 4000);
+        std::shared_ptr<PendingCall> again;
+        QTRY_VERIFY_WITH_TIMEOUT(again || (again = rig.core.take(QStringLiteral("playTrack"))), 4000);
+        again->succeed();
+        // refused again, it is said and left at that
+        QTRY_VERIFY_WITH_TIMEOUT(rig.errors.message().startsWith(QLatin1StringView("YouTube Music stopped sending this song.")), 4000);
+        QVERIFY(!rig.player.isReconnecting());
+        QVERIFY(!rig.player.isPlaying());
+    }
+
     void lateYoutubeLyricsFallbackDoesNotReplaceTheNextTrack()
     {
         RadioRig rig;

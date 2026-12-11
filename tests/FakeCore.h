@@ -204,6 +204,10 @@ public:
     bool sessionIsValid() const override { return sessionValid; }
     bool audioOutputStalled() const override { return stalled; }
     quint32 playbackPositionMs() const override { return position; }
+    PlaybackClock playbackClock() const override { return {position, duration, 0, false, inputError, refused}; }
+    /// what plays stopped reading, or was refused the rest
+    bool inputError = false;
+    bool refused = false;
     quint32 playbackDurationMs() const override { return duration; }
     bool takeEndOfTrack() override { return std::exchange(endOfTrack, false); }
 

@@ -195,6 +195,8 @@ enum {
     SWIFTIFY_CLOCK_LATENCY_VALID = 2u,
     SWIFTIFY_CLOCK_DRAINED = 4u,
     SWIFTIFY_CLOCK_INPUT_ERROR = 8u,
+    /* with an input error: the service refused to send more */
+    SWIFTIFY_CLOCK_REFUSED = 16u,
 };
 
 bool swiftify_core_playback_clock(const SwiftifyCore *core, SwiftifyPlaybackClock *output);

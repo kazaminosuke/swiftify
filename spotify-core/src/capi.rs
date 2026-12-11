@@ -1096,7 +1096,8 @@ pub unsafe extern "C" fn swiftify_core_playback_clock(
     let flags = u32::from(clock.local)
         | (u32::from(clock.latency_ms.is_some()) << 1)
         | (u32::from(clock.drained) << 2)
-        | (u32::from(clock.input_error) << 3);
+        | (u32::from(clock.input_error) << 3)
+        | (u32::from(clock.refused) << 4);
     // SAFETY: the caller supplies writable memory and need not initialize it.
     unsafe {
         output.write(SwiftifyPlaybackClock {

@@ -56,6 +56,14 @@ for path in list((root / "qml").rglob("*.qml")) + list((root / "src").rglob("*.c
         for match in re.finditer(pattern, text):
             sources.append((path.relative_to(root), json.loads(match.group(1))))
 
+# what the core says of YouTube Music comes up in the app as it is
+core = pathlib.Path("spotify-core/src/youtube/mod.rs")
+display = (root / core).read_text(encoding="utf-8").split("impl std::fmt::Display for YoutubeError", 1)[1].split("\n}\n", 1)[0]
+for match in re.finditer(rf'(?:=>|write!\(f,)\s*({literal})', display):
+    message = re.sub(r"\{\w*\}", "%1", json.loads(match.group(1)))
+    if not message.startswith("handled"):
+        sources.append((core, message))
+
 for name, catalog_path, plural_forms, flag in languages:
     if flag is not None and not is_language_enabled(flag):
         print(f"Skipped {name} translations (disabled in src/app/Translations.h).")

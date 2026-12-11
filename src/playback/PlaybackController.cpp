@@ -61,6 +61,8 @@ namespace {
 
 PlaybackController *s_instance = nullptr;
 
+/// the core's word for a stream cut off by a refusal (local_seek in lib.rs)
+const QString kStreamRefused = QStringLiteral("YouTube Music stopped sending this song.");
 const QString kCatchphrase = QStringLiteral("i mean i guess bro");
 const QString kVolumeKey = QStringLiteral("playerVolume");
 const QString kVolumeBeforeMuteKey = QStringLiteral("playerVolumeBeforeMute");
@@ -416,7 +418,10 @@ PlaybackController *PlaybackController::create(QQmlEngine *, QJSEngine *)
 void PlaybackController::reportError(const QString &context, const QString &message)
 {
     qCWarning(lcPlayer).noquote() << context << ':' << message;
-    m_errors->show(message);
+    // without an account YouTube Music sends the first minute or so of some songs
+    m_errors->show(message == kStreamRefused && !m_youtubeSignedIn
+                       ? tr("YouTube Music stopped sending this song. Connecting your account may let it play on.")
+                       : message);
 }
 
 void PlaybackController::setStatus(const QString &status)
@@ -1774,8 +1779,14 @@ void PlaybackController::pollPlayback()
         pause();
         m_playbackNeedsLoad = true;
         m_resumePositionMs = position;
-        if (!scheduleNetworkRetry(tr("The connection to YouTube Music dropped. Reconnecting…"))) {
-            reportError(tr("Playing music"), tr("The audio input stopped responding."));
+        // refused, the stream's address may only have expired, so it is asked
+        // for once more and then left alone
+        const bool again = !clock.refused || m_networkRetries == 0;
+        if (!again) {
+            m_networkRetries = 0;
+        }
+        if (!again || !scheduleNetworkRetry(tr("The connection to YouTube Music dropped. Reconnecting…"))) {
+            reportError(tr("Playing music"), clock.refused ? kStreamRefused : tr("The audio input stopped responding."));
         }
         return;
     }

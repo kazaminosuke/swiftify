@@ -462,7 +462,8 @@ PlaybackClock RustCore::playbackClock() const
     SwiftifyPlaybackClock clock{};
     swiftify_core_playback_clock(m_core, &clock);
     return {clock.position_ms, clock.duration_ms, clock.revision,
-            bool(clock.flags & SWIFTIFY_CLOCK_LOCAL), bool(clock.flags & SWIFTIFY_CLOCK_INPUT_ERROR)};
+            bool(clock.flags & SWIFTIFY_CLOCK_LOCAL), bool(clock.flags & SWIFTIFY_CLOCK_INPUT_ERROR),
+            bool(clock.flags & SWIFTIFY_CLOCK_REFUSED)};
 }
 
 bool RustCore::takeEndOfTrack() { return swiftify_core_take_end_of_track(m_core); }

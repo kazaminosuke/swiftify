@@ -41,6 +41,8 @@ struct PlaybackClock {
     quint64 revision = 0;
     bool local = false;
     bool inputError = false;
+    /// the input error is the service refusing to send more of the song
+    bool refused = false;
 };
 
 /// what the player asks of the audio core: the rust core in the app, a fake in

@@ -1025,5 +1025,20 @@
   "Delete": "Löschen",
   "Readings of Japanese lyrics": "Lesungen japanischer Songtexte",
   "Playback position": "Wiedergabeposition",
-  "Volume": "Lautstärke"
+  "Volume": "Lautstärke",
+  "YouTube Music stopped sending this song.": "YouTube Music hat die Übertragung dieses Songs abgebrochen.",
+  "YouTube Music stopped sending this song. Connecting your account may let it play on.": "YouTube Music hat die Übertragung dieses Songs abgebrochen. Mit verbundenem Konto lässt er sich eventuell weiter abspielen.",
+  "Could not seek within the YouTube Music stream.": "Im YouTube-Music-Stream konnte nicht gesprungen werden.",
+  "Could not communicate with YouTube Music.": "Keine Verbindung zu YouTube Music.",
+  "Invalid YouTube Music request.": "Ungültige Anfrage an YouTube Music.",
+  "Swiftify could not read the current YouTube Music player.": "Swiftify konnte den aktuellen YouTube-Music-Player nicht lesen.",
+  "This item is unavailable on YouTube Music.": "Dieser Inhalt ist auf YouTube Music nicht verfügbar.",
+  "YouTube Music did not confirm the supplied signed-in session.": "YouTube Music hat die Anmeldung nicht bestätigt.",
+  "YouTube Music refused this request.": "YouTube Music hat diese Anfrage abgelehnt.",
+  "YouTube Music returned HTTP %1.": "YouTube Music antwortete mit HTTP %1.",
+  "YouTube Music returned an unexpected response.": "YouTube Music hat unerwartet geantwortet.",
+  "YouTube Music returned an unsupported audio locator.": "YouTube Music hat eine nicht unterstützte Audioquelle geliefert.",
+  "YouTube Music audio worker failed": "Die Audioverarbeitung für YouTube Music ist fehlgeschlagen",
+  "Spotify will not play this track.": "Spotify spielt diesen Song nicht ab.",
+  "could not open audio input: %1": "Audioquelle konnte nicht geöffnet werden: %1"
 }

@@ -1054,5 +1054,20 @@
   "Delete": "削除",
   "Readings of Japanese lyrics": "日本語の歌詞の読みがな",
   "Playback position": "再生位置",
-  "Volume": "音量"
+  "Volume": "音量",
+  "YouTube Music stopped sending this song.": "YouTube Music がこの曲の配信を途中で止めました。",
+  "YouTube Music stopped sending this song. Connecting your account may let it play on.": "YouTube Music がこの曲の配信を途中で止めました。アカウントを接続すると続きを再生できることがあります。",
+  "Could not seek within the YouTube Music stream.": "YouTube Music の配信の中で再生位置を移動できませんでした。",
+  "Could not communicate with YouTube Music.": "YouTube Music と通信できませんでした。",
+  "Invalid YouTube Music request.": "YouTube Music への要求が正しくありません。",
+  "Swiftify could not read the current YouTube Music player.": "YouTube Music の現在のプレーヤーを読み取れませんでした。",
+  "This item is unavailable on YouTube Music.": "この項目は YouTube Music で利用できません。",
+  "YouTube Music did not confirm the supplied signed-in session.": "YouTube Music でログイン状態を確認できませんでした。",
+  "YouTube Music refused this request.": "YouTube Music に要求を拒否されました。",
+  "YouTube Music returned HTTP %1.": "YouTube Music がエラーを返しました（HTTP %1）。",
+  "YouTube Music returned an unexpected response.": "YouTube Music から予期しない応答が返されました。",
+  "YouTube Music returned an unsupported audio locator.": "YouTube Music から対応していない形式の音声が返されました。",
+  "YouTube Music audio worker failed": "YouTube Music の音声処理に失敗しました",
+  "Spotify will not play this track.": "Spotify ではこの曲を再生できません。",
+  "could not open audio input: %1": "音声を開けませんでした：%1"
 }

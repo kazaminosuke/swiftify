@@ -244,6 +244,8 @@ pub(crate) struct PlaybackClock {
     pub(crate) local: bool,
     pub(crate) drained: bool,
     pub(crate) input_error: bool,
+    /// the input error is the service's refusal
+    pub(crate) refused: bool,
 }
 
 pub struct SpotifyCore {
@@ -1090,6 +1092,7 @@ impl SpotifyCore {
                 local: true,
                 drained,
                 input_error: snapshot.is_some_and(|snap| snap.input_error.is_some()),
+                refused: snapshot.is_some_and(|snap| snap.input_error == Some(std::io::ErrorKind::PermissionDenied)),
             };
         }
         self.timeline.lock().map_or_else(|_| PlaybackClock::default(), |timeline| {
@@ -1703,6 +1706,11 @@ impl SpotifyCore {
             let seek = opened.decoder.try_seek(offset);
             if seek.is_ok() && opened.seek_failure.kind().is_none() && opened.failure.kind().is_none() {
                 return Ok(opened);
+            }
+            if !local && [&opened.seek_failure, &opened.failure]
+                .iter().any(|failure| failure.kind() == Some(std::io::ErrorKind::PermissionDenied))
+            {
+                return Err("YouTube Music stopped sending this song.".to_owned());
             }
             if !local {
                 return Err("Could not seek within the YouTube Music stream.".to_owned());
