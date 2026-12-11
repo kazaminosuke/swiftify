@@ -308,17 +308,17 @@ StyledDialog {
         onClicked: root.addRule()
     }
 
-    Row {
+    Flow {
         width: parent.width
         spacing: 12
 
         StyledText {
-            anchors.verticalCenter: parent.verticalCenter
+            height: 40
+            verticalAlignment: Text.AlignVCenter
             text: qsTr("Order")
             color: Appearance.colors.onSurfaceVariant
         }
         ChoiceButton {
-            anchors.verticalCenter: parent.verticalCenter
             width: 210
             options: root.sorts
             value: root.sort
@@ -328,13 +328,13 @@ StyledDialog {
             }
         }
         StyledText {
-            anchors.verticalCenter: parent.verticalCenter
+            height: 40
+            verticalAlignment: Text.AlignVCenter
             text: qsTr("At most")
             color: Appearance.colors.onSurfaceVariant
         }
         OutlinedTextField {
             id: limitField
-            anchors.verticalCenter: parent.verticalCenter
             width: 110
             height: 40
             inputItem.anchors.topMargin: 10

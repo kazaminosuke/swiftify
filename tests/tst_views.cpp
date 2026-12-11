@@ -3655,7 +3655,7 @@ private slots:
             return nullptr;
         };
         Song heard;
-        heard.uri = QStringLiteral("ytmusic:track:abcdefghijk");
+        heard.uri = QStringLiteral("youtube:track:abcdefghijk");
         heard.name = QStringLiteral("Heard");
         heard.artists = QStringLiteral("Someone");
         heard.durationMs = 200'000;

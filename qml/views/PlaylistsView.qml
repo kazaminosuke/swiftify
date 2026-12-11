@@ -295,6 +295,9 @@ GridView {
                 }
                 StyledText {
                     anchors.horizontalCenter: parent.horizontalCenter
+                    width: Math.min(implicitWidth, root.tile - 16)
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
                     text: root.smart ? qsTr("New Smart Playlist") : qsTr("New Playlist")
                     font.weight: Font.DemiBold
                 }

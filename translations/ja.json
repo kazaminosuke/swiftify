@@ -1186,7 +1186,7 @@
   "Edit the lyrics…": "歌詞を編集…",
   "Write the lyrics…": "歌詞を書く…",
   "Change the words, and set when each line is sung.": "言葉を直したり、各行の歌い出しを合わせたりできます。",
-  "The lyrics were saved.": "歌詞を保存しました。",
+  "The lyrics were saved.": "保存しました。",
   "The lyrics could not be saved.": "歌詞を保存できませんでした。",
   "%n lines have no time yet. Saved now, they would be spread between the others.": [
     "時刻のない行が %n 行あります。保存すると、前後の行の間に割り振ります。"

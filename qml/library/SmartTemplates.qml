@@ -54,6 +54,9 @@ Flow {
           sort: "random", limit: 50 }
     ]
 
+    /// as many side by side as there is room for
+    readonly property int columns: Math.max(1, Math.floor((width + spacing) / (260 + spacing)))
+
     spacing: 12
 
     Repeater {
@@ -65,7 +68,7 @@ Flow {
             required property var modelData
 
             objectName: "smartTemplate"
-            width: Math.min(300, root.width)
+            width: Math.floor((root.width - (root.columns - 1) * root.spacing) / root.columns)
             height: 72
             padding: 0
             buttonRadius: Appearance.rounding.large
