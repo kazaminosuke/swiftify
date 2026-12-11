@@ -244,6 +244,7 @@ void Settings::load()
     m_crossfadeDurationSeconds = std::clamp(
         stored<int>(m_store, "crossfadeDurationSeconds", m_crossfadeDurationSeconds), 1, 12);
     m_crossfadeWithinAlbums = stored<bool>(m_store, "crossfadeWithinAlbums", m_crossfadeWithinAlbums);
+    m_automix = stored<bool>(m_store, "automix", m_automix);
     m_shuffleMode = stored<QString>(m_store, "shuffleMode", m_shuffleMode);
     m_historyPausedUntil = stored<qint64>(m_store, "historyPausedUntil", m_historyPausedUntil);
     m_youtubeHistory = stored<bool>(m_store, "youtubeHistory", m_youtubeHistory);
@@ -739,6 +740,16 @@ void Settings::setCrossfadeWithinAlbums(bool value)
     m_crossfadeWithinAlbums = value;
     m_store.setValue(QStringLiteral("crossfadeWithinAlbums"), value);
     emit crossfadeWithinAlbumsChanged();
+}
+
+void Settings::setAutomix(bool value)
+{
+    if (m_automix == value) {
+        return;
+    }
+    m_automix = value;
+    m_store.setValue(QStringLiteral("automix"), value);
+    emit automixChanged();
 }
 
 void Settings::setShuffleMode(const QString &value)

@@ -1106,5 +1106,7 @@
   "Words only: vocal synthesizer songs": "同期なしの歌詞（ボカロ曲など）",
   "Songs in the folders you add appear here. You can also drop them onto the window.": "追加したフォルダーの曲がここに表示されます。ウィンドウへのドラッグ＆ドロップでも追加できます。",
   "Turn Off Karaoke": "カラオケをオフ",
-  "Turns down the singer, and whatever else is in the middle of the recording.": "ボーカルなど、左右の中央で鳴っている音を小さくします。"
+  "Turns down the singer, and whatever else is in the middle of the recording.": "ボーカルなど、左右の中央で鳴っている音を小さくします。",
+  "Automix": "Automix",
+  "When two songs are close in tempo, the next one comes in on the beat, as fast as the one before, and then eases into its own tempo.": "2曲のテンポが近いときは、次の曲を前の曲のテンポと拍に合わせて重ね、その後で元のテンポに戻します。"
 }

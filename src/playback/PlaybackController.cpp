@@ -193,6 +193,17 @@ PlaybackController::PlaybackController(PlaybackCore *core, SpotifySession *sessi
     };
     m_visualizersEnabled = m_settings->anyVisualizerEnabled();
     connect(m_settings, &Settings::crossfadeEnabledChanged, this, [this] { preloadNextTrack(); });
+    const auto setAutomix = [this] {
+        try {
+            m_core->setAutomix(m_settings->automix());
+        } catch (const SpotifyError &) {
+        }
+        preloadNextTrack();
+    };
+    connect(m_settings, &Settings::automixChanged, this, setAutomix);
+    if (m_settings->automix()) {
+        setAutomix();
+    }
     connect(m_settings, &Settings::lyricsGlobalOffsetMsChanged, this, [this] {
         emit lyricsDelayChanged();
         updateActiveLyricLine();
@@ -791,6 +802,13 @@ void PlaybackController::queueDidChange()
 void PlaybackController::preloadNextTrack()
 {
     const std::optional<Song> next = m_repeatMode == RepeatMode::One ? m_currentSong : upcomingSong();
+    if (m_playing && next && next->isLocalFile() && next->uri != m_preparedFile && m_settings->automix()
+        && crossfadeEnabled()) {
+        m_preparedFile = next->uri;
+        m_core->prepareFile(next->localPath());
+    } else if (!next || !next->isLocalFile()) {
+        m_preparedFile.clear();
+    }
     if (m_youtubeMusic) {
         if (!m_playing) return;
         const QString uri = next && next->isYoutubeMusic() ? next->uri : QString{};
@@ -1852,7 +1870,18 @@ void PlaybackController::pollPlayback()
             // a YouTube Music song takes a moment to open; the core fades out
             // over what is left once it starts
             const quint32 lead = next->isYoutubeMusic() ? kCrossfadeStreamLeadMs : 0;
-            if (duration >= 500 && qint64(m_livePositionMs) >= qint64(m_durationMs) - duration - lead) {
+            qint64 end = m_durationMs;
+            if (m_settings->automix() && qint64(m_livePositionMs) >= end / 2) {
+                // a song that ends in silence, or all but, is over before it
+                if (m_lastSoundSerial != m_playInstanceSerial) {
+                    m_lastSoundMs = m_core->lastSoundMs();
+                    if (m_lastSoundMs > 0) m_lastSoundSerial = m_playInstanceSerial;
+                }
+                if (m_lastSoundSerial == m_playInstanceSerial && m_lastSoundMs > end / 2) {
+                    end = std::min(end, m_lastSoundMs);
+                }
+            }
+            if (duration >= 500 && qint64(m_livePositionMs) >= end - duration - lead) {
                 startPlayback(*next, recordHistory, false, duration);
                 return;
             }

@@ -690,6 +690,13 @@ Item {
                 onMoved: (value) => Settings.crossfadeDurationSeconds = Math.round(value)
             }
             SwitchLine {
+                objectName: "soundAutomix"
+                visible: Profiles.crossfadeFromProfile ? Profiles.crossfades : Settings.crossfadeEnabled
+                text: qsTr("Automix")
+                checked: Settings.automix
+                onToggled: (checked) => Settings.automix = checked
+            }
+            SwitchLine {
                 text: qsTr("Normalize volume")
                 checked: Settings.normalizeVolume
                 onToggled: (checked) => Settings.normalizeVolume = checked

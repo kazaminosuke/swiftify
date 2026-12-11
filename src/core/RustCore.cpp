@@ -117,6 +117,9 @@ void RustCore::open()
     if (m_skipSilence) {
         swiftify_string_free(swiftify_core_set_skip_silence(m_core, true));
     }
+    if (m_automix) {
+        swiftify_string_free(swiftify_core_set_automix(m_core, true));
+    }
     if (m_analysesWaveform || m_analysesTempo) {
         swiftify_string_free(swiftify_core_set_analysis(m_core, m_analysesWaveform, m_analysesTempo));
     }
@@ -389,6 +392,22 @@ void RustCore::setSkipSilence(bool enabled)
 {
     m_skipSilence = enabled;
     throwIfError(swiftify_core_set_skip_silence(m_core, enabled));
+}
+
+void RustCore::setAutomix(bool wanted)
+{
+    m_automix = wanted;
+    throwIfError(swiftify_core_set_automix(m_core, wanted));
+}
+
+void RustCore::prepareFile(const QString &path)
+{
+    swiftify_core_prepare_file(m_core, path.toUtf8().constData());
+}
+
+qint64 RustCore::lastSoundMs() const
+{
+    return qint64(swiftify_core_last_sound_ms(m_core));
 }
 
 void RustCore::setAnalysis(bool waveform, bool tempo)

@@ -129,6 +129,12 @@ public:
     /// whether files and YouTube Music songs are analysed for their waveform,
     /// and for their tempo
     virtual void setAnalysis(bool /*waveform*/, bool /*tempo*/) {}
+    /// whether a song that crossfades into another meets its beat and tempo
+    virtual void setAutomix(bool) {}
+    /// the music file that plays next, so that how it opens is known by its turn
+    virtual void prepareFile(const QString & /*path*/) {}
+    /// where the song playing is last heard, once that is known; 0 before
+    virtual qint64 lastSoundMs() const { return 0; }
     /// the song playing's waveform and tempo as JSON (see swiftify_core.h);
     /// empty where nothing analyses songs
     virtual QString analysisJson() { return {}; }

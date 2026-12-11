@@ -109,6 +109,19 @@ impl PlaybackMedia {
 
 const DSP_BLOCK: usize = 4_096;
 
+/// how long a song takes to get back to its own tempo after a mix
+const EASE_SECONDS: f64 = 8.0;
+
+/// how a song starts in a mix
+#[derive(Clone, Copy)]
+pub(crate) struct Start {
+    /// how much of it is left out
+    pub(crate) from: Duration,
+    /// how much faster it plays, and how long before it eases out of that
+    pub(crate) rate: f64,
+    pub(crate) hold: Duration,
+}
+
 pub(crate) struct LocalTrackSource {
     inner: UniformSourceIterator<FileSource>,
     spectrum: SharedSpectrum,
@@ -137,6 +150,7 @@ pub(crate) struct LocalTrackSource {
     gaps: VecDeque<(u64, u64)>,
     /// the waveform and tempo of a stream, followed as it decodes
     analysis_tap: Option<AnalysisTap>,
+    start: Option<Start>,
 }
 
 impl LocalTrackSource {
@@ -152,9 +166,15 @@ impl LocalTrackSource {
         analysed: Arc<AtomicBool>,
         skip_silence: Arc<AtomicBool>,
         analysis_tap: Option<AnalysisTap>,
+        start: Option<Start>,
     ) -> Self {
+        let mut inner = UniformSourceIterator::new(decoder, 2, sample_rate);
+        if let Some(start) = start {
+            let skipped = (start.from.as_secs_f64() * f64::from(sample_rate)).round() as usize;
+            inner.by_ref().take(skipped * 2).for_each(drop);
+        }
         Self {
-            inner: UniformSourceIterator::new(decoder, 2, sample_rate),
+            inner,
             spectrum,
             sample_rate,
             offset,
@@ -178,6 +198,7 @@ impl LocalTrackSource {
             taken_frames: 0,
             gaps: VecDeque::new(),
             analysis_tap,
+            start: start.filter(|start| (start.rate - 1.0).abs() > 1e-3),
         }
     }
 
@@ -238,6 +259,14 @@ impl LocalTrackSource {
             if self.normalise.load(Ordering::Relaxed) && (self.replay_gain - 1.0).abs() > 1e-4 {
                 for sample in &mut block {
                     *sample *= self.replay_gain;
+                }
+            }
+            if let Some(start) = self.start {
+                let played = self.queued_frames as f64 / f64::from(self.sample_rate);
+                let eased = ((played - start.hold.as_secs_f64()) / EASE_SECONDS).clamp(0.0, 1.0);
+                self.dsp.nudge((start.rate + (1.0 - start.rate) * eased) as f32);
+                if eased == 1.0 {
+                    self.start = None;
                 }
             }
             let shaped = self.dsp.process(block);
@@ -324,14 +353,15 @@ mod tests {
     }
 
     fn play(path: &std::path::Path, skip: bool) -> Vec<PcmFrame> {
-        play_through(path, skip, SharedDsp::new())
+        play_through(path, skip, SharedDsp::new(), None)
     }
 
-    fn play_through(path: &std::path::Path, skip: bool, dsp: SharedDsp) -> Vec<PcmFrame> {
+    fn play_through(path: &std::path::Path, skip: bool, dsp: SharedDsp, start: Option<Start>) -> Vec<PcmFrame> {
         let opened = PlaybackMedia::File(path.to_owned()).open(MediaCancellation::default()).unwrap();
         let mut source = LocalTrackSource::new(
-            opened.decoder, SharedSpectrum::new(), RATE, Duration::ZERO, dsp, 1.0,
+            opened.decoder, SharedSpectrum::new(), RATE, start.map_or(Duration::ZERO, |start| start.from), dsp, 1.0,
             Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(skip)), None,
+            start,
         );
         let mut frames = Vec::new();
         let mut block = vec![PcmFrame::default(); 1_024];
@@ -346,6 +376,32 @@ mod tests {
     }
 
     #[test]
+    fn a_song_mixed_in_plays_at_another_tempo_and_then_its_own() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("song.wav");
+        // a second of tone at 2 s, at 6 s, and at 20 s
+        song(&path, &[(false, 2.0), (true, 1.0), (false, 3.0), (true, 1.0), (false, 13.0), (true, 1.0), (false, 1.0)]);
+        let start = Start { from: Duration::from_secs(1), rate: 1.06, hold: Duration::from_secs(4) };
+        let frames = play_through(&path, false, SharedDsp::new(), Some(start));
+        let tone = |after: f64| {
+            frames.iter()
+                .position(|frame| frame.stereo[0].abs() > 0.05 && frame.media_end.as_secs_f64() > after)
+                .map(|index| (index as f64 / f64::from(RATE), frames[index].media_end.as_secs_f64()))
+                .unwrap()
+        };
+        // the clock stays the recording's
+        for (after, at) in [(0.0, 2.0), (4.0, 6.0), (10.0, 20.0)] {
+            assert!((tone(after).1 - at).abs() < 0.04, "{:?} for {at}", tone(after));
+        }
+        // heard 1.06 times as fast while it is held there
+        assert!((tone(0.0).0 - 1.0 / 1.06).abs() < 0.04, "{:?}", tone(0.0));
+        assert!((frames.last().unwrap().media_end.as_secs_f64() - 22.0).abs() < 0.04);
+        // four seconds at 1.06, eight at 1.03 on the way back, and the rest
+        let length = 4.0 + 8.0 + (21.0 - 4.0 * 1.06 - 8.0 * 1.03);
+        assert!((frames.len() as f64 / f64::from(RATE) - length).abs() < 0.1, "{} of {length}", frames.len() as f64 / f64::from(RATE));
+    }
+
+    #[test]
     fn karaoke_keeps_the_length_and_the_clock() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("song.wav");
@@ -353,7 +409,7 @@ mod tests {
         for tempo in [1.0, 1.25] {
             let dsp = SharedDsp::new();
             dsp.set(crate::dsp::DspSettings { vocal_reduction: 1.0, tempo, ..Default::default() });
-            let frames = play_through(&path, false, dsp);
+            let frames = play_through(&path, false, dsp, None);
             let length = 3.0 * RATE as f32 / tempo;
             assert!((frames.len() as f32 - length).abs() < RATE as f32 * 0.03, "{} of {length}", frames.len());
             assert!((frames.last().unwrap().media_end.as_secs_f64() - 3.0).abs() < 0.03);

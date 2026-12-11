@@ -80,6 +80,8 @@ class Settings : public QObject {
     Q_PROPERTY(bool crossfadeEnabled READ crossfadeEnabled WRITE setCrossfadeEnabled NOTIFY crossfadeEnabledChanged FINAL)
     Q_PROPERTY(int crossfadeDurationSeconds READ crossfadeDurationSeconds WRITE setCrossfadeDurationSeconds NOTIFY crossfadeDurationSecondsChanged FINAL)
     Q_PROPERTY(bool crossfadeWithinAlbums READ crossfadeWithinAlbums WRITE setCrossfadeWithinAlbums NOTIFY crossfadeWithinAlbumsChanged FINAL)
+    /// songs that crossfade meet on the beat
+    Q_PROPERTY(bool automix READ automix WRITE setAutomix NOTIFY automixChanged FINAL)
     Q_PROPERTY(QString shuffleMode READ shuffleMode WRITE setShuffleMode NOTIFY shuffleModeChanged FINAL)
     Q_PROPERTY(qint64 historyPausedUntil READ historyPausedUntil WRITE setHistoryPausedUntil NOTIFY historyPausedUntilChanged FINAL)
     Q_PROPERTY(bool youtubeHistory READ youtubeHistory WRITE setYoutubeHistory NOTIFY youtubeHistoryChanged FINAL)
@@ -245,6 +247,8 @@ public:
     void setCrossfadeDurationSeconds(int value);
     bool crossfadeWithinAlbums() const { return m_crossfadeWithinAlbums; }
     void setCrossfadeWithinAlbums(bool value);
+    bool automix() const { return m_automix; }
+    void setAutomix(bool value);
     QString shuffleMode() const { return m_shuffleMode; }
     void setShuffleMode(const QString &value);
     /// when listening and search history resume, in ms since the epoch:
@@ -379,6 +383,7 @@ signals:
     void crossfadeEnabledChanged();
     void crossfadeDurationSecondsChanged();
     void crossfadeWithinAlbumsChanged();
+    void automixChanged();
     void shuffleModeChanged();
     void historyPausedUntilChanged();
     void youtubeHistoryChanged();
@@ -454,6 +459,7 @@ private:
     bool m_crossfadeEnabled = false;
     int m_crossfadeDurationSeconds = 5;
     bool m_crossfadeWithinAlbums = false;
+    bool m_automix = false;
     QString m_shuffleMode = QStringLiteral("random");
     qint64 m_historyPausedUntil = 0;
     bool m_youtubeHistory = true;

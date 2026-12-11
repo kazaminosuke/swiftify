@@ -20,10 +20,12 @@ use swiftify_native_audio::media::{MediaCancellation, MediaInput, MediaProvider}
 use tokio::{runtime::Handle, time};
 
 const BLOCK_BYTES: u64 = 64 * 1024;
-const CACHED_BLOCKS: usize = 8;
+/// the first 24 seconds of a song at 256 kbps, and a little over
+const CACHED_BLOCKS: usize = 14;
 const DEADLINE: Duration = Duration::from_secs(3);
 const CANCEL_POLL: Duration = Duration::from_millis(10);
 
+#[derive(Clone)]
 pub(crate) struct HttpAudio {
     object: Arc<RemoteObject>,
 }

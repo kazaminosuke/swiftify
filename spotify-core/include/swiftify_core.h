@@ -124,6 +124,14 @@ void swiftify_core_play_file(const SwiftifyCore *core, uint64_t request_id, cons
 /* shortens silences over two seconds to half a second at either side, in
  * files and YouTube Music songs. null on success, else an error to free. */
 char *swiftify_core_set_skip_silence(const SwiftifyCore *core, bool enabled);
+/* whether a song that crossfades into another meets its beat and tempo, with
+ * the tempo analysed. null on success, else an error to free. */
+char *swiftify_core_set_automix(const SwiftifyCore *core, bool wanted);
+/* the music file that plays next, so that how it opens is known by its turn.
+ * swiftify_core_youtube_preload does as much for a YouTube Music song. */
+void swiftify_core_prepare_file(const SwiftifyCore *core, const char *path);
+/* where the song playing is last heard, in ms, once known; 0 before */
+uint64_t swiftify_core_last_sound_ms(const SwiftifyCore *core);
 /* whether songs are analysed for their waveform, and for their tempo */
 char *swiftify_core_set_analysis(const SwiftifyCore *core, bool waveform, bool tempo);
 /* the song playing's waveform and tempo as JSON: generation, bucketMs, peaks

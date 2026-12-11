@@ -39,16 +39,20 @@ use rustfft::{Fft, FftPlanner, num_complex::Complex};
 /// the length of one waveform bar
 pub(crate) const BUCKET_MS: u64 = 50;
 /// the step of the tempo's onset curve
-const HOP_SECONDS: f64 = 0.01;
+pub(crate) const HOP_SECONDS: f64 = 0.01;
 /// at most this long a song is analysed: three hours
 const LONGEST_MS: u64 = 3 * 60 * 60 * 1000;
 /// the quietest a bar can show, below full scale
 const FLOOR_DB: f32 = -48.0;
+/// a bar louder than this is sound and not silence: -42 dB
+const HEARD: u8 = 32;
 /// the tempi the estimate chooses among
 const SLOWEST_BPM: f64 = 50.0;
 const FASTEST_BPM: f64 = 220.0;
 /// how much the spectral flux must vary, as a standard deviation, to hold a beat
 const MIN_FLUX_SPREAD: f64 = 0.2;
+/// the highest frequency of a bass drum, in Hz
+const BASS_HZ: f64 = 180.0;
 /// at least this much of the song, heard in one go, before a tempo is given
 const SHORTEST_TEMPO_SECONDS: f64 = 15.0;
 
@@ -59,6 +63,8 @@ struct TrackAnalysis {
     peaks: Vec<u8>,
     /// spectral flux per hop; NaN for a hop not heard yet
     flux: Vec<f32>,
+    /// the same of the bass alone, where a drum marks the beat
+    bass: Vec<f32>,
     /// the tempo once worked out from the whole song
     settled_bpm: Option<Option<f64>>,
     /// every bar heard
@@ -115,6 +121,7 @@ impl SharedAnalysis {
             generation,
             peaks: vec![0; duration_ms.div_ceil(BUCKET_MS) as usize],
             flux: vec![f32::NAN; (duration_ms as f64 / 1000.0 / HOP_SECONDS).ceil() as usize],
+            bass: vec![f32::NAN; (duration_ms as f64 / 1000.0 / HOP_SECONDS).ceil() as usize],
             settled_bpm: None,
             complete: false,
         };
@@ -213,12 +220,55 @@ impl SharedAnalysis {
         if !state.complete && !state.peaks.is_empty() {
             state.complete = state.peaks.iter().all(|&peak| peak > 0);
         }
-        for (index, flux) in tap.pending_flux.drain(..) {
+        for (index, flux, bass) in tap.pending_flux.drain(..) {
             if let Some(slot) = state.flux.get_mut(index) {
                 *slot = flux;
             }
+            if let Some(slot) = state.bass.get_mut(index) {
+                *slot = bass;
+            }
         }
         true
+    }
+
+    /// how suddenly the sound rose, all of it and its bass, in each hop of a
+    /// part of the song, in seconds; and where the part begins
+    pub(crate) fn onsets(&self, from: f64, to: f64) -> (f64, Vec<f32>, Vec<f32>) {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let hop = |seconds: f64| ((seconds.max(0.0) / HOP_SECONDS) as usize).min(state.flux.len());
+        let (from, to) = (hop(from), hop(to).max(hop(from)));
+        (from as f64 * HOP_SECONDS, state.flux[from..to].to_vec(), state.bass[from..to].to_vec())
+    }
+
+    /// where the song is first heard, in seconds
+    pub(crate) fn first_sound(&self) -> f64 {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let first = state.peaks.iter().position(|&peak| peak > HEARD).unwrap_or(0);
+        first as f64 * BUCKET_MS as f64 / 1000.0
+    }
+
+    /// where a song known to its end is last heard, in ms: the quiet its
+    /// recording ends in is not part of it
+    pub(crate) fn last_sound_ms(&self) -> Option<u64> {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !state.complete {
+            return None;
+        }
+        // half of what it usually is, as the bars show it: 24 dB
+        let mut levels = state.peaks.clone();
+        levels.sort_unstable();
+        let usual = *levels.get(levels.len() * 3 / 4)?;
+        let last = state.peaks.iter().rposition(|&peak| peak > HEARD.max(usual / 2))?;
+        Some((last as u64 + 1) * BUCKET_MS)
     }
 }
 
@@ -241,7 +291,9 @@ pub(crate) struct AnalysisTap {
     spectrum: Vec<Complex<f32>>,
     previous: Option<Vec<f32>>,
     pending_peaks: Vec<(usize, u8)>,
-    pending_flux: Vec<(usize, f32)>,
+    pending_flux: Vec<(usize, f32, f32)>,
+    /// how many of the spectrum's bins are bass
+    bass_bins: usize,
     alive: bool,
 }
 
@@ -273,6 +325,7 @@ impl AnalysisTap {
             previous: None,
             pending_peaks: Vec::new(),
             pending_flux: Vec::new(),
+            bass_bins: ((BASS_HZ * size as f64 / rate).round() as usize).max(1),
             alive: true,
         }
     }
@@ -376,20 +429,23 @@ impl AnalysisTap {
             .map(|bin| (1.0 + 100.0 * bin.norm() * scale).ln())
             .collect();
         if let Some(previous) = &self.previous {
-            let flux = magnitudes
-                .iter()
-                .zip(previous)
-                .map(|(now, before)| (now - before).max(0.0))
-                .sum::<f32>();
-            self.pending_flux.push((hop, flux));
+            let rise = |from: usize, to: usize| {
+                magnitudes[from..to]
+                    .iter()
+                    .zip(&previous[from..to])
+                    .map(|(now, before)| (now - before).max(0.0))
+                    .sum::<f32>()
+            };
+            let bass = rise(0, self.bass_bins.min(magnitudes.len()));
+            let rest = rise(self.bass_bins.min(magnitudes.len()), magnitudes.len());
+            self.pending_flux.push((hop, bass + rest, bass));
         }
         self.previous = Some(magnitudes);
     }
 }
 
-/// the tempo of the longest stretch heard in one go, in beats a minute
-pub(crate) fn estimate_bpm(flux: &[f32]) -> Option<f64> {
-    // the longest run of hops heard one after another
+/// the longest run of hops heard one after another
+pub(crate) fn longest_run(flux: &[f32]) -> std::ops::Range<usize> {
     let (mut best, mut start) = ((0, 0), None);
     for (at, value) in flux.iter().enumerate() {
         match (value.is_finite(), start) {
@@ -408,7 +464,12 @@ pub(crate) fn estimate_bpm(flux: &[f32]) -> Option<f64> {
     {
         best = (from, flux.len());
     }
-    let run = &flux[best.0..best.1];
+    best.0..best.1
+}
+
+/// the tempo of the longest stretch heard in one go, in beats a minute
+pub(crate) fn estimate_bpm(flux: &[f32]) -> Option<f64> {
+    let run = &flux[longest_run(flux)];
     if (run.len() as f64) * HOP_SECONDS < SHORTEST_TEMPO_SECONDS {
         return None;
     }

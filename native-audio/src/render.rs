@@ -192,6 +192,13 @@ impl RenderQueue {
         }
     }
 
+    /// How many frames are ready to be rendered, for a test that stands in
+    /// for the device: asking takes the lock the device's callback needs.
+    #[doc(hidden)]
+    pub fn buffered(&self) -> usize {
+        lock(&self.reader).frames.slots()
+    }
+
     /// Copies into an already silent stereo buffer, as much of it as has been
     /// decoded. This path neither allocates nor waits.
     pub fn render(&self, output: &mut [f32], gain: f32, at: Instant, latency: Option<Duration>) {

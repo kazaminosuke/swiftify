@@ -1221,6 +1221,34 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(rig.core.log.contains(QStringLiteral("crossfadeTrack ") + queue[3].uri), 2000);
     }
 
+    void automixHearsTheNextFileAheadAndLeavesOutTheQuietAtTheEnd()
+    {
+        Rig rig;
+        rig.settings.setCrossfadeEnabled(true);
+        rig.settings.setCrossfadeDurationSeconds(1);
+        const QList<Song> queue = makeQueue(3);
+        rig.player.play(queue[0], queue);
+        rig.finishLoading();
+        rig.core.duration = 200'000;
+        QVERIFY(!rig.core.automix);
+        QVERIFY(!rig.core.log.contains(QStringLiteral("prepareFile /music/song1.flac")));
+        rig.settings.setAutomix(true);
+        QVERIFY(rig.core.automix);
+        QVERIFY(rig.core.log.contains(QStringLiteral("prepareFile /music/song1.flac")));
+
+        // the last ten seconds are silent
+        rig.core.lastSound = 190'000;
+        rig.core.position = 188'500;
+        QTest::qWait(100);
+        QVERIFY(!rig.core.take(QStringLiteral("crossfadeFile")));
+        rig.core.position = 189'100;
+        QTRY_VERIFY_WITH_TIMEOUT(rig.core.log.contains(QStringLiteral("crossfadeFile /music/song1.flac")), 2000);
+        rig.core.take(QStringLiteral("crossfadeFile"))->succeed();
+        Rig::settle();
+        // and the one after that is heard in its turn
+        QTRY_VERIFY_WITH_TIMEOUT(rig.core.log.contains(QStringLiteral("prepareFile /music/song2.flac")), 3000);
+    }
+
     void seekPreviewNamesTheLineSungThere()
     {
         Rig rig;

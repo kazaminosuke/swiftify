@@ -72,6 +72,7 @@ private:
     QJsonObject read() const;
     void songChanged();
     void settingsChanged();
+    void askCore();
     bool isWanted() const;
     /// nothing more is to be learnt of this song
     bool isDone() const;

@@ -178,6 +178,11 @@ public:
     bool skipSilence = false;
     void setAnalysis(bool waveform, bool tempo) override { analysesWaveform = waveform; analysesTempo = tempo; }
     QString analysisJson() override { return analysisReply; }
+    void setAutomix(bool wanted) override { automix = wanted; }
+    void prepareFile(const QString &path) override { log << QStringLiteral("prepareFile ") + path; }
+    qint64 lastSoundMs() const override { return lastSound; }
+    bool automix = false;
+    qint64 lastSound = 0;
     bool analysesWaveform = false;
     bool analysesTempo = false;
     QString analysisReply;

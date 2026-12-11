@@ -523,6 +523,11 @@ private:
     bool m_localClock = false;
     quint64 m_crossfadeSerial = 0;
     bool m_crossfadeStarted = false;
+    /// where the song playing is last heard, once known: that of one start
+    qint64 m_lastSoundMs = 0;
+    quint64 m_lastSoundSerial = 0;
+    /// the file whose opening the core was last told to hear
+    QString m_preparedFile;
     QString m_playingCollection;
     QString m_playingCollectionName;
     int m_crossfadeOverride = -1;

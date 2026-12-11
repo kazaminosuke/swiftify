@@ -524,12 +524,13 @@ pub unsafe extern "C" fn swiftify_core_youtube_preload(
     let Some(id) = (unsafe { read_str(uri) }).ok().and_then(|uri| youtube::track_id(&uri).map(str::to_owned))
         else { return };
     let mut closing = handle.closing.subscribe();
+    let automix = handle.core.automix();
     runtime().spawn(async move {
         if *closing.borrow_and_update() { return; }
         tokio::select! {
             biased;
             _ = closing.changed() => {},
-            _ = music.prefetch(id, ticket) => {},
+            _ = music.prefetch(id, ticket, automix) => {},
         }
     });
 }
@@ -962,6 +963,31 @@ fallible_call!(swiftify_core_set_skip_silence(enabled: bool) => |core| {
     core.set_skip_silence(enabled);
     Ok::<(), String>(())
 });
+fallible_call!(swiftify_core_set_automix(wanted: bool) => |core| {
+    core.set_automix(wanted);
+    Ok::<(), String>(())
+});
+
+/// The file that plays next, so that how it opens is known by its turn.
+///
+/// # Safety
+/// `core` is null or live; `path` is a valid nul-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_prepare_file(core: *const SwiftifyCore, path: *const c_char) {
+    let Some(handle) = (unsafe { handle(core) }) else { return };
+    if let Ok(path) = unsafe { read_str(path) } {
+        handle.core.prepare_file(path);
+    }
+}
+
+/// Where the song playing is last heard, in ms, once that is known; 0 before.
+///
+/// # Safety
+/// `core` is null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftify_core_last_sound_ms(core: *const SwiftifyCore) -> u64 {
+    (unsafe { handle(core) }).map_or(0, |handle| handle.core.last_sound_ms())
+}
 fallible_call!(swiftify_core_set_analysis(waveform: bool, tempo: bool) => |core| {
     core.set_analysis(waveform, tempo);
     Ok::<(), String>(())

@@ -62,6 +62,7 @@ mod output;
 #[cfg(feature = "spotify")]
 mod playlist;
 mod crossfeed;
+mod automix;
 mod karaoke;
 mod silence;
 mod spectrum;
@@ -277,6 +278,7 @@ pub struct SpotifyCore {
     /// shortens long silences in files and YouTube Music songs
     skip_silence: Arc<AtomicBool>,
     analysis: analysis::SharedAnalysis,
+    automix: automix::Automix,
     /// which replaygain value files play at, and the pre-amp and untagged adjustment
     replay_gain_policy: Mutex<local::ReplayGainPolicy>,
     /// shared with every sink this core builds, streaming and files alike.
@@ -318,6 +320,7 @@ impl SpotifyCore {
             volume_normalization: Arc::new(AtomicBool::new(false)),
             skip_silence: Arc::new(AtomicBool::new(false)),
             analysis: analysis::SharedAnalysis::default(),
+            automix: automix::Automix::default(),
             replay_gain_policy: Mutex::new(local::ReplayGainPolicy::default()),
             output_health: OutputHealth::new(),
             live_analysis: Mutex::new(live_input::LiveAnalysis::new()),
@@ -727,6 +730,7 @@ impl SpotifyCore {
             })?,
         };
         let core = Arc::clone(self);
+        let name = id.to_owned();
         // A cancelled coroutine also has to stop the decoder's blocking open.
         let input = MediaCancellation::default();
         let mut guard = youtube::CancelInput(Some(input.clone()));
@@ -734,7 +738,7 @@ impl SpotifyCore {
         let gain = youtube::loudness_gain(format.loudness_db);
         let open = tokio::task::spawn_blocking(move || {
             let opened = media.open(input)?;
-            core.install_media(media, opened, duration, gain, ticket, fade)
+            core.install_media(&name, media, opened, duration, gain, ticket, fade)
         });
         let result = tokio::select! {
             biased;
@@ -1322,7 +1326,36 @@ impl SpotifyCore {
             .unwrap_or(0);
         let policy = *self.replay_gain_policy.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let replay_gain = local::replay_gain(&path, policy);
-        self.install_media(media, opened, duration_ms, replay_gain, ticket, fade)
+        self.install_media(&path.to_string_lossy(), media, opened, duration_ms, replay_gain, ticket, fade)
+    }
+
+    /// whether a song that crossfades into another meets its beat
+    pub fn set_automix(&self, wanted: bool) {
+        self.automix.set_wanted(wanted);
+    }
+
+    #[cfg(feature = "youtube-music")]
+    pub(crate) fn automix(&self) -> automix::Automix {
+        self.automix.clone()
+    }
+
+    /// the file that plays next: how it opens is heard ahead of its turn
+    pub fn prepare_file(self: &Arc<Self>, path: String) {
+        if !self.automix.is_wanted() {
+            return;
+        }
+        let automix = self.automix.clone();
+        let _ = std::thread::Builder::new()
+            .name("swiftify-opening".to_owned())
+            .spawn(move || {
+                let media = PlaybackMedia::File(PathBuf::from(&path));
+                automix.listen(&path, &media, &MediaCancellation::default());
+            });
+    }
+
+    /// where a song known to its end is last heard, in ms; 0 if it isn't
+    pub fn last_sound_ms(&self) -> u64 {
+        self.analysis.last_sound_ms().unwrap_or(0)
     }
 
     /// how long a crossfade of up to `requested` into the next song runs,
@@ -1343,8 +1376,9 @@ impl SpotifyCore {
         (length >= CROSSFADE_SHORTEST).then_some(length)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn install_media(
-        &self, media: PlaybackMedia, opened: OpenedMedia, duration_ms: u64, replay_gain: f32, ticket: u64,
+        &self, name: &str, media: PlaybackMedia, opened: OpenedMedia, duration_ms: u64, replay_gain: f32, ticket: u64,
         fade: Duration,
     ) -> Result<(), String> {
         let duration_ms = if duration_ms == 0 {
@@ -1356,13 +1390,29 @@ impl SpotifyCore {
         }
         let sink = self.resolve_live_sink()?;
         let fade = self.crossfade_length(fade);
+        // worked out before the song playing is forgotten
+        let entry = fade.and_then(|_| {
+            let position = f64::from(self.playback_clock().submitted_ms) / 1000.0;
+            self.automix.entry(name, &self.analysis, position, f64::from(self.dsp.get().tempo))
+        });
+        let meeting = entry.and_then(|entry| entry.beats);
+        // a mix lasts whole beats
+        let fade = fade.map(|length| match meeting {
+            Some(meeting) => {
+                let beats = (length.as_secs_f64() / meeting.beat()).floor() - 1.0;
+                Duration::from_secs_f64(beats.max(4.0) * meeting.beat()).min(length)
+            }
+            None => length,
+        });
+        let start = entry.zip(fade).map(|(entry, hold)| file_playback::Start { from: entry.from, rate: entry.rate, hold });
+        let from = start.map_or(Duration::ZERO, |start| start.from);
         let analysed = Arc::new(AtomicBool::new(true));
         // a file is read through on its own; a stream is followed as it plays
         let analysis_generation = self.analysis.begin(duration_ms);
         let tap = (self.analysis.is_enabled() && !media.is_local())
-            .then(|| self.analysis.tap(analysis_generation, sink.rate(), Duration::ZERO));
+            .then(|| self.analysis.tap(analysis_generation, sink.rate(), from));
         let source = self.prepare_local(
-            &sink, opened, Duration::ZERO, replay_gain, media.is_local(), Arc::clone(&analysed), tap,
+            &sink, opened, from, replay_gain, media.is_local(), Arc::clone(&analysed), tap, start,
         )?;
         if self.analysis.is_enabled()
             && let PlaybackMedia::File(path) = &media
@@ -1395,7 +1445,7 @@ impl SpotifyCore {
                 media,
                 duration_ms,
                 queue: Arc::clone(&source.queue),
-                base_position_ms: 0,
+                base_position_ms: from.as_millis() as u64,
                 replay_gain,
                 revision: self.next_clock_revision(),
                 analysed,
@@ -1405,7 +1455,7 @@ impl SpotifyCore {
                 (Some(length), Some(outgoing)) => {
                     // the visualizers follow the song coming in
                     outgoing.analysed.store(false, Ordering::Relaxed);
-                    sink.crossfade(source, length)
+                    sink.crossfade(source, length, meeting)
                 }
                 _ => sink.install(source),
             }
@@ -1420,6 +1470,7 @@ impl SpotifyCore {
         self.clock_revision.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn prepare_local(
         &self,
         sink: &output::LocalOutput,
@@ -1429,11 +1480,12 @@ impl SpotifyCore {
         local: bool,
         analysed: Arc<AtomicBool>,
         analysis_tap: Option<analysis::AnalysisTap>,
+        start: Option<file_playback::Start>,
     ) -> Result<output::OutputSource, String> {
         let rate = sink.rate();
         let mut source = file_playback::LocalTrackSource::new(
             opened.decoder, self.spectrum.clone(), rate, offset, self.dsp.clone(), replay_gain,
-            Arc::clone(&self.volume_normalization), analysed, Arc::clone(&self.skip_silence), analysis_tap,
+            Arc::clone(&self.volume_normalization), analysed, Arc::clone(&self.skip_silence), analysis_tap, start,
         );
         sink.prepare_media(
             offset, rate as usize / if local { 16 } else { 2 },
@@ -1771,7 +1823,7 @@ impl SpotifyCore {
         let tap = (self.analysis.is_enabled() && !local)
             .then(|| self.analysis.tap(playback.analysis_generation, sink.rate(), offset));
         let source = self.prepare_local(
-            &sink, opened, offset, playback.replay_gain, local, Arc::clone(&playback.analysed), tap,
+            &sink, opened, offset, playback.replay_gain, local, Arc::clone(&playback.analysed), tap, None,
         )?;
         let mut state = self.lock_state()?;
         if !self.current_seek(ticket) || state.local_playback.as_ref()

@@ -37,6 +37,8 @@ use swiftify_native_audio::{
     render::{Mix, PcmFrame, RenderPosition, RenderQueue, frame_time, lock_soon},
 };
 
+use crate::automix::Meeting;
+
 #[cfg(feature = "spotify")]
 pub(crate) fn open_stereo_stream<F>(mut fill: F) -> Option<(rodio::cpal::Stream, u32)>
 where
@@ -91,6 +93,8 @@ struct Control {
 
 struct Slot {
     source: Option<OutputSource>,
+    /// what the new song plays into before it is mixed in
+    mixing: Vec<f32>,
     /// the song `source` took over from, fading out under it
     fade: Option<Fade>,
     paused: bool,
@@ -101,9 +105,39 @@ struct Slot {
 /// control side drops it once `done`, since dropping joins its worker.
 struct Fade {
     source: OutputSource,
+    /// how long before the new song starts, so that their beats meet
+    wait: u64,
     elapsed: u64,
     length: u64,
     done: bool,
+    /// in step, only one of the two has the bass at a time
+    basses: Option<[BassCut; 2]>,
+}
+
+/// Takes the bass out of a song, or puts it back: two first-order shelves.
+#[derive(Clone, Copy)]
+struct BassCut {
+    pole: f32,
+    low: [[f32; 2]; 2],
+}
+
+impl BassCut {
+    const HZ: f32 = 150.0;
+
+    fn new(rate: u32) -> Self {
+        Self { pole: 1.0 - (-std::f32::consts::TAU * Self::HZ / rate as f32).exp(), low: [[0.0; 2]; 2] }
+    }
+
+    fn process(&mut self, frame: [f32; 2], cut: f32) -> [f32; 2] {
+        let mut out = frame;
+        for (channel, value) in out.iter_mut().enumerate() {
+            for stage in &mut self.low {
+                stage[channel] += (*value - stage[channel]) * self.pole;
+                *value -= stage[channel] * cut;
+            }
+        }
+        out
+    }
 }
 
 impl Fade {
@@ -113,6 +147,13 @@ impl Fade {
         let progress = ((self.elapsed + frame as u64) as f64 / self.length as f64).min(1.0);
         let angle = progress * std::f64::consts::FRAC_PI_2;
         (angle.cos() as f32, angle.sin() as f32)
+    }
+
+    /// how much of its bass the new song is without: all of it at first,
+    /// and none after the middle, where the old one loses its own
+    fn bass_cut(&self, frame: usize) -> f32 {
+        let progress = (self.elapsed + frame as u64) as f64 / self.length as f64;
+        ((0.5 - progress) / 0.1 + 0.5).clamp(0.0, 1.0) as f32
     }
 }
 
@@ -173,11 +214,43 @@ impl Slot {
         if self.paused {
             return;
         }
+        let mut out = out;
+        if let Some(fade) = self.fade.as_mut().filter(|fade| fade.wait > 0) {
+            let frames = fade.wait.min(out.len() as u64 / 2);
+            let (before, rest) = out.split_at_mut(frames as usize * 2);
+            fade.source.queue.render(before, volume, now, latency);
+            fade.wait -= frames;
+            if rest.is_empty() {
+                return;
+            }
+            out = rest;
+        }
         let fading = self.fade.as_mut().filter(|fade| !fade.done);
         match (&self.source, fading) {
             (Some(source), Some(fade)) => {
-                source.queue.render_with(out, |frame| volume * fade.gains(frame).1, Mix::Replace, now, latency);
-                fade.source.queue.render_with(out, |frame| volume * fade.gains(frame).0, Mix::Add, now, latency);
+                match self.mixing.get_mut(..out.len()) {
+                    Some(mixing) if fade.basses.is_some() => {
+                        mixing.fill(0.0);
+                        source.queue.render_with(mixing, |frame| volume * fade.gains(frame).1, Mix::Replace, now, latency);
+                        fade.source.queue.render_with(out, |frame| volume * fade.gains(frame).0, Mix::Replace, now, latency);
+                        let mut basses = fade.basses.take();
+                        if let Some([incoming, outgoing]) = &mut basses {
+                            let (new, _) = mixing.as_chunks::<2>();
+                            let (old, _) = out.as_chunks_mut::<2>();
+                            for (frame, (old, new)) in old.iter_mut().zip(new).enumerate() {
+                                let cut = fade.bass_cut(frame);
+                                let [left, right] = incoming.process(*new, cut);
+                                let kept = outgoing.process(*old, 1.0 - cut);
+                                *old = [kept[0] + left, kept[1] + right];
+                            }
+                        }
+                        fade.basses = basses;
+                    }
+                    _ => {
+                        source.queue.render_with(out, |frame| volume * fade.gains(frame).1, Mix::Replace, now, latency);
+                        fade.source.queue.render_with(out, |frame| volume * fade.gains(frame).0, Mix::Add, now, latency);
+                    }
+                }
                 fade.elapsed += (out.len() / 2) as u64;
                 fade.done = fade.elapsed >= fade.length;
             }
@@ -193,11 +266,22 @@ impl Slot {
         }
     }
 
-    fn crossfade(&mut self, source: OutputSource, frames: u64) -> Retired {
+    /// `meeting` at `rate` frames a second has the two songs' beats meet
+    fn crossfade(&mut self, source: OutputSource, frames: u64, meeting: Option<(Meeting, u32)>) -> Retired {
         let outgoing = self.source.replace(source);
         let previous = std::mem::replace(
             &mut self.fade,
-            outgoing.map(|source| Fade { source, elapsed: 0, length: frames.max(1), done: false }),
+            outgoing.map(|source| Fade {
+                wait: meeting.map_or(0, |(meeting, rate)| {
+                    let wait = meeting.wait(source.queue.position(None).submitted);
+                    (wait.as_secs_f64() * f64::from(rate)).round() as u64
+                }),
+                basses: meeting.map(|(_, rate)| [BassCut::new(rate); 2]),
+                source,
+                elapsed: 0,
+                length: frames.max(1),
+                done: false,
+            }),
         );
         Retired { _source: None, _fade: previous.map(|fade| fade.source) }
     }
@@ -221,6 +305,7 @@ impl LocalOutput {
             lost: AtomicBool::new(false),
             slot: Mutex::new(Slot {
                 source: None,
+                mixing: vec![0.0; 2 * 16_384],
                 fade: None,
                 paused: true,
             }),
@@ -339,12 +424,14 @@ impl LocalOutput {
     /// starts `source` under what is playing, which fades out over `length`
     /// as `source` fades in. what was playing becomes the fade, so its
     /// queue no longer reports a position or an end
-    pub(crate) fn crossfade(&self, source: OutputSource, length: Duration) -> Retired {
+    /// with a `meeting` it waits for the beat to start on, and the bass
+    /// goes from the one to the other halfway
+    pub(crate) fn crossfade(&self, source: OutputSource, length: Duration, meeting: Option<Meeting>) -> Retired {
         let frames = (length.as_secs_f64() * f64::from(self.rate)).round() as u64;
         let mut control = self.shared.control();
         control.queue = Some(Arc::clone(&source.queue));
         control.reported_end = false;
-        self.shared.slot().crossfade(source, frames)
+        self.shared.slot().crossfade(source, frames, meeting.map(|meeting| (meeting, self.rate)))
     }
 
     /// whether the device is playing rather than paused
@@ -622,7 +709,8 @@ impl LocalStream {
 
 #[cfg(test)]
 mod tests {
-    use super::{Fade, LocalStream, OutputSource, Slot};
+    use super::{BassCut, Fade, LocalStream, OutputSource, Slot};
+    use crate::automix::{Beats, Meeting};
     use std::{sync::Arc, time::{Duration, Instant}};
     use swiftify_native_audio::{
         media::MediaCancellation,
@@ -650,10 +738,10 @@ mod tests {
 
     #[test]
     fn a_crossfade_keeps_the_power_and_hands_over_to_the_new_song() {
-        let mut slot = Slot { source: Some(steady(1.0, 2_048)), fade: None, paused: false };
+        let mut slot = Slot { source: Some(steady(1.0, 2_048)), mixing: Vec::new(), fade: None, paused: false };
         let incoming = steady(1.0, 2_048);
         let queue = Arc::clone(&incoming.queue);
-        let retired = slot.crossfade(incoming, 400);
+        let retired = slot.crossfade(incoming, 400, None);
         drop(retired);
         let mut out = vec![0.0_f32; 2 * 100];
         let now = Instant::now();
@@ -680,9 +768,171 @@ mod tests {
     }
 
     #[test]
+    fn a_song_waits_for_the_beat_it_comes_in_on() {
+        let mut slot = Slot { source: Some(steady(0.5, 4_096)), mixing: vec![0.0; 512], fade: None, paused: false };
+        let now = Instant::now();
+        let mut out = vec![0.0_f32; 2 * 100];
+        // a tenth of a second of the old song has been heard
+        slot.render(&mut out, 1.0, now, Some(Duration::ZERO));
+        let incoming = steady(0.5, 2_048);
+        let queue = Arc::clone(&incoming.queue);
+        // beats at 0.05, 0.55...: the next is at 0.55, and the new song has
+        // its first 0.02 s after it starts
+        let meeting = Meeting { outgoing: Beats { first: 0.05, period: 0.5 }, tempo: 1.0, lead: 0.02 };
+        drop(slot.crossfade(incoming, 400, Some((meeting, 1_000))));
+        assert_eq!(slot.fade.as_ref().unwrap().wait, 430);
+        for _ in 0..4 {
+            out.fill(0.0);
+            slot.render(&mut out, 1.0, now, Some(Duration::ZERO));
+            assert!(out.iter().all(|sample| *sample == 0.5));
+        }
+        assert_eq!(queue.position(None).submitted, Duration::ZERO);
+        out.fill(0.0);
+        slot.render(&mut out, 1.0, now, Some(Duration::ZERO));
+        // partway through a block
+        assert_eq!(out[2 * 29], 0.5);
+        assert_eq!(queue.position(None).submitted, Duration::from_millis(70));
+        assert_eq!(slot.fade.as_ref().unwrap().elapsed, 70);
+        // a steady level is all bass: before the middle only the old song's
+        // is heard, after it only the new one's
+        let mut heard = Vec::new();
+        for _ in 0..4 {
+            out.fill(0.0);
+            slot.render(&mut out, 1.0, now, Some(Duration::ZERO));
+            heard.extend(out.iter().step_by(2).copied());
+        }
+        let at = |elapsed: usize| heard[elapsed - 70];
+        let angle = |elapsed: f32| elapsed / 400.0 * std::f32::consts::FRAC_PI_2;
+        assert!((at(140) - 0.5 * angle(140.0).cos()).abs() < 0.02, "{}", at(140));
+        assert!((at(300) - 0.5 * angle(300.0).sin()).abs() < 0.02, "{}", at(300));
+        assert!(slot.fade.as_ref().unwrap().done);
+    }
+
+    /// two files mixed from start to end as the player would, but for the device
+    #[test]
+    fn a_mix_keeps_the_beat() {
+        use crate::{
+            analysis::SharedAnalysis, automix::Automix, dsp::SharedDsp,
+            file_playback::{LocalTrackSource, PlaybackMedia, Start}, spectrum::SharedSpectrum,
+        };
+        const RATE: u32 = 48_000;
+        const SECONDS: f64 = 40.0;
+        let directory = tempfile::tempdir().unwrap();
+        // a drum on every beat, and at 120 BPM and up no other sound
+        let drums = |name: &str, bpm: f64, first: f64| {
+            let path = directory.path().join(name);
+            let spec = hound::WavSpec {
+                channels: 2, sample_rate: RATE, bits_per_sample: 16, sample_format: hound::SampleFormat::Int,
+            };
+            let mut wav = hound::WavWriter::create(&path, spec).unwrap();
+            for frame in 0..(SECONDS * f64::from(RATE)) as usize {
+                let at = frame as f64 / f64::from(RATE);
+                let since = (at - first).rem_euclid(60.0 / bpm);
+                let drum = if at < first { 0.0 } else { (-since * 40.0).exp() * (std::f64::consts::TAU * 400.0 * since).sin() };
+                let sample = (drum * 0.4 * f64::from(i16::MAX)) as i16;
+                wav.write_sample(sample).unwrap();
+                wav.write_sample(sample).unwrap();
+            }
+            wav.finalize().unwrap();
+            path
+        };
+        let open = |path: &std::path::Path, start: Option<Start>, after: Duration| {
+            let opened = PlaybackMedia::File(path.to_owned()).open(MediaCancellation::default()).unwrap();
+            let off = || Arc::new(super::AtomicBool::new(false));
+            let mut source = LocalTrackSource::new(
+                opened.decoder, SharedSpectrum::new(), RATE, start.map_or(Duration::ZERO, |start| start.from),
+                SharedDsp::new(), 1.0, off(), off(), off(), None, start,
+            );
+            let mut skipped = vec![PcmFrame::default(); (after.as_secs_f64() * f64::from(RATE)) as usize];
+            source.read(&mut skipped);
+            let queue = Arc::new(RenderQueue::new(RATE, RATE as usize / 8, after));
+            let producer = Arc::clone(&queue);
+            let worker = std::thread::spawn(move || producer.produce(|out| source.read(out), || None));
+            OutputSource { queue, worker: Some(worker), cancellation: MediaCancellation::default() }
+        };
+
+        let old = drums("old.wav", 126.0, 0.30);
+        let new = drums("new.wav", 131.0, 1.77);
+        let playing = SharedAnalysis::default();
+        playing.set_wanted(false, true);
+        let song = playing.begin((SECONDS * 1000.0) as u64);
+        playing.analyse_file(song, old.clone());
+        let automix = Automix::default();
+        automix.set_wanted(true);
+        let name = new.to_string_lossy().into_owned();
+        automix.listen(&name, &PlaybackMedia::File(new.clone()), &MediaCancellation::default());
+        while !playing.snapshot().tempo_complete {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        let position = 25.1;
+        let entry = automix.entry(&name, &playing, position, 1.0).unwrap();
+        let meeting = entry.beats.expect("the two are close enough to meet");
+        let hold = Duration::from_secs(8);
+        let start = Start { from: entry.from, rate: entry.rate, hold };
+        let mut slot = Slot {
+            source: Some(open(&old, None, Duration::from_secs_f64(position))),
+            mixing: vec![0.0; 4_096], fade: None, paused: false,
+        };
+        let incoming = open(&new, Some(start), Duration::ZERO);
+        std::thread::sleep(Duration::from_millis(100));
+        drop(slot.crossfade(incoming, 8 * u64::from(RATE), Some((meeting, RATE))));
+        let mut heard = Vec::new();
+        for _ in 0..(9.5 * f64::from(RATE)) as usize / 512 {
+            let mut out = [0.0_f32; 1_024];
+            for queue in [slot.source.as_ref(), slot.fade.as_ref().filter(|fade| !fade.done).map(|fade| &fade.source)]
+                .into_iter().flatten().map(|source| &source.queue)
+            {
+                // a device would not wait, but nor would it ask this fast
+                while queue.buffered() < 512 {
+                    std::thread::sleep(Duration::from_micros(200));
+                }
+            }
+            slot.render(&mut out, 1.0, Instant::now(), None);
+            heard.extend(out.iter().step_by(2).copied());
+        }
+
+        // every drum heard, of either song, is on the old song's beat
+        let mut quiet = 0;
+        let mut drums = Vec::new();
+        for (frame, sample) in heard.iter().enumerate() {
+            if sample.abs() < 0.03 {
+                quiet += 1;
+            } else {
+                if quiet > RATE as usize / 20 {
+                    drums.push(frame as f64 / f64::from(RATE));
+                }
+                quiet = 0;
+            }
+        }
+        assert!(drums.len() >= 16, "{drums:?}");
+        let period = 60.0 / 126.0;
+        for drum in drums.iter().filter(|&&drum| drum < 8.0) {
+            let off = (position + drum - 0.30 + period / 2.0).rem_euclid(period) - period / 2.0;
+            assert!(off.abs() < 0.025, "{:.0} ms off at {drum}: {drums:?}", off * 1000.0);
+        }
+    }
+
+    #[test]
+    fn a_bass_cut_takes_the_bass_alone() {
+        let rate = 48_000;
+        let loud = |frequency: f32, cut: f32| {
+            let mut filter = BassCut::new(rate);
+            (0..rate).map(|frame| {
+                let sample = (std::f32::consts::TAU * frequency * frame as f32 / rate as f32).sin();
+                let [left, _] = filter.process([sample; 2], cut);
+                if frame > rate / 2 { left.abs() } else { 0.0 }
+            }).fold(0.0, f32::max)
+        };
+        assert!(loud(50.0, 1.0) < 0.15, "{}", loud(50.0, 1.0));
+        assert!(loud(2_000.0, 1.0) > 0.95, "{}", loud(2_000.0, 1.0));
+        assert!((loud(50.0, 0.0) - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
     fn installing_a_song_ends_a_crossfade() {
-        let mut slot = Slot { source: Some(steady(1.0, 1_024)), fade: None, paused: false };
-        drop(slot.crossfade(steady(0.5, 1_024), 1_000));
+        let mut slot = Slot { source: Some(steady(1.0, 1_024)), mixing: Vec::new(), fade: None, paused: false };
+        drop(slot.crossfade(steady(0.5, 1_024), 1_000, None));
         assert!(slot.fade.is_some());
         drop(slot.install(steady(0.25, 1_024)));
         assert!(slot.fade.is_none());

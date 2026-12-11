@@ -289,6 +289,8 @@ pub(crate) struct DspProcessor {
     reducer: Option<VocalReducer>,
     resampler: Resampler,
     stretch: TimeStretch,
+    /// how much faster than its settings say the song plays, in a mix
+    nudge: Option<f32>,
 }
 
 impl DspProcessor {
@@ -305,6 +307,7 @@ impl DspProcessor {
             reducer: None,
             resampler: Resampler::default(),
             stretch: TimeStretch::new(),
+            nudge: None,
             settings,
             shared,
         }
@@ -363,16 +366,31 @@ impl DspProcessor {
             samples = self.resampler.process(&samples, ratio);
         }
 
-        let stretch = self.settings.stretch_factor();
-        if (stretch - 1.0).abs() > 1e-4 {
+        if self.stretches() {
+            let stretch = self.stretch_factor();
             samples = self.stretch.process(&samples, stretch);
         }
 
         samples
     }
 
+    /// plays so many times as fast as the settings say, at the same pitch.
+    /// once asked for, it goes on being stretched at 1 too, so that nothing
+    /// held back for it is lost
+    pub(crate) fn nudge(&mut self, rate: f32) {
+        self.nudge = Some(rate);
+    }
+
+    fn stretch_factor(&self) -> f32 {
+        self.settings.stretch_factor() / self.nudge.unwrap_or(1.0)
+    }
+
+    fn stretches(&self) -> bool {
+        self.nudge.is_some() || (self.settings.stretch_factor() - 1.0).abs() > 1e-4
+    }
+
     pub(crate) fn tempo(&self) -> f32 {
-        self.settings.tempo
+        self.settings.tempo * self.nudge.unwrap_or(1.0)
     }
 
     /// Emit what is held back at local-file EOF. Limit the padding to the
@@ -382,8 +400,8 @@ impl DspProcessor {
             Some(reducer) => self.shape(reducer.finish()),
             None => Vec::new(),
         };
-        let stretch = self.settings.stretch_factor();
-        if frames > 0 && (stretch - 1.0).abs() > 1e-4 {
+        if frames > 0 && self.stretches() {
+            let stretch = self.stretch_factor();
             let padding = (frames as f64 / f64::from(stretch)).ceil() as usize + FRAME + 2 * SEARCH as usize;
             tail.extend(self.stretch.process(&vec![0.0; padding * CHANNELS], stretch));
         }
@@ -470,7 +488,8 @@ impl DspProcessor {
         }
         // A disabled transform must not replay buffered audio if it is
         // enabled again later within the same track.
-        if (settings.stretch_factor() - 1.0).abs() <= 1e-4
+        if self.nudge.is_none()
+            && (settings.stretch_factor() - 1.0).abs() <= 1e-4
             && (self.settings.stretch_factor() - 1.0).abs() > 1e-4
         {
             self.stretch = TimeStretch::new();

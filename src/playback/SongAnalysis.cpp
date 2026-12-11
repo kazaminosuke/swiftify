@@ -70,7 +70,9 @@ SongAnalysis::SongAnalysis(PlaybackController *player, PlaybackCore *core, Setti
     connect(m_player, &PlaybackController::currentSongChanged, this, &SongAnalysis::songChanged);
     connect(m_settings, &Settings::waveformChanged, this, &SongAnalysis::settingsChanged);
     connect(m_settings, &Settings::tempoAnalysisChanged, this, &SongAnalysis::settingsChanged);
-    m_core->setAnalysis(m_settings->waveform(), m_settings->tempoAnalysis());
+    connect(m_settings, &Settings::automixChanged, this, &SongAnalysis::settingsChanged);
+    connect(m_settings, &Settings::crossfadeEnabledChanged, this, &SongAnalysis::settingsChanged);
+    askCore();
     songChanged();
     s_instance = this;
 }
@@ -132,9 +134,16 @@ void SongAnalysis::songChanged()
     follow();
 }
 
+void SongAnalysis::askCore()
+{
+    // Automix goes by the beat, whether or not the tempo is shown
+    const bool automix = m_settings->automix() && m_player->crossfadeEnabled();
+    m_core->setAnalysis(m_settings->waveform(), m_settings->tempoAnalysis() || automix);
+}
+
 void SongAnalysis::settingsChanged()
 {
-    m_core->setAnalysis(m_settings->waveform(), m_settings->tempoAnalysis());
+    askCore();
     if (m_hasSong && isWanted() && !m_complete) loadCache();
     follow();
     emit changed();

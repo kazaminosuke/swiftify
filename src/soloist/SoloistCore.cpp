@@ -1058,6 +1058,21 @@ void SoloistCore::setSkipSilence(bool enabled)
     m_fallback->setSkipSilence(enabled);
 }
 
+void SoloistCore::setAutomix(bool wanted)
+{
+    m_fallback->setAutomix(wanted);
+}
+
+void SoloistCore::prepareFile(const QString &path)
+{
+    m_fallback->prepareFile(path);
+}
+
+qint64 SoloistCore::lastSoundMs() const
+{
+    return m_fallback->lastSoundMs();
+}
+
 void SoloistCore::setAnalysis(bool waveform, bool tempo)
 {
     m_fallback->setAnalysis(waveform, tempo);

@@ -45,6 +45,14 @@ SettingsPage {
             onMoved: (value) => Settings.crossfadeDurationSeconds = Math.round(value)
         }
         ConfigSwitch {
+            objectName: "automixSwitch"
+            text: qsTr("Automix")
+            note: qsTr("When two songs are close in tempo, the next one comes in on the beat, as fast as the one before, and then eases into its own tempo.")
+            available: Settings.crossfadeEnabled
+            checked: Settings.automix
+            onToggledTo: (checked) => Settings.automix = checked
+        }
+        ConfigSwitch {
             text: qsTr("Crossfade songs of the same album")
             available: Settings.crossfadeEnabled
             checked: Settings.crossfadeWithinAlbums

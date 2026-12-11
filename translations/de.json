@@ -1077,5 +1077,7 @@
   "Words only: vocal synthesizer songs": "Nur Text: Songs mit Gesangssynthese",
   "Songs in the folders you add appear here. You can also drop them onto the window.": "Songs aus den hinzugefügten Ordnern erscheinen hier. Du kannst sie auch auf das Fenster ziehen.",
   "Turn Off Karaoke": "Karaoke ausschalten",
-  "Turns down the singer, and whatever else is in the middle of the recording.": "Macht den Gesang leiser und alles andere, was in der Mitte der Aufnahme liegt."
+  "Turns down the singer, and whatever else is in the middle of the recording.": "Macht den Gesang leiser und alles andere, was in der Mitte der Aufnahme liegt.",
+  "Automix": "Automix",
+  "When two songs are close in tempo, the next one comes in on the beat, as fast as the one before, and then eases into its own tempo.": "Liegen zwei Titel im Tempo nah beieinander, setzt der nächste im Takt und im Tempo des vorigen ein und findet dann in sein eigenes."
 }

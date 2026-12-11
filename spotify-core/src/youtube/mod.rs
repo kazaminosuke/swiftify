@@ -17,6 +17,7 @@ use swiftify_native_audio::media::MediaCancellation;
 use tokio::{runtime::Handle, sync::watch};
 
 use crate::{
+    automix::Automix,
     file_playback::PlaybackMedia,
     http_audio::{HttpAudio, valid_cdn_url},
 };
@@ -235,7 +236,7 @@ impl YoutubeMusic {
         ticket
     }
 
-    pub(super) async fn prefetch(&self, id: String, ticket: u64) {
+    pub(super) async fn prefetch(&self, id: String, ticket: u64, automix: Automix) {
         let mut sessions = self.sessions.subscribe();
         let session = sessions.borrow_and_update().clone();
         let mut generation = self.prefetch_generation.subscribe();
@@ -247,11 +248,16 @@ impl YoutubeMusic {
             _ = sessions.changed() => return,
             result = async {
                 let resolved = self.resolve_media(&session, &id, Quality::Auto).await?;
+                let id = id.clone();
                 tokio::task::spawn_blocking(move || {
                     resolved.provider.prebuffer(&input).map_err(|error| match error.kind() {
                         std::io::ErrorKind::PermissionDenied => YoutubeError::Denied,
                         _ => YoutubeError::Network,
                     })?;
+                    if automix.is_wanted() {
+                        // what is read of it stays to be played from
+                        automix.listen(&id, &PlaybackMedia::Provider(Arc::new(resolved.provider.clone())), &input);
+                    }
                     Ok(resolved)
                 }).await.map_err(|_| YoutubeError::Network)?
             } => result,

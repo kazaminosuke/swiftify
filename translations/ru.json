@@ -1093,5 +1093,7 @@
   "Words only: vocal synthesizer songs": "Только слова: песни с вокалоидами",
   "Songs in the folders you add appear here. You can also drop them onto the window.": "Здесь появятся песни из добавленных папок. Их можно и перетащить в окно.",
   "Turn Off Karaoke": "Выключить караоке",
-  "Turns down the singer, and whatever else is in the middle of the recording.": "Приглушает вокал и всё остальное, что звучит по центру записи."
+  "Turns down the singer, and whatever else is in the middle of the recording.": "Приглушает вокал и всё остальное, что звучит по центру записи.",
+  "Automix": "Automix",
+  "When two songs are close in tempo, the next one comes in on the beat, as fast as the one before, and then eases into its own tempo.": "Если темп двух песен близок, следующая вступает в такт и в темпе предыдущей, а затем плавно переходит к своему."
 }
