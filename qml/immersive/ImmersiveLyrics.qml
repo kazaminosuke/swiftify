@@ -53,6 +53,9 @@ Item {
         Reveal.shown: !Player.loadingLyrics && !Player.hasLyrics
         scheme: root.scheme
         symbol: "lyrics"
+        actionText: Player.canAttachLyrics && !Player.lyricsAwaitPlay ? qsTr("Look for Lyrics") : ""
+        actionSymbol: "manage_search"
+        onActionTriggered: UiState.lyricsFinderRequested()
         title: Player.lyricsAwaitPlay || !Player.hasSong ? qsTr("Lyrics") : qsTr("Lyrics Unavailable")
         description: Player.lyricsAwaitPlay ? qsTr("They appear when the song plays.")
             : !Player.hasSong ? qsTr("Play a song to see its lyrics.") : Player.lyricsMessage.length > 0 ? qsTranslate("Errors", Player.lyricsMessage) : UiState.catchphrase

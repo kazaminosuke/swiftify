@@ -246,9 +246,21 @@ StyledDialog {
 
             ContentSection {
                 available: Player.canAttachLyrics || Player.hasLocalLyrics
-                title: qsTr("File")
+                title: qsTr("Source")
                 symbol: "lyrics"
 
+                SettingRow {
+                    objectName: "findLyrics"
+                    available: Player.canAttachLyrics
+                    text: qsTr("Look for other lyrics…")
+                    note: qsTr("See what each source has, and choose.")
+                    symbol: "manage_search"
+                    interactive: true
+                    onClicked: {
+                        root.accept()
+                        UiState.lyricsFinderRequested()
+                    }
+                }
                 SettingRow {
                     available: Player.canAttachLyrics
                     text: qsTr("Use a lyrics file for this song…")
@@ -260,8 +272,8 @@ StyledDialog {
                 SettingRow {
                     objectName: "detachLyrics"
                     available: Player.hasLocalLyrics
-                    text: qsTr("Stop using this song's lyrics file")
-                    note: qsTr("Looks for the lyrics again. Timing and spelling saved for this song go too.")
+                    text: qsTr("Stop using the lyrics kept for this song")
+                    note: qsTr("Looks for them again. A file, a choice, timing and spelling saved for this song go.")
                     symbol: "link_off"
                     interactive: true
                     onClicked: Player.detachLocalLyrics()

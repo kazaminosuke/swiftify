@@ -27,6 +27,7 @@ Swiftify 本体のライセンスは GPL-3.0-or-later。再利用の方針は [A
 
 | 機能 | コミット | 参考元 |
 | --- | --- | --- |
+| 歌詞の冒頭・末尾のクレジット行を除く処理 | 2026-12-11 | Lyricify Lyrics Helper、SPlayer |
 | A-B リピート、シークバーのホバー歌詞 | `3ce1e4e` | Audacious、fooyin、MusicBeatSP、SPlayer |
 | 歌詞タイミングダイアログ、全曲共通オフセット | `aef9488` | SPlayer、MusicBeatSP |
 | 曲ごとのデスクトップ通知 | `9821f26` | Strawberry、Quod Libet、DeaDBeeF、fooyin、Feishin |

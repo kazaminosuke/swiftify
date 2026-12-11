@@ -37,6 +37,7 @@
 #include "library/LibraryStore.h"
 #include "library/LocalLibrary.h"
 #include "motion/ScrollMomentum.h"
+#include "playback/LyricsFinder.h"
 #include "playback/PlaybackController.h"
 #include "render/SpectrumSource.h"
 #include "stats/PlayHistory.h"
@@ -411,6 +412,8 @@ int main(int argc, char *argv[])
     PlayTracker listeningTracker(&player, &listeningHistory);
     HistoryPause historyPause(&settings);
     SongAnalysis songAnalysis(&player, &core, &settings, paths::cacheDirectory() + QStringLiteral("/waveforms"));
+    player.setLyricsDirectory(paths::cacheDirectory() + QStringLiteral("/lyrics"));
+    LyricsFinder lyricsFinder(&player, &core, &settings);
     // what models run on this computer do for the lyrics, when asked to
     AiModels aiModels(&settings, paths::dataDirectory() + QStringLiteral("/models"));
     AiHelper aiHelper(AiHelper::find());

@@ -71,6 +71,35 @@ T stored(const QSettings &store, const char *key, const T &fallback)
 
 } // namespace
 
+namespace {
+
+/// lyrics sources that were left as they came follow what those asked by
+/// default, and their order, have become since they were saved
+void adoptNewLyricsSources(QSettings &store, QStringList &order, QStringList &enabled)
+{
+    const QString key = QStringLiteral("externalLyricsSources");
+    constexpr int current = 2;
+    if (store.value(key).toInt() >= current) return;
+    store.setValue(key, current);
+    const QStringList before {QStringLiteral("petitlyrics"), QStringLiteral("lyricsplus"), QStringLiteral("lrclib"),
+                              QStringLiteral("netease"), QStringLiteral("qqmusic"), QStringLiteral("kugou")};
+    const QStringList now = Settings::defaultExternalLyricsProviders();
+    const auto isOneOfThem = [&](const QString &id) { return now.contains(id); };
+    if (order.first(std::min(order.size(), before.size())) == before) {
+        order.removeIf(isOneOfThem);
+        order = now + order;
+        store.setValue(QStringLiteral("externalLyricsOrder"), order);
+    }
+    if (std::all_of(before.cbegin(), before.cend(), [&](const QString &id) { return enabled.contains(id); })) {
+        for (const QString &id : now) {
+            if (!enabled.contains(id)) enabled.append(id);
+        }
+        store.setValue(QStringLiteral("externalLyricsEnabledProviders"), enabled);
+    }
+}
+
+} // namespace
+
 Settings::Settings(QObject *parent)
     : QObject(parent)
     , m_store(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("Swiftify"),
@@ -173,11 +202,16 @@ void Settings::load()
     m_externalLyricsEnabled = stored<bool>(m_store, "externalLyricsEnabled", m_externalLyricsEnabled);
     m_smoothLyrics = stored<bool>(m_store, "smoothLyrics", m_smoothLyrics);
     m_lyricsTextScale = bounded(stored<double>(m_store, "lyricsTextScale", m_lyricsTextScale), 0.7, 1.6, 1);
+    m_wordLyrics = stored<bool>(m_store, "wordLyrics", m_wordLyrics);
+    m_externalLyricsForFiles = stored<bool>(m_store, "externalLyricsForFiles", m_externalLyricsForFiles);
     m_externalLyricsSecondary = stored<bool>(m_store, "externalLyricsSecondary", m_externalLyricsSecondary);
     {
         const QStringList all = allExternalLyricsProviders();
+        QStringList savedOrder = m_store.value(QStringLiteral("externalLyricsOrder")).toStringList();
+        QStringList savedEnabled = m_store.value(QStringLiteral("externalLyricsEnabledProviders")).toStringList();
+        adoptNewLyricsSources(m_store, savedOrder, savedEnabled);
         QStringList order;
-        for (const QString &id : m_store.value(QStringLiteral("externalLyricsOrder")).toStringList()) {
+        for (const QString &id : std::as_const(savedOrder)) {
             if (all.contains(id) && !order.contains(id)) order.append(id);
         }
         for (const QString &id : all) {
@@ -187,7 +221,7 @@ void Settings::load()
 
         if (m_store.contains(QStringLiteral("externalLyricsEnabledProviders"))) {
             QStringList enabled;
-            for (const QString &id : m_store.value(QStringLiteral("externalLyricsEnabledProviders")).toStringList()) {
+            for (const QString &id : std::as_const(savedEnabled)) {
                 if (all.contains(id) && !enabled.contains(id)) enabled.append(id);
             }
             m_externalLyricsEnabledProviders = enabled;
@@ -467,13 +501,9 @@ void Settings::setExternalLyricsEnabled(bool value)
 
 QStringList Settings::allExternalLyricsProviders()
 {
-    return {
-        QStringLiteral("petitlyrics"),
-        QStringLiteral("lyricsplus"),
-        QStringLiteral("lrclib"),
-        QStringLiteral("netease"),
-        QStringLiteral("qqmusic"),
-        QStringLiteral("kugou"),
+    // those that had lines nearest to where they are sung come first, of
+    // those that are asked unless told otherwise
+    return defaultExternalLyricsProviders() + QStringList {
         QStringLiteral("paxsenix"),
         QStringLiteral("binilyrics"),
         QStringLiteral("lrcred"),
@@ -487,12 +517,14 @@ QStringList Settings::allExternalLyricsProviders()
 QStringList Settings::defaultExternalLyricsProviders()
 {
     return {
-        QStringLiteral("petitlyrics"),
         QStringLiteral("lyricsplus"),
-        QStringLiteral("lrclib"),
-        QStringLiteral("netease"),
-        QStringLiteral("qqmusic"),
+        QStringLiteral("amll"),
+        QStringLiteral("petitlyrics"),
         QStringLiteral("kugou"),
+        QStringLiteral("netease"),
+        QStringLiteral("lrclib"),
+        QStringLiteral("qqmusic"),
+        QStringLiteral("vocadb"),
     };
 }
 
@@ -511,6 +543,22 @@ void Settings::setSmoothLyrics(bool value)
     m_smoothLyrics = value;
     m_store.setValue(QStringLiteral("smoothLyrics"), value);
     emit smoothLyricsChanged();
+}
+
+void Settings::setWordLyrics(bool value)
+{
+    if (m_wordLyrics == value) return;
+    m_wordLyrics = value;
+    m_store.setValue(QStringLiteral("wordLyrics"), value);
+    emit wordLyricsChanged();
+}
+
+void Settings::setExternalLyricsForFiles(bool value)
+{
+    if (m_externalLyricsForFiles == value) return;
+    m_externalLyricsForFiles = value;
+    m_store.setValue(QStringLiteral("externalLyricsForFiles"), value);
+    emit externalLyricsForFilesChanged();
 }
 
 void Settings::setExternalLyricsSecondary(bool value)

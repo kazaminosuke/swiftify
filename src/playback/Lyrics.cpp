@@ -277,12 +277,18 @@ struct TtmlFrame {
     bool preserveSpace = false;
     /// inside a backing-vocal span
     bool background = false;
+    /// a translation or spelling of the line, which isn't sung
+    bool aside = false;
     /// the duet singer this element and its children belong to
     QString agent;
 };
 
 constexpr auto TtmlMetadataNs = u"http://www.w3.org/ns/ttml#metadata";
 constexpr auto XmlNs = u"http://www.w3.org/XML/1998/namespace";
+/// where lyrics this app wrote say whose they are
+constexpr auto SwiftifyNs = u"urn:swiftify:lyrics";
+const auto TtmlFile = QStringLiteral("TTML file");
+const auto LrcFile = QStringLiteral("LRC file");
 
 QString sidecarPath(const QString &musicPath, QLatin1StringView suffix)
 {
@@ -300,7 +306,7 @@ std::optional<Lyrics> Lyrics::fromLrc(const QString &text)
                                                QRegularExpression::CaseInsensitiveOption);
 
     Lyrics lyrics;
-    lyrics.provider = QStringLiteral("LRC file");
+    lyrics.provider = LrcFile;
     qint64 fileOffsetMs = 0;
     QList<LyricLine> plain;
     for (QString line : text.split(u'\n')) {
@@ -322,7 +328,8 @@ std::optional<Lyrics> Lyrics::fromLrc(const QString &text)
             line = line.mid(match.capturedLength()).trimmed();
         }
         if (starts.isEmpty()) {
-            if (!line.isEmpty() && !tag.match(line).hasMatch()) {
+            // a gap between verses is one blank line
+            if (line.isEmpty() ? !plain.isEmpty() && !plain.last().words.isEmpty() : !tag.match(line).hasMatch()) {
                 plain.append({0, 0, line, {}});
             }
             continue;
@@ -346,6 +353,7 @@ std::optional<Lyrics> Lyrics::fromLrc(const QString &text)
     }
     lyrics.synchronized = !lyrics.lines.isEmpty();
     if (!lyrics.synchronized) {
+        if (!plain.isEmpty() && plain.last().words.isEmpty()) plain.removeLast();
         lyrics.lines = std::move(plain);
     } else {
         for (auto &cue : lyrics.lines) {
@@ -370,7 +378,7 @@ std::optional<Lyrics> Lyrics::fromTtml(const QString &text)
     QXmlStreamReader xml(text);
     QList<TtmlFrame> stack;
     Lyrics lyrics;
-    lyrics.provider = QStringLiteral("TTML file");
+    lyrics.provider = TtmlFile;
     LyricLine line;
     TtmlRates rates;
     bool root = false;
@@ -396,6 +404,9 @@ std::optional<Lyrics> Lyrics::fromTtml(const QString &text)
                     return std::nullopt;
                 }
                 root = true;
+                if (const auto from = attrs.value(SwiftifyNs, u"provider").trimmed(); !from.isEmpty()) {
+                    lyrics.provider = from.left(80).toString();
+                }
                 for (const auto &decl : xml.namespaceDeclarations()) {
                     const auto ns = decl.namespaceUri();
                     apple |= ns.startsWith(u"http://music.apple.com/lyric-ttml-internal")
@@ -439,8 +450,9 @@ std::optional<Lyrics> Lyrics::fromTtml(const QString &text)
             const auto space = attrs.value(XmlNs, u"space");
             frame.preserveSpace = space == u"preserve"
                 || (space.isEmpty() && !stack.isEmpty() && stack.last().preserveSpace);
-            frame.background = (!stack.isEmpty() && stack.last().background)
-                || (name == u"span" && attrs.value(TtmlMetadataNs, u"role") == u"x-bg");
+            const auto role = name == u"span" ? attrs.value(TtmlMetadataNs, u"role") : QStringView{};
+            frame.background = (!stack.isEmpty() && stack.last().background) || role == u"x-bg";
+            frame.aside = (!stack.isEmpty() && stack.last().aside) || role == u"x-translation" || role == u"x-roman";
             const auto agent = attrs.value(TtmlMetadataNs, u"agent").trimmed();
             frame.agent = !agent.isEmpty() ? agent.toString() : stack.isEmpty() ? QString() : stack.last().agent;
             if (name == u"agent" && xml.namespaceUri() == TtmlMetadataNs) {
@@ -477,7 +489,7 @@ std::optional<Lyrics> Lyrics::fromTtml(const QString &text)
                 text += u'\n';
             }
             stack.append(std::move(frame));
-        } else if (xml.isCharacters() && inLine) {
+        } else if (xml.isCharacters() && inLine && !stack.last().aside) {
             auto &text = stack.last().background ? line.background : line.words;
             if (stack.last().preserveSpace) {
                 text += xml.text();
@@ -577,6 +589,10 @@ QByteArray Lyrics::toTtml() const
     xml.writeDefaultNamespace(QStringLiteral("http://www.w3.org/ns/ttml"));
     if (duet || backing) xml.writeNamespace(metadata, QStringLiteral("ttm"));
     xml.writeAttribute(QStringLiteral("xml:space"), QStringLiteral("preserve"));
+    if (!provider.isEmpty() && provider != TtmlFile && provider != LrcFile) {
+        xml.writeNamespace(QString(SwiftifyNs), QStringLiteral("sw"));
+        xml.writeAttribute(QString(SwiftifyNs), QStringLiteral("provider"), provider);
+    }
     if (duet) {
         xml.writeStartElement(QStringLiteral("head"));
         xml.writeStartElement(QStringLiteral("metadata"));
@@ -657,6 +673,87 @@ double syllables(QStringView text)
 }
 
 } // namespace
+
+namespace {
+
+/// letters and digits alone, all small and of one width
+QString bare(const QString &text)
+{
+    QString out;
+    for (const QChar ch : text.normalized(QString::NormalizationForm_KC)) {
+        if (ch.isLetterOrNumber()) out += ch.toLower();
+    }
+    return out;
+}
+
+/// "Lyrics by: someone", "作曲：誰か" and their like
+bool isCredit(const QString &line)
+{
+    static const QRegularExpression wrapped(QStringLiteral(R"(^[\s(（\[【「『]+|[\s)）\]】」』]+$)"));
+    static const QRegularExpression by(QStringLiteral(
+        R"(^(?:(?:lyrics?|words|music|written|composed|produced|arranged|mixed|mastered|recorded|performed|engineered|published|all rights)(?:,|\s|&|and)*)+ by\b)"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression latin(QStringLiteral(
+        R"(\b(?:lyrics?|lyricists?|words|music|compos(?:ers?|ed|ition)|writ(?:ers?|ten)|songwriters?|arrang(?:ers?|ed|ements?)|produc(?:ers?|ed|tion)|mix(?:ed|er|ing)?|master(?:ed|ing)?|engineer(?:s|ed)?|record(?:ed|ing)|vocals?|guitars?|bass|drums?|piano|keyboards?|strings|synth(?:esizers?)?|violins?|viola|cello|percussion|chorus|programming|publish(?:ers?|ed)|copyright|isrc|o\.?p|s\.?p|illust(?:rator|ration)?|movie|tuning|label)\b)"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression han(QStringLiteral(
+        "作[词詞曲]|[词詞]曲|[编編]曲|填[词詞]|制作|製作|[监監][制製]|混音|母[带帶]|[录錄録]音|和[声聲音]|吉他|[贝貝]斯|[键鍵][盘盤]|"
+        "弦[乐樂]|提琴|[钢鋼]琴|ピアノ|ギター|ベース|ドラム|キーボード|ボーカル|コーラス|ミックス|マスタリング|演唱|原唱|翻唱|歌唱|"
+        "[调調][教声]|曲[绘繪]|イラスト|[动動][画畫]|映像|出品|[发發]行|版[权權]|策[划劃]|[统統][筹籌]|企[划劃]|宣[发發]|翻[译譯]|歌[词詞]"));
+    static const QRegularExpression rights(QStringLiteral("未[经經]|[许許]可|授[权權]|不得|[请請]勿|使用|版[权權]|享有"));
+
+    QString text = line;
+    text.remove(wrapped);
+    if (text.isEmpty() || text.size() > 200) return false;
+    if (by.match(text).hasMatch()) return true;
+    qsizetype claims = 0;
+    for (auto match = rights.globalMatch(text); match.hasNext(); match.next()) ++claims;
+    if (claims >= 3) return true;
+    const qsizetype colon = std::min<size_t>(text.indexOf(u':'), text.indexOf(u'：'));
+    if (colon <= 0 || colon > 40) return false;
+    const QString role = text.left(colon).simplified();
+    if (role.size() == 1) return QStringView(u"词詞曲歌唄絵鼓").contains(role.at(0));
+    return han.match(role).hasMatch() || latin.match(role).hasMatch();
+}
+
+} // namespace
+
+void Lyrics::dropCredits(const QString &title, const QString &artists)
+{
+    static const QRegularExpression aside(QStringLiteral(R"([(（\[【].*$|\bfeat\b.*$)"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression several(QStringLiteral(R"([,、，/／&＆;；]|\bfeat\b\.?|\bft\b\.?|\bx\b)"),
+                                            QRegularExpression::CaseInsensitiveOption);
+    const auto words = [this](qsizetype index) { return lines.at(index).words.trimmed(); };
+    const auto credit = [&](qsizetype index) { return words(index).isEmpty() || isCredit(words(index)); };
+    // and what reads like one with more of them on its far side
+    const auto between = [&](qsizetype index, qsizetype step) {
+        static const QRegularExpression colon(QStringLiteral("[:：]"));
+        if (!words(index).contains(colon)) return false;
+        for (qsizetype next = index + step, left = 3; left > 0 && next >= 0 && next < lines.size(); next += step, --left) {
+            if (isCredit(words(next))) return true;
+        }
+        return false;
+    };
+
+    qsizetype first = 0;
+    // "Song - Singer", or the other way round
+    if (!lines.isEmpty() && words(0).contains(QStringLiteral(" - "))) {
+        const QString heading = bare(words(0));
+        QStringList names = artists.split(several, Qt::SkipEmptyParts);
+        names.append(QString(title).remove(aside));
+        const bool named = std::any_of(names.cbegin(), names.cend(), [&](const QString &name) {
+            const QString plain = bare(QString(name).remove(aside));
+            return !plain.isEmpty() && heading.contains(plain);
+        });
+        if (named || (lines.size() > 1 && isCredit(words(1)))) first = 1;
+    }
+    while (first < lines.size() && (credit(first) || (first > 0 && between(first, 1)))) ++first;
+    qsizetype last = lines.size();
+    while (last > first && (credit(last - 1) || (last < lines.size() && between(last - 1, -1)))) --last;
+    // of lines that are nothing else, these may be all there is to show
+    if (first >= last) return;
+    lines = lines.sliced(first, last - first);
+}
 
 void Lyrics::markRests(quint32 durationMs)
 {

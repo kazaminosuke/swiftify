@@ -303,6 +303,101 @@ async fn live_anime_video_probe() {
     }
 }
 
+/// What each song of `SWIFTIFY_SONGS` ("id<TAB>title<TAB>artist<TAB>album<TAB>
+/// duration in ms" to a line) gets from YouTube Music, from the sources asked
+/// before lyrics that are known were held against theirs, and from those asked
+/// since.
+#[tokio::test]
+#[ignore = "opt-in anonymous probe of the lyrics sources"]
+async fn live_sources_probe() {
+    const NOW: [&str; 8] = [
+        "lyricsplus",
+        "amll",
+        "petitlyrics",
+        "kugou",
+        "netease",
+        "lrclib",
+        "qqmusic",
+        "vocadb",
+    ];
+    let Some(list) = std::env::var_os("SWIFTIFY_SONGS") else {
+        return;
+    };
+    let session = || {
+        let transport = Arc::new(Transport::new().expect("transport"));
+        transport.set_locale("ja");
+        Session::new(transport, None)
+    };
+    let (before, now) = (session(), session());
+    for line in std::fs::read_to_string(list).expect("songs").lines() {
+        let fields: Vec<_> = line.split('\t').collect();
+        let [id, title, artist, album, duration] = fields[..] else {
+            continue;
+        };
+        let duration: u32 = duration.parse().unwrap_or(0);
+        let own = now
+            .catalogue(json!({"operation": "lyrics", "id": id}))
+            .await
+            .unwrap_or_default();
+        let lines = own["lines"].as_array().map_or(0, Vec::len);
+        let own_quality = match (lines, own["timed"].as_bool()) {
+            (0, _) => "none",
+            (_, Some(true)) => "line",
+            _ => "plain",
+        };
+        let ask = |providers: &[&str]| {
+            json!({"title": title, "artist": artist, "album": album, "durationMs": duration,
+                   "videoId": id, "providers": providers})
+        };
+        let mut shown = Vec::new();
+        for (session, known, providers) in
+            [(&before, false, &PROVIDERS[..]), (&now, true, &NOW[..])]
+        {
+            // the sources were not asked at all for a song with timed lyrics
+            let asked = known || own_quality != "line";
+            let mut request = ask(providers);
+            if known && lines > 0 {
+                request["known"] = own.clone();
+            }
+            let count = session
+                .transport()
+                .lyric_requests
+                .started
+                .load(Ordering::Relaxed);
+            let start = Instant::now();
+            let reply = if asked {
+                lookup(session, &request).await
+            } else {
+                Ok(json!({}))
+            };
+            let quality = reply.as_ref().map_or("error", |reply| {
+                reply["sync"]
+                    .as_str()
+                    .filter(|_| {
+                        reply["syncedLyrics"].is_string() || reply["plainLyrics"].is_string()
+                    })
+                    .unwrap_or("-")
+            });
+            let provider = reply
+                .as_ref()
+                .ok()
+                .and_then(|reply| reply["provider"].as_str());
+            shown.push(format!(
+                "{quality}\t{}\t{}\t{}",
+                provider.unwrap_or("-"),
+                start.elapsed().as_millis(),
+                session
+                    .transport()
+                    .lyric_requests
+                    .started
+                    .load(Ordering::Relaxed)
+                    - count,
+            ));
+        }
+        println!("{id}\t{title}\t{own_quality}\t{}\t{}", shown[0], shown[1]);
+    }
+}
+
 /// Gathers songs to judge lyric timing by: what can be heard of each of them
 /// without an account, and lyrics for it with the time of every word.
 /// `SWIFTIFY_CORPUS` is a directory holding `songs.tsv`, a "title<TAB>artist"
@@ -324,21 +419,27 @@ async fn live_timing_corpus() {
         let Some((title, artist)) = line.split_once('\t') else {
             continue;
         };
-        let request = json!({"operation": "search", "filter": "songs", "query": format!("{title} {artist}")});
+        let request =
+            json!({"operation": "search", "filter": "songs", "query": format!("{title} {artist}")});
         let Ok(found) = session.catalogue(request).await else {
             println!("{title}\tno search");
             continue;
         };
         let Some(row) = found["items"].as_array().and_then(|rows| {
-            rows.iter()
-                .take(5)
-                .find(|row| super::title_matches_with_variants(title, row["name"].as_str().unwrap_or("")))
+            rows.iter().take(5).find(|row| {
+                super::title_matches_with_variants(title, row["name"].as_str().unwrap_or(""))
+            })
         }) else {
             println!("{title}\tnot found");
             continue;
         };
         let field = |name: &str| row[name].as_str().unwrap_or("").to_owned();
-        let (id, name, artists, album) = (field("id"), field("name"), field("artists"), field("albumName"));
+        let (id, name, artists, album) = (
+            field("id"),
+            field("name"),
+            field("artists"),
+            field("albumName"),
+        );
         let duration_ms = row["durationMs"].as_u64().unwrap_or(0) as u32;
         if root.join(format!("{id}.json")).exists() {
             continue;
@@ -395,7 +496,10 @@ async fn live_timing_corpus() {
             .filter(|(_, value)| value["word"] == true && value["synced"].is_string())
             .map(|(id, _)| id)
             .collect();
-        println!("{id}\t{name}\t{artists}\t{duration_ms}\theard {} s\t{words:?}", heard / 16_000);
+        println!(
+            "{id}\t{name}\t{artists}\t{duration_ms}\theard {} s\t{words:?}",
+            heard / 16_000
+        );
         let record = json!({"id": id, "title": name, "artist": artists, "album": album, "durationMs": duration_ms,
                             "heardMs": heard as u64 / 16, "lyrics": lyrics});
         std::fs::write(root.join(format!("{id}.json")), record.to_string()).expect("write");

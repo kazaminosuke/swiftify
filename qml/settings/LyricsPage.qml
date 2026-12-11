@@ -37,7 +37,9 @@ SettingsPage {
         betterlyrics: { label: "BetterLyrics", wordSync: true },
         unison: { label: "Unison", wordSync: true },
         youtube_captions: { label: "YouTube Captions", wordSync: false },
-        followlyrics: { label: "FollowLyrics", wordSync: false }
+        followlyrics: { label: "FollowLyrics", wordSync: false },
+        amll: { label: "AMLL TTML Database", wordSync: true },
+        vocadb: { label: "VocaDB", wordSync: false, plain: true }
     })
 
     ContentSection {
@@ -100,9 +102,25 @@ SettingsPage {
         ConfigSwitch {
             objectName: "externalLyricsMasterSwitch"
             text: qsTr("Use external lyrics sources")
-            note: qsTr("When YouTube Music has no synced lyrics, enabled sources can receive the song title, artist, album, and duration. Swiftify searches several at a time and checks the match and timing quality.")
+            note: qsTr("Sources turned on below can receive the song's title, artist, album, duration and YouTube address when YouTube Music has no lyrics that keep time with it. Swiftify asks several at a time, and checks that what they have is of the same recording.")
             checked: Settings.externalLyricsEnabled
             onToggledTo: (checked) => Settings.externalLyricsEnabled = checked
+        }
+        ConfigSwitch {
+            objectName: "wordLyricsSwitch"
+            available: Settings.externalLyricsEnabled
+            text: qsTr("Look for lyrics timed word by word")
+            note: qsTr("Also asks when YouTube Music's lyrics are timed by the line, and shows those of another source when the words are the same and timed more finely.")
+            checked: Settings.wordLyrics
+            onToggledTo: (checked) => Settings.wordLyrics = checked
+        }
+        ConfigSwitch {
+            objectName: "externalLyricsForFilesSwitch"
+            available: Settings.externalLyricsEnabled
+            text: qsTr("For local files too")
+            note: qsTr("Asks for lyrics of music files that have none beside them, by the title and artist in their tags.")
+            checked: Settings.externalLyricsForFiles
+            onToggledTo: (checked) => Settings.externalLyricsForFiles = checked
         }
 
         Repeater {
@@ -118,7 +136,7 @@ SettingsPage {
                 objectName: "lyricsProviderRow_" + modelData
                 available: Settings.externalLyricsEnabled
                 text: (index + 1) + ".  " + qsTranslate("LyricsProvider", meta.label)
-                note: meta.wordSync ? qsTr("Word & line sync") : qsTr("Line sync")
+                note: meta.plain ? qsTr("Words only: vocal synthesizer songs") : meta.wordSync ? qsTr("Word & line sync") : qsTr("Line sync")
 
                 control: [
                     IconButton {

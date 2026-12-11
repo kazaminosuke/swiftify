@@ -11,8 +11,9 @@ use super::{
     Evidence, Found, MAX_TRACK_MS, Provider, Session, Signature, YoutubeError, captions,
     cover_info, is_video_id,
     matching::{Cover, artist_matches, plain_work_title, requires_verified_timeline},
-    normalize, parse_lrc_tag_ms, query_provider, strip_html_tags, strip_inline_lrc_stamps,
-    valid_lyrics, version_mismatch, xml_tags,
+    normalize, parse_lrc_tag_ms, query_provider,
+    reference::{DIFFERENT, Reference},
+    strip_html_tags, strip_inline_lrc_stamps, valid_lyrics, version_mismatch, xml_tags,
 };
 
 const PARALLEL_PROVIDERS: usize = 3;
@@ -50,15 +51,17 @@ impl Provider {
                 | Provider::PaxSenix
                 | Provider::BiniLyrics
                 | Provider::LrcRed
+                | Provider::Amll
         )
     }
 
     fn best_quality(self) -> Quality {
         match self {
             Provider::YoutubeCaptions => Quality::ManualCaptions,
+            Provider::VocaDb => Quality::Plain,
             Provider::Lrclib => Quality::VerifiedLine,
             Provider::QqMusic | Provider::FollowLyrics => Quality::QueryLine,
-            Provider::BetterLyrics | Provider::LyricsPlus | Provider::Unison => Quality::QueryWord,
+            Provider::BetterLyrics | Provider::Unison => Quality::QueryWord,
             _ => Quality::VerifiedWord,
         }
     }
@@ -82,8 +85,8 @@ impl Candidate {
             (Evidence::Captions(captions::Kind::Manual), true, _) => Quality::ManualCaptions,
             (Evidence::OriginalWork, false, true) => Quality::OriginalPlain,
             (_, true, _) => {
-                let verified =
-                    provider.verifies_duration() && found.evidence != Evidence::QueryOnly;
+                let verified = found.checked
+                    || provider.verifies_duration() && found.evidence != Evidence::QueryOnly;
                 match (verified, found.word_synced) {
                     (true, true) => Quality::VerifiedWord,
                     (true, false) => Quality::VerifiedLine,
@@ -107,7 +110,13 @@ impl Candidate {
     }
 
     fn into_value(self) -> Value {
+        let sync = match (self.found.synced.is_some(), self.found.word_synced) {
+            (true, true) => "word",
+            (true, false) => "line",
+            _ => "none",
+        };
         let mut value = json!({
+            "sync": sync,
             "syncedLyrics": self.found.synced,
             "plainLyrics": self.found.plain,
             "provider": self.provider.label(),
@@ -137,9 +146,21 @@ where
     (index, provider, result)
 }
 
+async fn choose<F, Fut>(providers: &[Provider], query: F) -> Result<Option<Candidate>, YoutubeError>
+where
+    F: Fn(Provider) -> Fut,
+    Fut: Future<Output = Result<Found, YoutubeError>>,
+{
+    choose_by(providers, Provider::best_quality, query).await
+}
+
 /// Keep the active futures scoped to this lookup so a winner, deadline, or a
 /// withdrawn request immediately drops unfinished network futures and bodies.
-async fn choose<F, Fut>(providers: &[Provider], query: F) -> Result<Option<Candidate>, YoutubeError>
+async fn choose_by<F, Fut>(
+    providers: &[Provider],
+    best_quality: impl Fn(Provider) -> Quality,
+    query: F,
+) -> Result<Option<Candidate>, YoutubeError>
 where
     F: Fn(Provider) -> Fut,
     Fut: Future<Output = Result<Found, YoutubeError>>,
@@ -155,7 +176,7 @@ where
     loop {
         if let Some(current) = best.as_ref()
             && !providers.iter().enumerate().any(|(index, provider)| {
-                !completed[index] && current.outranked_by(index, provider.best_quality())
+                !completed[index] && current.outranked_by(index, best_quality(*provider))
             })
         {
             break;
@@ -167,7 +188,7 @@ where
         {
             if best
                 .as_ref()
-                .is_some_and(|current| !current.outranked_by(index, provider.best_quality()))
+                .is_some_and(|current| !current.outranked_by(index, best_quality(provider)))
             {
                 completed[index] = true;
                 continue;
@@ -228,7 +249,7 @@ fn candidate_providers(signature: &Signature<'_>) -> Vec<Provider> {
         .providers()
         .into_iter()
         .filter(|provider| {
-            if *provider == Provider::YoutubeCaptions {
+            if matches!(provider, Provider::YoutubeCaptions | Provider::VocaDb) {
                 is_video_id(signature.video_id)
             } else {
                 signature.duration_ms > 0 && (!verified_only || provider.verifies_duration())
@@ -338,13 +359,13 @@ fn original_recording<'a>(
     match_
 }
 
-pub(super) fn text_without_times(found: Found) -> Option<String> {
-    if let Some(text) = found.plain.filter(|text| valid_lyrics(text)) {
-        return Some(text);
+pub(super) fn text_without_times(found: &Found) -> Option<String> {
+    if let Some(text) = found.plain.as_ref().filter(|text| valid_lyrics(text)) {
+        return Some(text.clone());
     }
-    let synced = found.synced?;
+    let synced = found.synced.as_deref()?;
     let lines = if synced.trim_start().starts_with('<') {
-        xml_tags(&synced, "p")
+        xml_tags(synced, "p")
             .into_iter()
             .map(strip_html_tags)
             .collect::<Vec<_>>()
@@ -431,7 +452,7 @@ async fn lookup_original_text(
     .await
     .ok()??;
     let label = candidate.provider.label();
-    text_without_times(candidate.found).map(|plain| original_value(plain, label))
+    text_without_times(&candidate.found).map(|plain| original_value(plain, label))
 }
 
 pub(super) async fn lookup(session: &Session, request: &Value) -> Result<Value, YoutubeError> {
@@ -440,7 +461,32 @@ pub(super) async fn lookup(session: &Session, request: &Value) -> Result<Value, 
         return Err(YoutubeError::InvalidRequest);
     }
     let cover = cover_info(signature.title, signature.artist);
-    let providers = candidate_providers(&signature);
+    let mut providers = candidate_providers(&signature);
+    if let Some(reference) = &Reference::read(&request["known"]) {
+        // words alone add nothing to words that are known, and neither do
+        // times by the line to those
+        let least = if reference.timed() {
+            Quality::QueryWord
+        } else {
+            Quality::ManualCaptions
+        };
+        providers.retain(|provider| provider.best_quality() >= least);
+        let signature = &signature;
+        let found = choose_by(
+            &providers,
+            |provider| match provider.best_quality() {
+                Quality::QueryWord => Quality::VerifiedWord,
+                Quality::QueryLine => Quality::VerifiedLine,
+                quality => quality,
+            },
+            |provider| async move {
+                let found = query_provider(session, provider, signature).await?;
+                Ok(reference.weigh(found))
+            },
+        )
+        .await?;
+        return Ok(found.map_or_else(nothing, Candidate::into_value));
+    }
     let work = match cover.as_ref() {
         Some(cover) if !cover.altered_lyrics => Some(OriginalWork::Cover(cover)),
         None => plain_work_title(&signature).map(|title| OriginalWork::Video {
@@ -453,7 +499,9 @@ pub(super) async fn lookup(session: &Session, request: &Value) -> Result<Value, 
         query_provider(session, provider, &signature)
     });
     let direct = if let Some(work) = work.as_ref()
-        && (providers.iter().any(|provider| provider.verifies_duration())
+        && (providers
+            .iter()
+            .any(|provider| provider.verifies_duration())
             || (matches!(work, OriginalWork::Cover(_)) && !signature.providers().is_empty()))
     {
         // LRCLIB can return plain text for a positively identified work.
@@ -499,10 +547,67 @@ pub(super) async fn lookup(session: &Session, request: &Value) -> Result<Value, 
     } else {
         direct.await
     };
-    Ok(direct?.map_or_else(
-        || json!({ "syncedLyrics": null, "plainLyrics": null }),
-        Candidate::into_value,
-    ))
+    Ok(direct?.map_or_else(nothing, Candidate::into_value))
+}
+
+fn nothing() -> Value {
+    json!({ "syncedLyrics": null, "plainLyrics": null })
+}
+
+/// what each source has, the best first, for someone to choose from
+pub(super) async fn candidates(session: &Session, request: &Value) -> Result<Value, YoutubeError> {
+    let signature = Signature::deserialize(request).map_err(|_| YoutubeError::InvalidRequest)?;
+    if !signature.is_valid() {
+        return Err(YoutubeError::InvalidRequest);
+    }
+    let reference = Reference::read(&request["known"]);
+    let providers = signature.providers();
+    let mut asked: FuturesUnordered<_> = providers
+        .iter()
+        .enumerate()
+        .filter(|(_, provider)| {
+            signature.duration_ms > 0
+                || matches!(provider, Provider::YoutubeCaptions | Provider::VocaDb)
+        })
+        .map(|(index, provider)| {
+            let signature = &signature;
+            async move {
+                let found = time::timeout(
+                    LOOKUP_DEADLINE,
+                    query_provider(session, *provider, signature),
+                );
+                (index, *provider, found.await)
+            }
+        })
+        .collect();
+    let mut found = Vec::new();
+    let mut unreachable = Vec::new();
+    while let Some((index, provider, result)) = asked.next().await {
+        match result {
+            Ok(Ok(hit)) => {
+                let agreement = reference.as_ref().and_then(|known| known.agreement(&hit));
+                found.extend(Candidate::new(index, provider, hit).map(|hit| (hit, agreement)));
+            }
+            _ => unreachable.push(provider.label()),
+        }
+    }
+    // what is of another song comes last, however well it is timed
+    let other = |agreement: &Option<f64>| agreement.is_some_and(|agreed| agreed < DIFFERENT);
+    found.sort_by_key(|(hit, agreement)| {
+        (other(agreement), std::cmp::Reverse(hit.quality), hit.index)
+    });
+    let items: Vec<Value> = found
+        .into_iter()
+        .map(|(hit, agreement)| {
+            let verified = hit.quality >= Quality::VerifiedLine;
+            let different = other(&agreement);
+            let mut value = hit.into_value();
+            value["verified"] = json!(verified);
+            value["different"] = json!(different);
+            value
+        })
+        .collect();
+    Ok(json!({ "items": items, "unreachable": unreachable }))
 }
 
 #[cfg(test)]
@@ -709,7 +814,7 @@ mod tests {
                                "id":"12345678902","durationMs":131000}),
         );
         assert!(original_recording(&signature, &work, &candidates).is_none());
-        let plain = text_without_times(Found {
+        let plain = text_without_times(&Found {
             synced: Some("[00:02.0]<00:02.0>一行<00:02.5>目<00:02.9>\n[00:03.0]二行目".into()),
             ..Found::default()
         })

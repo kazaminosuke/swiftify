@@ -165,6 +165,8 @@ QtObject {
     }
     /// what can be done to the playing song's lyrics
     signal lyricsToolsRequested()
+    /// other lyrics for the playing song
+    signal lyricsFinderRequested()
     /// the playback profile of an album ("album:<id>") or a playlist
     signal playbackProfileRequested(string collection, string name)
 

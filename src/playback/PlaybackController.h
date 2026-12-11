@@ -23,6 +23,7 @@
 #include "library/SongListModel.h"
 #include "playback/InteractionState.h"
 #include "playback/Lyrics.h"
+#include "playback/LyricsStore.h"
 #include "spotify/SpotifyTypes.h"
 
 #include <functional>
@@ -100,9 +101,9 @@ class PlaybackController : public QObject {
     Q_PROPERTY(int lastSungLyric READ lastSungLyric NOTIFY sungLyricsChanged FINAL)
     Q_PROPERTY(int activeLyricWord READ activeLyricWord NOTIFY activeLyricWordChanged FINAL)
     Q_PROPERTY(bool canEditLyrics READ canEditLyrics NOTIFY lyricsChanged FINAL)
-    /// a YouTube Music song can take a lyrics file of the person's own
+    /// the song can take a lyrics file of the person's own
     Q_PROPERTY(bool canAttachLyrics READ canAttachLyrics NOTIFY lyricsChanged FINAL)
-    /// the current YouTube Music song shows a lyrics file kept on this computer
+    /// the current song shows a lyrics file kept for it on this computer
     Q_PROPERTY(bool hasLocalLyrics READ hasLocalLyrics NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(int lyricsDelayMs READ lyricsDelayMs WRITE setLyricsDelayMs NOTIFY lyricsDelayChanged FINAL)
     /// what lyrics are shown with: the song's own offset and the one for every song
@@ -246,6 +247,8 @@ public:
     void setCrossfadeOverride(int seconds);
     /// how often and how lately each song was heard, for the Favourites
     /// shuffle: asked for each time a queue is shuffled
+    /// where lyrics that were found are kept; nowhere unless it is set
+    void setLyricsDirectory(const QString &directory) { m_lyricsStore.setDirectory(directory); }
     void setPlayCounts(std::function<shuffle::PlayCounts()> source) { m_playCounts = std::move(source); }
     bool crossfadeEnabled() const;
     int crossfadeSeconds() const;
@@ -294,10 +297,12 @@ public:
     Q_INVOKABLE QVariantMap lyricLineForEditing(int index) const;
     Q_INVOKABLE bool saveLyricLine(int index, QString timeMs, QString text);
     /// copies an .lrc or .ttml file to this computer's lyrics for the current
-    /// YouTube Music song, where it takes priority over every provider
+    /// song, where it takes priority over every provider
     Q_INVOKABLE bool attachLyricsFile(const QUrl &file);
     /// forgets the current song's own lyrics file and asks the providers again
     Q_INVOKABLE void detachLocalLyrics();
+    /// makes them the lyrics of the song playing
+    bool useLyrics(const Lyrics &lyrics);
     bool canAttachLyrics() const;
     bool hasLocalLyrics() const;
     const std::optional<Lyrics> &shownLyrics() const { return m_lyrics; }
@@ -390,11 +395,23 @@ private:
         std::optional<Lyrics> lyrics;
         int durationMs = 0;
         bool fromExternal = false;
+        /// as they came
+        QByteArray reply;
+        /// everyone who was asked answered
+        bool settled = true;
     };
+    /// `early` is given YouTube Music's own while better ones are looked for
     QCoro::Task<YoutubeLyrics> fetchYoutubeLyrics(Song song, int durationMs, QStringList providers,
-                                                  CancelToken token, bool useCurrentDuration);
+                                                  CancelToken token, bool useCurrentDuration,
+                                                  std::function<void(const YoutubeLyrics &)> early = {});
+    void showLyrics(YoutubeLyrics found, int durationMs);
     QCoro::Task<> runPrefetchYoutubeLyrics(Song song, QString key, QStringList providers, CancelToken token);
-    void rememberYoutubeLyrics(const QString &key, const YoutubeLyrics &found);
+    void rememberYoutubeLyrics(const QString &key, const QString &uri, const YoutubeLyrics &found);
+    /// the lyrics kept under a key, from memory or the disk
+    std::optional<YoutubeLyrics> rememberedLyrics(const QString &key, int durationMs);
+    QString lyricsKey(const Song &song, const QStringList &providers, int durationMs) const;
+    /// saves lyrics as the song's own, over any file it had
+    bool saveLyricsFile(const Song &song, const QByteArray &data, bool ttml);
     void cancelLyricsPrefetch();
     void prefetchNextLyrics();
     void cancelPlaybackRequest();
@@ -447,6 +464,8 @@ private:
     void applyReplayGain(const Song &song);
     bool isCurrent(const Song &song) const { return m_currentSong && m_currentSong->isSameInstance(song); }
     static QString managedLocalLyricsBase(const Song &song);
+    /// the path lyrics of the song's own are kept beside
+    static QString ownLyricsBase(const Song &song);
     void setCurrentSong(const std::optional<Song> &song, quint32 crossfadeMs = 0);
     /// whether the end of `from` fades into `to` when crossfade is on
     bool crossfades(const Song &from, const Song &to) const;
@@ -562,6 +581,7 @@ private:
     int m_loopEndMs = -1;
 
     QCache<QString, YoutubeLyrics> m_lyricsCache;
+    LyricsStore m_lyricsStore;
     /// songs passed over since the last that played
     int m_skippedInARow = 0;
     void invalidateLyricsCache(const QString &uri);

@@ -12,6 +12,7 @@ use quick_xml::{
 use super::{timeline_limit, valid_lyrics};
 
 const TTML: &str = "http://www.w3.org/ns/ttml";
+const METADATA: &str = "http://www.w3.org/ns/ttml#metadata";
 const PARAMETERS: &str = "http://www.w3.org/ns/ttml#parameter";
 const APPLE_ABSOLUTE: [&str; 2] = [
     "http://music.apple.com/lyric-ttml-internal",
@@ -85,6 +86,8 @@ struct Frame {
     timed: bool,
     text_at_entry: usize,
     words_at_entry: usize,
+    /// a translation or a spelling of the line, which isn't sung
+    aside: bool,
 }
 
 struct Document {
@@ -161,6 +164,7 @@ impl Document {
         paragraph: Option<&Paragraph>,
     ) -> Option<Frame> {
         let mut timing = Timing::default();
+        let mut aside = parent.is_some_and(|frame| frame.aside);
         for attribute in event.attributes() {
             let attribute = attribute.ok()?;
             let (namespace, name) = reader.resolver().resolve_attribute(attribute.key);
@@ -170,6 +174,9 @@ impl Document {
                 return None;
             }
             let value = attribute.normalized_value(XmlVersion::Implicit1_0).ok()?;
+            aside |= name.as_ref() == "role"
+                && matches!(namespace, ResolveResult::Bound(uri) if uri.as_ref() == METADATA)
+                && matches!(value.as_ref(), "x-translation" | "x-roman");
             if !element.timed() || !matches!(namespace, ResolveResult::Unbound) {
                 continue;
             }
@@ -209,6 +216,7 @@ impl Document {
             timing,
             text_at_entry: paragraph.map_or(0, |line| line.text),
             words_at_entry: paragraph.map_or(0, |line| line.words),
+            aside,
         })
     }
 
@@ -290,6 +298,7 @@ fn decimal(value: &str) -> Option<f64> {
 struct Paragraph {
     start: u64,
     text: usize,
+    sung: String,
     words: usize,
     first_word: Option<u64>,
     last_word: Option<u64>,
@@ -321,6 +330,19 @@ impl Paragraph {
 /// Checking untrusted raw TTML before ranking it avoids dropping working
 /// alternatives for a document the player cannot synchronize.
 pub(super) fn inspect(value: &str, duration_ms: u32) -> Option<bool> {
+    examine(value, duration_ms).map(|found| found.word_synced)
+}
+
+/// what a document holds
+pub(super) struct Timeline {
+    pub(super) word_synced: bool,
+    /// when the last of the lines ends
+    pub(super) end: u64,
+    pub(super) lines: Vec<(u64, String)>,
+}
+
+/// `inspect`, and what was found
+pub(super) fn examine(value: &str, duration_ms: u32) -> Option<Timeline> {
     if !valid_lyrics(value) {
         return None;
     }
@@ -333,6 +355,8 @@ pub(super) fn inspect(value: &str, duration_ms: u32) -> Option<bool> {
     let mut paragraph: Option<Paragraph> = None;
     let mut starts = BTreeSet::new();
     let mut detailed = false;
+    let mut last = 0;
+    let mut lines = Vec::new();
     loop {
         match reader.read_event().ok()? {
             Event::Start(event) => {
@@ -392,6 +416,8 @@ pub(super) fn inspect(value: &str, duration_ms: u32) -> Option<bool> {
                         line.first_word.unwrap_or(frame.start)
                     };
                     starts.insert(start);
+                    last = last.max(frame.end.unwrap_or(start));
+                    lines.push((start, line.sung.trim().to_owned()));
                     detailed |= line.words >= 2;
                 }
             }
@@ -400,8 +426,11 @@ pub(super) fn inspect(value: &str, duration_ms: u32) -> Option<bool> {
                 if nonempty && stack.is_empty() {
                     return None;
                 }
-                if nonempty && let Some(line) = &mut paragraph {
-                    line.text += 1;
+                if let Some(line) = &mut paragraph {
+                    line.text += usize::from(nonempty);
+                    if !stack.last().is_some_and(|frame| frame.aside) {
+                        line.sung.push_str(&text);
+                    }
                 }
             }
             Event::CData(text) => {
@@ -412,6 +441,7 @@ pub(super) fn inspect(value: &str, duration_ms: u32) -> Option<bool> {
                     && let Some(line) = &mut paragraph
                 {
                     line.text += 1;
+                    line.sung.push_str(&text);
                 }
             }
             Event::GeneralRef(reference) => {
@@ -431,10 +461,9 @@ pub(super) fn inspect(value: &str, duration_ms: u32) -> Option<bool> {
                 {
                     return None;
                 }
-                if !character.is_whitespace()
-                    && let Some(line) = &mut paragraph
-                {
-                    line.text += 1;
+                if let Some(line) = &mut paragraph {
+                    line.text += usize::from(!character.is_whitespace());
+                    line.sung.push(character);
                 }
             }
             Event::DocType(_) => return None,
@@ -442,7 +471,11 @@ pub(super) fn inspect(value: &str, duration_ms: u32) -> Option<bool> {
             _ => {}
         }
     }
-    (stack.is_empty() && starts.len() >= 3).then_some(detailed)
+    (stack.is_empty() && starts.len() >= 3).then_some(Timeline {
+        word_synced: detailed,
+        end: last,
+        lines,
+    })
 }
 
 #[cfg(test)]
@@ -459,6 +492,22 @@ mod tests {
             <p begin="3s" end="4s"><span begin="3s" end="3400ms">a</span><span begin="3400ms" end="4s">b</span></p>
             <p begin="5s">c</p><p begin="7s">d</p></div></body></tt>"#;
         assert_eq!(inspect(apple, 8_000), Some(true));
+    }
+
+    #[test]
+    fn lines_are_read_without_what_is_not_sung() {
+        let text = r##"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div>
+            <p begin="1s" end="2s"><span begin="1s" end="1.5s">Rock</span> <span begin="1.5s" end="2s">&amp; roll</span><span ttm:role="x-translation" xml:lang="zh">摇滚</span><span ttm:role="x-roman">rokku</span></p>
+            <p begin="3s">b</p><p begin="5s" end="6s">c</p></div></body></tt>"##;
+        let found = examine(text, 8_000).unwrap();
+        assert!(
+            found
+                .lines
+                .iter()
+                .map(|(_, line)| line.as_str())
+                .eq(["Rock & roll", "b", "c"])
+        );
+        assert_eq!(found.end, 6_000);
     }
 
     #[test]

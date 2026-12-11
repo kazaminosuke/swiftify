@@ -24,6 +24,7 @@
 #include "library/LibraryStore.h"
 #include "library/SongListModel.h"
 #include "playback/InteractionState.h"
+#include "playback/LyricsFinder.h"
 #include "playback/PlaybackController.h"
 #include "playback/PlaybackState.h"
 #include "spotify/CredentialStore.h"
@@ -63,6 +64,7 @@
 #include <limits>
 
 using namespace swiftify;
+using namespace Qt::StringLiterals;
 using swiftify::testing::FakeCore;
 using swiftify::testing::PendingCall;
 
@@ -1905,7 +1907,10 @@ private slots:
         const auto alternate = QStringLiteral(R"({"syncedLyrics":"[00:01.00]alternate lyric"})");
         QTest::newRow("disabled") << false << absent << QString{} << QString{} << false << true;
         QTest::newRow("primary denied") << true << QString{} << alternate << QStringLiteral("LRCLIB") << true << true;
-        QTest::newRow("primary timed") << true << synced << QString{} << QStringLiteral("Primary") << true << true;
+        QTest::newRow("primary timed") << true << synced << QStringLiteral("{}") << QStringLiteral("Primary") << true << true;
+        QTest::newRow("primary timed, another by the word") << true << synced
+            << QStringLiteral(R"({"syncedLyrics":"[00:00.50]<00:00.50>primary <00:00.90>lyric","provider":"Kugou"})")
+            << QStringLiteral("Kugou") << true << true;
         QTest::newRow("alternate timed") << true << plain << alternate << QStringLiteral("LRCLIB") << true << true;
         QTest::newRow("alternate plaintext") << true << absent << QStringLiteral(R"({"plainLyrics":"alternate lyric"})")
             << QStringLiteral("LRCLIB") << false << true;
@@ -1946,23 +1951,28 @@ private slots:
         QCOMPARE(bool(request), !fallback.isNull());
         if (request) {
             const auto payload = QJsonDocument::fromJson(request->argument.toUtf8()).object();
-            const QJsonObject expected{{QStringLiteral("operation"), QStringLiteral("fallback_lyrics")},
+            QJsonObject expected{{QStringLiteral("operation"), QStringLiteral("fallback_lyrics")},
                                        {QStringLiteral("title"), song.name},
                                        {QStringLiteral("artist"), song.artists},
                                        {QStringLiteral("album"), song.albumName},
                                        {QStringLiteral("durationMs"), song.durationMs},
                                        {QStringLiteral("videoId"), song.spotifyId()},
                                        {QStringLiteral("providers"), secondary
-                                            ? QJsonArray {QStringLiteral("petitlyrics"), QStringLiteral("lyricsplus"),
-                                                          QStringLiteral("lrclib"), QStringLiteral("netease"),
-                                                          QStringLiteral("qqmusic"), QStringLiteral("kugou")}
+                                            ? QJsonArray::fromStringList(Settings::defaultExternalLyricsProviders())
                                             : QJsonArray {QStringLiteral("lrclib")}}};
+            // what YouTube Music has goes with it, for others' to be held up to
+            const auto known = QJsonDocument::fromJson(primary.toUtf8()).object();
+            if (!known.value(QStringLiteral("lines")).toArray().isEmpty()) {
+                expected.insert(QStringLiteral("known"), known);
+            }
             QCOMPARE(payload, expected);
+            // and shows while they answer
+            QCOMPARE(rig.player.lyricsSynchronized(), known.value(QStringLiteral("timed")).toBool());
             request->succeed(fallback);
         }
         QTRY_VERIFY(!rig.player.isLoadingLyrics());
         QCOMPARE(rig.player.hasLyrics(), !provider.isEmpty());
-        QCOMPARE(rig.player.lyricsProvider(), provider);
+        QTRY_COMPARE(rig.player.lyricsProvider(), provider);
         QCOMPARE(rig.player.lyricsSynchronized(), timed);
     }
 
@@ -2096,6 +2106,7 @@ private slots:
     {
         RadioRig rig;
         rig.settings.setExternalLyricsEnabled(true);
+        rig.settings.setWordLyrics(false);
         const Song first = youtubeSong(6);
         const Song second = youtubeSong(7);
         rig.player.play(first, {first});
@@ -2149,6 +2160,7 @@ private slots:
     {
         RadioRig rig;
         rig.settings.setExternalLyricsEnabled(true);
+        rig.settings.setWordLyrics(false);
         const Song first = youtubeSong(10);
         const Song next = youtubeSong(11);
         rig.player.play(first, {first, next});
@@ -2777,6 +2789,196 @@ private slots:
     }
 #endif
 
+    void lyricsSayWhoseTheyAreAndLeaveOutWhatIsNotSung()
+    {
+        const auto parsed = Lyrics::fromTtml(QStringLiteral(
+            "<tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:ttm=\"http://www.w3.org/ns/ttml#metadata\"><body><div>"
+            "<p begin=\"1s\" end=\"3s\"><span begin=\"1s\" end=\"2s\">夢</span><span begin=\"2s\" end=\"3s\">を</span>"
+            "<span ttm:role=\"x-translation\" xml:lang=\"zh-CN\">梦</span><span ttm:role=\"x-roman\">yume wo</span>"
+            "<span ttm:role=\"x-bg\"><span begin=\"2s\" end=\"3s\">(ah)</span><span ttm:role=\"x-roman\">aa</span></span>"
+            "</p></div></body></tt>"));
+        QVERIFY(parsed);
+        QCOMPARE(parsed->lines.size(), 1);
+        QCOMPARE(parsed->lines.first().words, QStringLiteral("夢を"));
+        QCOMPARE(parsed->lines.first().background, QStringLiteral("ah"));
+
+        // lyrics kept on this computer still say where they are from
+        Lyrics kept = *parsed;
+        kept.provider = QStringLiteral("AMLL TTML Database");
+        QCOMPARE(Lyrics::fromTtml(QString::fromUtf8(kept.toTtml()))->provider, kept.provider);
+        QCOMPARE(Lyrics::fromTtml(QString::fromUtf8(parsed->toTtml()))->provider, parsed->provider);
+
+        // a gap between verses stays
+        const auto plain = Lyrics::fromLrc(QStringLiteral("one\n\n\ntwo\n\n"));
+        QVERIFY(plain && !plain->synchronized);
+        QStringList lines;
+        for (const auto &line : plain->lines) lines.append(line.words);
+        QCOMPARE(lines, QStringList({QStringLiteral("one"), QString(), QStringLiteral("two")}));
+    }
+
+    void lyricsStartWhereTheSongIsSung_data()
+    {
+        QTest::addColumn<QString>("title");
+        QTest::addColumn<QString>("artists");
+        QTest::addColumn<QStringList>("lines");
+        QTest::addColumn<QStringList>("sung");
+        const auto list = [](auto... lines) { return QStringList {QString::fromUtf8(lines)...}; };
+        QTest::newRow("a heading") << u"フォニイ"_s << u"ツミキ feat. 可不"_s
+            << list("フォニイ - ツミキ/可不 (KAFU)", "この世で", "造花より") << list("この世で", "造花より");
+        QTest::newRow("the other way round") << u"Lemon"_s << u"米津玄師"_s << list("米津玄師 - Lemon", "夢ならば")
+            << list("夢ならば");
+        QTest::newRow("under another spelling") << u"丸ノ内サディスティック"_s << u"椎名林檎"_s
+            << list("丸の内サディスティック (丸内虐待狂) - 椎名林檎 (しいな りんご)", "词：椎名林檎", "報酬は") << list("報酬は");
+        QTest::newRow("who made it") << u"Dynamite"_s << u"BTS (방탄소년단)"_s
+            << list("Dynamite - BTS (防弹少年团)", "Lyrics by：David Stewart/Jessica Agombar", "Composed by：David Stewart",
+                    "Fender Rhodes：David Stewart", "Synth Bass：David Stewart", "'Cause I-I-I'm in the stars tonight", "Life is dynamite",
+                    "OP: Sony Music Publishing", "未经著作权人许可 不得翻唱翻录或使用")
+            << list("'Cause I-I-I'm in the stars tonight", "Life is dynamite");
+        QTest::newRow("in brackets") << u"うた"_s << u"ひと"_s << list("（作詞・作曲：ひと）", "うたう") << list("うたう");
+        QTest::newRow("what is sung stays") << u"Duet"_s << u"A, B"_s
+            << list("A: I said hello", "B: you said goodbye", "Music, music: play on", "Stay - with me")
+            << list("A: I said hello", "B: you said goodbye", "Music, music: play on", "Stay - with me");
+        QTest::newRow("nothing else") << u"Song"_s << u"Singer"_s << list("作曲：Singer") << list("作曲：Singer");
+    }
+
+    void lyricsStartWhereTheSongIsSung()
+    {
+        QFETCH(QString, title);
+        QFETCH(QString, artists);
+        QFETCH(QStringList, lines);
+        QFETCH(QStringList, sung);
+        Lyrics lyrics;
+        for (const auto &line : lines) lyrics.lines.append({0, 0, line, {}});
+        lyrics.dropCredits(title, artists);
+        QStringList left;
+        for (const auto &line : lyrics.lines) left.append(line.words);
+        QCOMPARE(left, sung);
+    }
+
+    void lyricsThatWereFoundAreKeptOnDisk()
+    {
+        RadioRig rig;
+        rig.settings.setExternalLyricsEnabled(true);
+        const QString directory = rig.directory.filePath(QStringLiteral("lyrics"));
+        rig.player.setLyricsDirectory(directory);
+        const Song song = youtubeSong(21);
+        const auto answer = [&rig](const QString &reply) {
+            const auto request = rig.core.take(QStringLiteral("youtubeRequest"));
+            QVERIFY(request);
+            if (reply.isNull()) request->fail(QStringLiteral("offline"));
+            else request->succeed(reply);
+            Rig::settle();
+        };
+        const auto found = QStringLiteral(R"({"provider":"Kugou","syncedLyrics":"[00:01.00]<00:01.00>kept <00:01.50>words"})");
+
+        // not while someone gave no answer
+        rig.player.play(song, {song});
+        answer(QString());
+        answer(QStringLiteral("{}"));
+        QTRY_VERIFY(!rig.player.isLoadingLyrics());
+        QVERIFY(QDir(directory).isEmpty());
+
+        rig.player.play(youtubeSong(22), {youtubeSong(22)});
+        answer(QStringLiteral("{}"));
+        answer(QStringLiteral("{}"));
+        rig.player.play(song, {song});
+        answer(QStringLiteral("{}"));
+        answer(found);
+        QTRY_COMPARE(rig.player.lyricsProvider(), QStringLiteral("Kugou"));
+        QCOMPARE(QDir(directory).entryList(QDir::Files).size(), 2);
+
+        // by another run of the app
+        PlaybackController again(&rig.core, &rig.session, &rig.settings, &rig.errors, nullptr, true);
+        again.setLyricsDirectory(directory);
+        again.play(song, {song});
+        QCOMPARE(again.lyricsProvider(), QStringLiteral("Kugou"));
+        QVERIFY(again.lyricsSynchronized());
+        // and that there are none
+        again.play(youtubeSong(22), {youtubeSong(22)});
+        QVERIFY(!again.isLoadingLyrics());
+        QVERIFY(!again.hasLyrics());
+        QVERIFY(!rig.core.take(QStringLiteral("youtubeRequest")));
+
+        // but not under other settings, nor once they are to be found again
+        again.play(song, {song});
+        rig.settings.setWordLyrics(false);
+        QVERIFY(again.isLoadingLyrics());
+        LyricsStore store;
+        store.setDirectory(directory);
+        store.store(QStringLiteral("key"), song.uri, {"{}", true, 1000});
+        QVERIFY(store.load(QStringLiteral("key"), song.uri));
+        QVERIFY(!store.load(QStringLiteral("other"), song.uri));
+        store.forget(song.uri);
+        QVERIFY(!store.load(QStringLiteral("key"), song.uri));
+        QCOMPARE(QDir(directory).entryList(QDir::Files).size(), 1);
+        store.clear();
+        QVERIFY(QDir(directory).isEmpty());
+    }
+
+    void otherLyricsCanBeChosen()
+    {
+        RadioRig rig;
+        const QByteArray previousData = qgetenv("XDG_DATA_HOME");
+        const auto restore = qScopeGuard([&] {
+            if (previousData.isNull()) qunsetenv("XDG_DATA_HOME");
+            else qputenv("XDG_DATA_HOME", previousData);
+        });
+        qputenv("XDG_DATA_HOME", QFile::encodeName(rig.directory.path()));
+        LyricsFinder finder(&rig.player, &rig.core, &rig.settings);
+        const Song song = youtubeSong(31);
+        rig.player.play(song, {song});
+        rig.core.take(QStringLiteral("youtubeRequest"))->succeed(
+            QStringLiteral(R"({"lines":[{"text":"shown","startMs":500}],"timed":true,"source":"Primary"})"));
+        QTRY_VERIFY(rig.player.hasLyrics());
+
+        // the sources are asked only once they are turned on
+        finder.find(song.name, song.artists);
+        QVERIFY(!finder.isSearching());
+        QVERIFY(!rig.core.take(QStringLiteral("youtubeRequest")));
+        rig.settings.setExternalLyricsEnabled(true);
+        Rig::settle();
+        while (const auto request = rig.core.take(QStringLiteral("youtubeRequest"))) request->succeed(QStringLiteral("{}"));
+        rig.settings.setWordLyrics(false);
+        Rig::settle();
+        rig.core.take(QStringLiteral("youtubeRequest"))->succeed(
+            QStringLiteral(R"({"lines":[{"text":"shown","startMs":500}],"timed":true,"source":"Primary"})"));
+        QTRY_VERIFY(rig.player.hasLyrics());
+
+        finder.find(QStringLiteral(" Another name "), song.artists);
+        QVERIFY(finder.isSearching());
+        const auto request = rig.core.take(QStringLiteral("youtubeRequest"));
+        QVERIFY(request);
+        const auto query = QJsonDocument::fromJson(request->argument.toUtf8()).object();
+        QCOMPARE(query.value(QStringLiteral("operation")).toString(), QStringLiteral("lyrics_candidates"));
+        QCOMPARE(query.value(QStringLiteral("title")).toString(), QStringLiteral("Another name"));
+        QCOMPARE(query.value(QStringLiteral("known")).toObject().value(QStringLiteral("lines")).toArray().size(), 1);
+        request->succeed(QStringLiteral(R"({"items":[
+            {"provider":"LyricsPlus","sync":"line","syncedLyrics":"[00:01.00]chosen\n[00:02.00]words"},
+            {"provider":"LRCLIB","sync":"none","plainLyrics":"only\n\nwords","different":true},
+            {"provider":"Kugou","sync":"none"}],"unreachable":["NetEase"]})"));
+        QTRY_VERIFY(finder.hasSearched());
+        QCOMPARE(finder.results().size(), 2);
+        QCOMPARE(finder.results().at(0).toMap().value(QStringLiteral("sync")).toString(), QStringLiteral("line"));
+        QCOMPARE(finder.results().at(0).toMap().value(QStringLiteral("preview")).toString(), QStringLiteral("chosen\nwords"));
+        QVERIFY(finder.results().at(1).toMap().value(QStringLiteral("different")).toBool());
+        QCOMPARE(finder.unreachable(), QStringList(QStringLiteral("NetEase")));
+
+        QVERIFY(finder.use(0));
+        QTRY_COMPARE(rig.player.lyricsProvider(), QStringLiteral("LyricsPlus"));
+        QVERIFY(rig.player.hasLocalLyrics());
+        QCOMPARE(rig.player.shownLyrics()->lines.first().words, QStringLiteral("chosen"));
+        QVERIFY(finder.use(1));
+        QTRY_VERIFY(!rig.player.lyricsSynchronized());
+        QCOMPARE(rig.player.shownLyrics()->lines.size(), 3);
+        rig.player.detachLocalLyrics();
+        QVERIFY(!rig.player.hasLocalLyrics());
+
+        // they were of the song that played
+        rig.player.play(youtubeSong(32), {youtubeSong(32)});
+        QVERIFY(!finder.hasSearched());
+        QVERIFY(!finder.use(0));
+    }
+
     void externalLyricsReloadsAndReusesCachedWordTimings()
     {
         const QByteArray ttmlJson = QByteArrayLiteral(
@@ -3168,17 +3370,18 @@ private slots:
 
         RadioRig rig;
         // Reordering and toggling individual providers updates activeExternalLyricsProviders().
-        QVERIFY(rig.settings.externalLyricsOrder().size() >= 13);
-        QCOMPARE(rig.settings.activeExternalLyricsProviders().first(), QStringLiteral("petitlyrics"));
-        rig.settings.moveExternalLyricsProvider(QStringLiteral("lrclib"), -1);
-        rig.settings.moveExternalLyricsProvider(QStringLiteral("lrclib"), -1);
-        QCOMPARE(rig.settings.activeExternalLyricsProviders().first(), QStringLiteral("lrclib"));
+        const QStringList usual = Settings::defaultExternalLyricsProviders();
+        QCOMPARE(rig.settings.externalLyricsOrder().size(), Settings::allExternalLyricsProviders().size());
+        QCOMPARE(rig.settings.activeExternalLyricsProviders(), usual);
+        const QString second = usual.at(1);
+        rig.settings.moveExternalLyricsProvider(second, -1);
+        QCOMPARE(rig.settings.activeExternalLyricsProviders().first(), second);
         rig.settings.setExternalLyricsProviderEnabled(QStringLiteral("paxsenix"), true);
         QVERIFY(rig.settings.activeExternalLyricsProviders().contains(QStringLiteral("paxsenix")));
-        rig.settings.setExternalLyricsProviderEnabled(QStringLiteral("lrclib"), false);
-        QVERIFY(!rig.settings.activeExternalLyricsProviders().contains(QStringLiteral("lrclib")));
+        rig.settings.setExternalLyricsProviderEnabled(second, false);
+        QVERIFY(!rig.settings.activeExternalLyricsProviders().contains(second));
         rig.settings.resetExternalLyricsProviders();
-        QCOMPARE(rig.settings.activeExternalLyricsProviders().first(), QStringLiteral("petitlyrics"));
+        QCOMPARE(rig.settings.activeExternalLyricsProviders(), usual);
 
         // Seek emits seeked() so lyrics panels immediately resume auto-follow.
         Song song = youtubeSong(9);

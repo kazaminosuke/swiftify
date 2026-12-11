@@ -19,6 +19,8 @@
 //   - unison           Unison (`unison.boidu.dev/lyrics`, community TTML / Enhanced LRC / LRC / plain)
 //   - youtube_captions YouTube timed captions for the exact playing videoId (`timedtext?fmt=json3`)
 //   - followlyrics     FollowLyrics (`followlyrics.com`, line-synced LRC)
+//   - amll             AMLL TTML Database (CC0 word-synced TTML, found in the index of its repository)
+//   - vocadb           VocaDB and UtaiteDB (the words of vocal-synthesizer songs and covers, by video id)
 //
 use std::{
     borrow::Cow,
@@ -41,12 +43,15 @@ use tokio::{
 
 use super::{Session, Transport, YoutubeError, is_video_id, transport::read_bounded};
 
+mod amll;
 mod captions;
 mod matching;
 #[cfg(test)]
 mod probe;
+mod reference;
 mod search;
 mod ttml;
+mod vocadb;
 
 use matching::{
     artist_matches, cover_info, first_artist_name, normalize, plain_work_title,
@@ -88,6 +93,10 @@ const TIMELINE_TOLERANCE_MS: u64 = 15_000;
 const PROVIDER_TIMEOUT: Duration = Duration::from_secs(5);
 const DURATION_TOLERANCE_MS: f64 = 3500.0;
 const PETIT_DURATION_TOLERANCE_MS: f64 = 12_000.0;
+/// probes run by hand don't speak for the app
+#[cfg(test)]
+const AGENT: &str = "lyrics-probe/1.0";
+#[cfg(not(test))]
 const AGENT: &str = concat!(
     "Swiftify/",
     env!("CARGO_PKG_VERSION"),
@@ -127,10 +136,12 @@ enum Provider {
     Unison,
     YoutubeCaptions,
     FollowLyrics,
+    Amll,
+    VocaDb,
 }
 
 impl Provider {
-    const COUNT: usize = 13;
+    const COUNT: usize = 15;
 
     fn from_id(id: &str) -> Option<Self> {
         match id {
@@ -147,6 +158,8 @@ impl Provider {
             "unison" => Some(Self::Unison),
             "youtube_captions" => Some(Self::YoutubeCaptions),
             "followlyrics" => Some(Self::FollowLyrics),
+            "amll" => Some(Self::Amll),
+            "vocadb" => Some(Self::VocaDb),
             _ => None,
         }
     }
@@ -166,6 +179,8 @@ impl Provider {
             Self::Unison => "unison",
             Self::YoutubeCaptions => "youtube_captions",
             Self::FollowLyrics => "followlyrics",
+            Self::Amll => "amll",
+            Self::VocaDb => "vocadb",
         }
     }
 
@@ -184,6 +199,8 @@ impl Provider {
             Self::Unison => "Unison",
             Self::YoutubeCaptions => "YouTube Captions",
             Self::FollowLyrics => "FollowLyrics",
+            Self::Amll => "AMLL TTML Database",
+            Self::VocaDb => "VocaDB",
         }
     }
 }
@@ -199,7 +216,7 @@ impl Signature<'_> {
             && (self.video_id.is_empty() || is_video_id(self.video_id))
             && (self.duration_ms >= 1000 || (self.duration_ms == 0 && !self.video_id.is_empty()))
             && self.providers.as_ref().is_none_or(|providers| {
-                providers.len() <= 16
+                providers.len() <= 24
                     && providers
                         .iter()
                         .all(|name| Provider::from_id(name).is_some())
@@ -392,6 +409,34 @@ fn timeline_limit(duration_ms: u64) -> u64 {
     }) + TIMELINE_TOLERANCE_MS
 }
 
+/// the lines of an LRC file, as they are timed
+fn lrc_lines(value: &str) -> Vec<(u64, String)> {
+    let mut lines = Vec::new();
+    for row in value.lines() {
+        let mut body = row.trim_start_matches('\u{feff}').trim_start();
+        let mut starts = Vec::new();
+        while let Some((tag, text)) = body.strip_prefix('[').and_then(|line| line.split_once(']'))
+            && let Some(start) = parse_lrc_tag_ms(tag)
+        {
+            starts.push(start);
+            body = text.trim_start();
+        }
+        let words = strip_inline_lrc_stamps(body).trim().to_owned();
+        if !words.is_empty() {
+            lines.extend(starts.into_iter().map(|start| (start, words.clone())));
+        }
+    }
+    lines
+}
+
+/// whether lyrics that end there can be of a song that long. What was looked
+/// for by title and artist, and ends neither past the song's end nor long
+/// before it, is taken to be of the same recording.
+fn fits(end: u64, duration_ms: u32) -> bool {
+    let duration = u64::from(duration_ms);
+    duration > 0 && end <= duration + 1500 && end >= duration / 2
+}
+
 #[cfg(test)]
 fn is_synchronized(value: &str) -> bool {
     if value.trim_start().starts_with('<') {
@@ -407,6 +452,8 @@ struct Found {
     synced: Option<String>,
     plain: Option<String>,
     word_synced: bool,
+    /// shown to be of this recording by more than what it was found by
+    checked: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -424,6 +471,7 @@ pub(super) struct Requests {
     cooldowns: Mutex<BTreeMap<String, Instant>>,
     lrclib_next: Mutex<Instant>,
     lyricsplus_mirror: Mutex<Option<&'static str>>,
+    amll: Mutex<amll::Shelf>,
     #[cfg(test)]
     started: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
@@ -438,6 +486,7 @@ impl Requests {
             cooldowns: Mutex::new(BTreeMap::new()),
             lrclib_next: Mutex::new(Instant::now()),
             lyricsplus_mirror: Mutex::new(None),
+            amll: Mutex::default(),
             #[cfg(test)]
             started: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
@@ -838,7 +887,8 @@ fn build_ttml_with_extras(
     agents: &[(String, bool)],
     duration_ms: u64,
 ) -> Option<String> {
-    let mut ttml = format!(r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="{TTML_METADATA_NS}">"#);
+    let mut ttml =
+        format!(r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="{TTML_METADATA_NS}">"#);
     if !agents.is_empty() {
         ttml.push_str("<head><metadata>");
         for (id, group) in agents {
@@ -1030,7 +1080,7 @@ impl LrclibRecord {
             {
                 return None;
             }
-            return search::text_without_times(Found {
+            return search::text_without_times(&Found {
                 synced: self.synced_lyrics,
                 plain: self.plain_lyrics,
                 ..Found::default()
@@ -1251,7 +1301,7 @@ fn parse_petit_song_payload(song_xml: &str, strict: bool, duration_ms: u32) -> O
             },
             word_synced: ttml_has_word_times(&ttml),
             synced: Some(ttml),
-            plain: None,
+            ..Found::default()
         });
     }
     if ltype == "2"
@@ -1441,7 +1491,10 @@ fn parse_kpoe_json(body: &[u8], max_duration_ms: u64) -> Option<Found> {
         .into_iter()
         .filter_map(|(id, agent)| {
             let id = kpoe_agent_id(Some(&id))?;
-            let group = agent.r#type.as_deref().is_some_and(|kind| kind.eq_ignore_ascii_case("group"));
+            let group = agent
+                .r#type
+                .as_deref()
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("group"));
             Some((id, group))
         })
         .collect();
@@ -1509,7 +1562,10 @@ fn parse_kpoe_json(body: &[u8], max_duration_ms: u64) -> Option<Found> {
         let (text, words, background) = if background.is_empty() || !is_word_type {
             (text, words, Vec::new())
         } else if words.is_empty() {
-            let lead: String = background.iter().map(|(_, _, word, _)| word.as_str()).collect();
+            let lead: String = background
+                .iter()
+                .map(|(_, _, word, _)| word.as_str())
+                .collect();
             (lead, background, Vec::new())
         } else {
             let lead: String = words.iter().map(|(_, _, word, _)| word.as_str()).collect();
@@ -1560,7 +1616,7 @@ async fn fetch_lyricsplus_mirror(
         transport
             .client
             .get(url)
-            .header(USER_AGENT, BROWSER_AGENT)
+            .header(USER_AGENT, AGENT)
             .header(ACCEPT, "application/json")
             .query(&params),
     )
@@ -1569,7 +1625,13 @@ async fn fetch_lyricsplus_mirror(
     if response.status().as_u16() != 200 {
         return None;
     }
-    parse_kpoe_json(&response.read().await.ok()?, u64::from(duration_ms))
+    let mut found = parse_kpoe_json(&response.read().await.ok()?, u64::from(duration_ms))?;
+    found.checked = found
+        .synced
+        .as_deref()
+        .and_then(|synced| ttml::examine(synced, duration_ms))
+        .is_some_and(|timeline| fits(timeline.end, duration_ms));
+    Some(found)
 }
 
 async fn lyricsplus(
@@ -2890,6 +2952,8 @@ async fn query_provider(
         Provider::Unison => unison(transport, signature).await,
         Provider::YoutubeCaptions => captions::lookup(session, signature).await,
         Provider::FollowLyrics => followlyrics(transport, signature).await,
+        Provider::Amll => amll::lookup(transport, signature).await,
+        Provider::VocaDb => vocadb::lookup(transport, signature).await,
     }?;
     if signature.duration_ms == 0 && found.evidence == Evidence::Recording {
         found.evidence = Evidence::QueryOnly;
@@ -2899,6 +2963,10 @@ async fn query_provider(
 
 pub(super) async fn lookup(session: &Session, request: &Value) -> Result<Value, YoutubeError> {
     search::lookup(session, request).await
+}
+
+pub(super) async fn candidates(session: &Session, request: &Value) -> Result<Value, YoutubeError> {
+    search::candidates(session, request).await
 }
 
 #[cfg(test)]
@@ -3397,13 +3465,15 @@ mod tests {
             "unison",
             "youtube_captions",
             "followlyrics",
+            "amll",
+            "vocadb",
         ];
         let sig = Signature {
             providers: Some(all),
             ..signature()
         };
         assert!(sig.is_valid());
-        assert_eq!(sig.providers().len(), 13);
+        assert_eq!(sig.providers().len(), 15);
     }
 
     #[test]

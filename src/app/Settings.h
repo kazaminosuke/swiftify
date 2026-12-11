@@ -64,6 +64,11 @@ class Settings : public QObject {
     Q_PROPERTY(qreal lyricsTextScale READ lyricsTextScale WRITE setLyricsTextScale NOTIFY lyricsTextScaleChanged FINAL)
     Q_PROPERTY(bool smoothLyrics READ smoothLyrics WRITE setSmoothLyrics NOTIFY smoothLyricsChanged FINAL)
     /// compatibility toggle for legacy callers/tests
+    /// other sources are asked for lyrics timed by the word when YouTube
+    /// Music's are only timed by the line
+    Q_PROPERTY(bool wordLyrics READ wordLyrics WRITE setWordLyrics NOTIFY wordLyricsChanged FINAL)
+    /// and for those of files with none beside them
+    Q_PROPERTY(bool externalLyricsForFiles READ externalLyricsForFiles WRITE setExternalLyricsForFiles NOTIFY externalLyricsForFilesChanged FINAL)
     Q_PROPERTY(bool externalLyricsSecondary READ externalLyricsSecondary WRITE setExternalLyricsSecondary NOTIFY externalLyricsSecondaryChanged FINAL)
     Q_PROPERTY(QStringList externalLyricsOrder READ externalLyricsOrder WRITE setExternalLyricsOrder NOTIFY externalLyricsProvidersChanged FINAL)
     Q_PROPERTY(QStringList externalLyricsEnabledProviders READ externalLyricsEnabledProviders WRITE setExternalLyricsEnabledProviders NOTIFY externalLyricsProvidersChanged FINAL)
@@ -208,6 +213,10 @@ public:
     void setLyricsTextScale(qreal value);
     bool smoothLyrics() const { return m_smoothLyrics; }
     void setSmoothLyrics(bool value);
+    bool wordLyrics() const { return m_wordLyrics; }
+    void setWordLyrics(bool value);
+    bool externalLyricsForFiles() const { return m_externalLyricsForFiles; }
+    void setExternalLyricsForFiles(bool value);
     bool externalLyricsSecondary() const { return m_externalLyricsSecondary; }
     void setExternalLyricsSecondary(bool value);
     QStringList externalLyricsOrder() const { return m_externalLyricsOrder; }
@@ -360,6 +369,8 @@ signals:
     void externalLyricsEnabledChanged();
     void lyricsTextScaleChanged();
     void smoothLyricsChanged();
+    void wordLyricsChanged();
+    void externalLyricsForFilesChanged();
     void externalLyricsSecondaryChanged();
     void externalLyricsProvidersChanged();
     void youtubeAudioQualityChanged();
@@ -432,6 +443,8 @@ private:
     bool m_externalLyricsEnabled = false;
     qreal m_lyricsTextScale = 1;
     bool m_smoothLyrics = true;
+    bool m_wordLyrics = true;
+    bool m_externalLyricsForFiles = false;
     bool m_externalLyricsSecondary = true;
     QStringList m_externalLyricsOrder;
     QStringList m_externalLyricsEnabledProviders;

@@ -43,6 +43,38 @@ private slots:
         QVERIFY(reopened.externalLyricsEnabled());
     }
 
+    void lyricsSourcesLeftAsTheyCameFollowTheNewOnes()
+    {
+        QTemporaryDir directory;
+        const QString path = directory.filePath(QStringLiteral("swiftify.conf"));
+        const QString order = QStringLiteral("externalLyricsOrder");
+        const QString enabled = QStringLiteral("externalLyricsEnabledProviders");
+        const QStringList before {QStringLiteral("petitlyrics"), QStringLiteral("lyricsplus"), QStringLiteral("lrclib"),
+                                  QStringLiteral("netease"), QStringLiteral("qqmusic"), QStringLiteral("kugou")};
+        const QStringList now = Settings::defaultExternalLyricsProviders();
+        const QString chosen = QStringLiteral("unison");
+        const auto save = [&](const QStringList &order_, const QStringList &enabled_) {
+            QSettings settings(path, QSettings::IniFormat);
+            settings.clear();
+            settings.setValue(order, order_);
+            settings.setValue(enabled, enabled_);
+        };
+        save(before + QStringList(chosen), before + QStringList(chosen));
+        {
+            Settings settings(path);
+            QCOMPARE(settings.activeExternalLyricsProviders(), now + QStringList(chosen));
+            settings.setExternalLyricsProviderEnabled(now.last(), false);
+        }
+        // once
+        QVERIFY(!Settings(path).isExternalLyricsProviderEnabled(now.last()));
+
+        // what was arranged or turned off is as it was
+        const QStringList few {QStringLiteral("lrclib"), QStringLiteral("petitlyrics")};
+        save(few, few);
+        QCOMPARE(Settings(path).activeExternalLyricsProviders(), few);
+        QCOMPARE(Settings(directory.filePath(QStringLiteral("new.conf"))).activeExternalLyricsProviders(), now);
+    }
+
     void theWaveformAndTheTempoAreSetApart()
     {
         QTemporaryDir directory;

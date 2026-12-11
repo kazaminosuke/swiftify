@@ -1951,6 +1951,7 @@ impl Session {
             }
             "artistArtworks" => self.catalogue_artist_artworks(&request).await,
             "fallback_lyrics" => self.fallback_lyrics(&request).await,
+            "lyrics_candidates" => super::lrclib::candidates(self, &request).await,
             "track" | "radio" | "lyrics" | "like" | "dislike" | "unlike" | "save" | "unsave" | "recordHistory" => {
                 let id = request_id(&request, "id", "track")?;
                 if !is_video_id(id) {

@@ -167,7 +167,7 @@ struct Rig {
     {
         player.play(song, {song});
         std::shared_ptr<PendingCall> call;
-        QTest::qWaitFor([&] { return (call = core.take(u"playFile"_s)) != nullptr; });
+        (void)QTest::qWaitFor([&] { return (call = core.take(u"playFile"_s)) != nullptr; });
         QVERIFY(call);
         call->succeed();
         QTRY_VERIFY(player.hasLyrics());

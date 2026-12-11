@@ -160,6 +160,11 @@ ApplicationWindow {
             const dialog = lyricsToolsDialog.item as LyricsToolsDialog
             dialog.open()
         }
+        function onLyricsFinderRequested() {
+            lyricsFinderDialog.active = true
+            const dialog = lyricsFinderDialog.item as LyricsFinderDialog
+            dialog.open()
+        }
         function onPlaybackProfileRequested(collection: string, name: string) {
             profileDialog.active = true
             const dialog = profileDialog.item as PlaybackProfileDialog
@@ -960,6 +965,16 @@ ApplicationWindow {
         sourceComponent: LyricsToolsDialog {
             onClosed: Qt.callLater(() => {
                 lyricsToolsDialog.active = false
+            })
+        }
+    }
+
+    Loader {
+        id: lyricsFinderDialog
+        active: false
+        sourceComponent: LyricsFinderDialog {
+            onClosed: Qt.callLater(() => {
+                lyricsFinderDialog.active = false
             })
         }
     }

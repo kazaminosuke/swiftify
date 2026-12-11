@@ -69,6 +69,9 @@ struct Lyrics {
     static QString editedPath(const QString &musicPath);
     QByteArray toTtml() const;
     bool editLine(int index, quint32 start, const QString &text);
+    /// takes away what isn't sung from before the first line and after the
+    /// last: the song's name, and who wrote, played and published it
+    void dropCredits(const QString &title, const QString &artists);
     /// puts a rest wherever nothing is sung for a while, and takes away those
     /// the lyrics came with, so that breaks are alike whoever timed them.
     /// `durationMs` is the song's, or 0.
