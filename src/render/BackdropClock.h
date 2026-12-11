@@ -20,7 +20,6 @@
 
 #include <QElapsedTimer>
 #include <QObject>
-#include <QTimer>
 #include <QVector4D>
 #include <QtQml/qqmlregistration.h>
 
@@ -28,9 +27,10 @@ namespace swiftify {
 
 /// what moves the living backdrop (ArtworkBackdrop.swift): a clock that runs
 /// while music plays and holds where it stopped on pause, and the five band
-/// energies scaled by the reactivity setting. both refresh at 30 hz, and only
-/// while the backdrop flows and something is playing; a held field gets no
-/// energy, so it settles the moment playback stops.
+/// energies scaled by the reactivity setting. both refresh on the shared
+/// 30 hz tick (FrameTicker), and only while the backdrop flows and something
+/// is playing; a held field gets no energy, so it settles the moment
+/// playback stops.
 class BackdropClock : public QObject {
     Q_OBJECT
     QML_ELEMENT
@@ -47,9 +47,8 @@ class BackdropClock : public QObject {
     Q_PROPERTY(qreal lead READ lead NOTIFY frame FINAL)
 
 public:
-    static constexpr int kIntervalMs = 33;
-
     explicit BackdropClock(QObject *parent = nullptr);
+    ~BackdropClock() override;
 
     bool isRunning() const { return m_running; }
     void setRunning(bool running);
@@ -76,7 +75,7 @@ private:
     bool m_playing = false;
     qreal m_reactivity = 1;
 
-    QTimer m_timer;
+    QMetaObject::Connection m_ticks;
     QElapsedTimer m_clock;
     /// the time the clock stood at when it last stopped
     qreal m_held = 0;

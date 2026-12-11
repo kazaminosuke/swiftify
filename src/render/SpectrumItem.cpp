@@ -19,6 +19,7 @@
 #include "render/SpectrumItem.h"
 
 #include "app/Settings.h"
+#include "motion/FrameTicker.h"
 #include "render/SpectrumSource.h"
 #include "theme/PlayerStyle.h"
 
@@ -263,6 +264,7 @@ SpectrumItem::~SpectrumItem()
 void SpectrumItem::setKind(Kind kind)
 {
     if (m_kind != kind) {
+        stopFrames();
         m_kind = kind;
         rebuildStyle();
         emit styleChanged();
@@ -504,9 +506,19 @@ void SpectrumItem::ensureFrames()
     }
     if (!m_frameConnection) {
         m_frameClockRunning = false;
-        m_frameConnection = connect(window(), &QQuickWindow::afterAnimating, this, &SpectrumItem::onFrame);
+        // a window that shows nothing is waited for
+        m_paced = m_kind == Kind::Compact && window()->isExposed();
+        if (m_paced) {
+            FrameTicker *ticker = FrameTicker::instance();
+            m_frameConnection = connect(ticker, &FrameTicker::fastTick, this, &SpectrumItem::onFrame);
+            ticker->subscribe(this, FrameTicker::Rate::Fast);
+        } else {
+            m_frameConnection = connect(window(), &QQuickWindow::afterAnimating, this, &SpectrumItem::onFrame);
+        }
     }
-    window()->update();
+    if (!m_paced) {
+        window()->update();
+    }
 }
 
 void SpectrumItem::stopFrames()
@@ -514,6 +526,9 @@ void SpectrumItem::stopFrames()
     disconnect(m_frameConnection);
     m_frameConnection = {};
     m_frameClockRunning = false;
+    if (std::exchange(m_paced, false)) {
+        FrameTicker::instance()->unsubscribe(this);
+    }
 }
 
 void SpectrumItem::onFrame()
@@ -521,6 +536,13 @@ void SpectrumItem::onFrame()
     if (m_suspended || !isVisible() || !wantsFrames()) {
         stopFrames();
         return;
+    }
+    if (m_kind == Kind::Compact && m_paced != window()->isExposed()) {
+        stopFrames();
+        ensureFrames();
+        if (!m_paced) {
+            return;
+        }
     }
     const double elapsed = m_frameClockRunning ? m_frameClock.nsecsElapsed() / 1e9 : 1.0 / 60.0;
     m_frameClock.restart();

@@ -32,6 +32,7 @@
 #include "spotify/SpotifySession.h"
 
 #include <QNetworkAccessManager>
+#include <QQuickWindow>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -272,6 +273,84 @@ private slots:
         QTest::qWait(100);
         QCOMPARE(ticks.count(), 0);
         QCOMPARE(clock.value(), held);
+    }
+
+    // both in the same frames: thirty hertz's are every second of sixty's
+    void theFastTickCarriesTheSlowOne()
+    {
+        AmbientClock slow;
+        AmbientClock fast;
+        fast.setFast(true);
+        QSignalSpy slowTicks(&slow, &AmbientClock::valueChanged);
+        QSignalSpy fastTicks(&fast, &AmbientClock::valueChanged);
+        slow.setSpeed(1);
+        fast.setSpeed(1);
+        QTest::qWait(500);
+        QVERIFY2(fastTicks.count() >= 20 && fastTicks.count() <= 34, qPrintable(QString::number(fastTicks.count())));
+        QVERIFY(std::abs(fastTicks.count() - 2 * slowTicks.count()) <= 1);
+        QVERIFY2(fast.value() > 0.4 && fast.value() < 0.6, qPrintable(QString::number(fast.value())));
+
+        // slowed down as it runs, and then left to the other one
+        fast.setFast(false);
+        fastTicks.clear();
+        slowTicks.clear();
+        QTest::qWait(300);
+        QVERIFY2(fastTicks.count() >= 5 && fastTicks.count() <= 11, qPrintable(QString::number(fastTicks.count())));
+        QCOMPARE(fastTicks.count(), slowTicks.count());
+        fast.setFast(true);
+        fast.setSpeed(0);
+        QVERIFY(FrameTicker::instance()->isRunning());
+        slow.setSpeed(0);
+        QVERIFY(!FrameTicker::instance()->isRunning());
+    }
+
+    // a small meter moves with the shared tick, and only in a window that
+    // shows it
+    void aCompactMeterKeepsToTheSharedTick()
+    {
+        QTemporaryDir directory;
+        Settings settings(directory.filePath(QStringLiteral("swiftify.conf")));
+        ErrorCenter errors {nullptr};
+        MemoryCredentialStore credentials;
+        QNetworkAccessManager network;
+        testing::FakeCore core;
+        SpotifySession session(&core, &credentials, &network, &errors);
+        PlaybackController player(&core, &session, &settings, &errors);
+        SpectrumSource source(&core, &player);
+
+        QQuickWindow window;
+        window.resize(200, 100);
+        SpectrumItem item;
+        item.setSize(QSizeF(30, 34));
+        item.setParentItem(window.contentItem());
+        FrameTicker *ticker = FrameTicker::instance();
+        const QList<float> full(48, 1.0f);
+
+        item.setActive(true);
+        source.publish(full.constData(), 48);
+        QVERIFY(!ticker->isRunning());
+
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        source.publish(QList<float>(48, 0.6f).constData(), 48);
+        source.publish(full.constData(), 48);
+        QTRY_VERIFY(ticker->isRunning());
+        QTRY_VERIFY(!item.isMoving());
+        // as long as music plays
+        QVERIFY(ticker->isRunning());
+
+        window.hide();
+        QTRY_VERIFY(!ticker->isRunning());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QTRY_VERIFY(ticker->isRunning());
+
+        // its bars fall, and then it rests
+        item.setActive(false);
+        QVERIFY(item.isMoving());
+        QTRY_VERIFY(!ticker->isRunning());
+        QVERIFY(!item.isMoving());
+        item.setParentItem(nullptr);
     }
 };
 

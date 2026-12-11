@@ -35,21 +35,21 @@ LyricTextItem {
     Accessible.role: Accessible.StaticText
     Accessible.name: text
 
-    FrameAnimation {
+    // along with everything else that moves as music plays, so the window is
+    // not drawn once more for the words
+    AmbientClock {
         id: clock
-        property real nextSampleTime: 0
-        running: root.wordHighlight && Player.playing && root.visible && root.inViewport
-                 && !Appearance.performanceMode
-        onRunningChanged: {
+        readonly property bool running: root.wordHighlight && Player.playing && root.visible && root.inViewport
+                                        && !Appearance.performanceMode
+        fast: true
+        speed: running ? 1 : 0
+        onRunningChanged: sample()
+        onValueChanged: sample()
+
+        function sample(): void {
             if (running) {
-                nextSampleTime = 0
                 root.sampledPosition = Player.lyricPlayheadMs()
             }
-        }
-        onTriggered: {
-            if (elapsedTime < nextSampleTime) return
-            root.sampledPosition = Player.lyricPlayheadMs()
-            nextSampleTime = elapsedTime + 0.012
         }
     }
 }

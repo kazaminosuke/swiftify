@@ -29,22 +29,32 @@ namespace swiftify {
 /// music plays: the shapes that turn (AmbientClock). it runs while anything
 /// is subscribed. sharing it puts all their changes in the same frame: two
 /// 30 hz timers out of step have the window drawn 60 times a second.
+///
+/// what is too quick for that, the small meters and the words being sung,
+/// ticks at twice the rate, every other time along with the rest. moving
+/// with every frame of the display, a meter had the whole window drawn 165
+/// times a second where the display can.
 class FrameTicker : public QObject {
     Q_OBJECT
 
 public:
     static constexpr int kIntervalMs = 33;
+    static constexpr int kFastIntervalMs = 16;
+
+    enum class Rate { Slow, Fast };
 
     static FrameTicker *instance();
 
-    /// ticks reach `subscriber` through tick() until it unsubscribes or is
-    /// destroyed; subscribing twice is the same as once
-    void subscribe(QObject *subscriber);
+    /// ticks reach `subscriber` through tick(), or fastTick(), until it
+    /// unsubscribes or is destroyed; subscribing twice is the same as once,
+    /// at the rate asked for last
+    void subscribe(QObject *subscriber, Rate rate = Rate::Slow);
     void unsubscribe(QObject *subscriber);
     bool isRunning() const { return m_timer.isActive(); }
 
 signals:
     void tick();
+    void fastTick();
 
 private:
     explicit FrameTicker(QObject *parent = nullptr);
@@ -52,6 +62,8 @@ private:
 
     QTimer m_timer;
     QSet<QObject *> m_subscribers;
+    QSet<QObject *> m_fast;
+    bool m_second = false;
 };
 
 } // namespace swiftify

@@ -18,6 +18,7 @@
 
 #include "render/BackdropClock.h"
 
+#include "motion/FrameTicker.h"
 #include "render/SpectrumSource.h"
 
 namespace swiftify {
@@ -25,9 +26,11 @@ namespace swiftify {
 BackdropClock::BackdropClock(QObject *parent)
     : QObject(parent)
 {
-    m_timer.setInterval(kIntervalMs);
-    m_timer.setTimerType(Qt::PreciseTimer);
-    connect(&m_timer, &QTimer::timeout, this, &BackdropClock::tick);
+}
+
+BackdropClock::~BackdropClock()
+{
+    FrameTicker::instance()->unsubscribe(this);
 }
 
 void BackdropClock::setRunning(bool running)
@@ -62,17 +65,21 @@ void BackdropClock::setReactivity(qreal reactivity)
 void BackdropClock::update()
 {
     const bool flows = m_running && m_playing;
-    if (flows == m_timer.isActive()) {
+    if (flows == bool(m_ticks)) {
         return;
     }
+    FrameTicker *ticker = FrameTicker::instance();
     if (flows) {
         // resume from where the field was held, not from where the clock is
         m_clock.start();
-        m_timer.start();
+        m_ticks = connect(ticker, &FrameTicker::tick, this, &BackdropClock::tick);
+        ticker->subscribe(this);
         tick();
         return;
     }
-    m_timer.stop();
+    disconnect(m_ticks);
+    m_ticks = {};
+    ticker->unsubscribe(this);
     m_held = m_time;
     m_energy = {};
     m_lead = 0;

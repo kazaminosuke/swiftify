@@ -65,14 +65,33 @@ void AmbientClock::setSpeed(qreal speed)
     if (moving && !m_ticking) {
         m_ticking = true;
         m_clock.start();
-        connect(FrameTicker::instance(), &FrameTicker::tick, this, &AmbientClock::tick);
-        FrameTicker::instance()->subscribe(this);
+        follow();
     } else if (!moving && m_ticking) {
         m_ticking = false;
-        disconnect(FrameTicker::instance(), &FrameTicker::tick, this, &AmbientClock::tick);
+        disconnect(m_ticks);
         FrameTicker::instance()->unsubscribe(this);
         emit valueChanged();
     }
+}
+
+void AmbientClock::setFast(bool fast)
+{
+    if (m_fast == fast) {
+        return;
+    }
+    m_fast = fast;
+    if (m_ticking) {
+        follow();
+    }
+    emit fastChanged();
+}
+
+void AmbientClock::follow()
+{
+    FrameTicker *ticker = FrameTicker::instance();
+    disconnect(m_ticks);
+    m_ticks = connect(ticker, m_fast ? &FrameTicker::fastTick : &FrameTicker::tick, this, &AmbientClock::tick);
+    ticker->subscribe(this, m_fast ? FrameTicker::Rate::Fast : FrameTicker::Rate::Slow);
 }
 
 void AmbientClock::accumulate()

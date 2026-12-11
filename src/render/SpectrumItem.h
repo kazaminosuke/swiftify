@@ -34,7 +34,9 @@ namespace swiftify {
 /// bars with their glow in one draw, and the halo or wave behind them as one
 /// vertex-coloured mesh. it eases between the analyser's 60 hz targets at the
 /// display's own rate, every frame while music plays or the loading pulse
-/// runs, and after that only until its bars have settled.
+/// runs, and after that only until its bars have settled. a compact one, in
+/// a window that is otherwise still, keeps to the shared 60 hz tick
+/// (FrameTicker): the analyser has nothing new for it more often than that.
 class SpectrumItem : public QQuickItem {
     Q_OBJECT
     QML_NAMED_ELEMENT(SpectrumView)
@@ -189,6 +191,8 @@ private:
 
     QElapsedTimer m_frameClock;
     bool m_frameClockRunning = false;
+    /// the frames are the shared tick's, not the display's
+    bool m_paced = false;
     QMetaObject::Connection m_frameConnection;
     qreal m_contentOpacity = 1;
     QVariantAnimation m_opacityAnimation;

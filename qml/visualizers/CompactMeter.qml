@@ -20,8 +20,9 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Swiftify
 
-// the six-bar meter in the player bar and over the playing row, at the
-// display's rate like every visualizer
+// the six-bar meter in the player bar and over the playing row, at 60 hz at
+// most: the only thing moving in the window, it would have all of it drawn
+// at the display's rate
 SpectrumView {
     kind: SpectrumView.Compact
     sensitivity: Settings.visualizerSensitivity

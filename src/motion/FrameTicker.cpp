@@ -33,25 +33,44 @@ FrameTicker::FrameTicker(QObject *parent)
 {
     m_timer.setInterval(kIntervalMs);
     m_timer.setTimerType(Qt::PreciseTimer);
-    connect(&m_timer, &QTimer::timeout, this, &FrameTicker::tick);
+    connect(&m_timer, &QTimer::timeout, this, [this] {
+        if (m_fast.isEmpty()) {
+            emit tick();
+            return;
+        }
+        m_second = !m_second;
+        if (m_second) {
+            emit tick();
+        }
+        emit fastTick();
+    });
 }
 
-void FrameTicker::subscribe(QObject *subscriber)
+void FrameTicker::subscribe(QObject *subscriber, Rate rate)
 {
-    if (!subscriber || m_subscribers.contains(subscriber)) {
+    if (!subscriber) {
         return;
     }
-    m_subscribers.insert(subscriber);
-    connect(subscriber, &QObject::destroyed, this, [this, subscriber] {
-        m_subscribers.remove(subscriber);
-        update();
-    });
+    if (!m_subscribers.contains(subscriber)) {
+        m_subscribers.insert(subscriber);
+        connect(subscriber, &QObject::destroyed, this, [this, subscriber] {
+            m_subscribers.remove(subscriber);
+            m_fast.remove(subscriber);
+            update();
+        });
+    }
+    if (rate == Rate::Fast) {
+        m_fast.insert(subscriber);
+    } else {
+        m_fast.remove(subscriber);
+    }
     update();
 }
 
 void FrameTicker::unsubscribe(QObject *subscriber)
 {
     if (m_subscribers.remove(subscriber)) {
+        m_fast.remove(subscriber);
         disconnect(subscriber, &QObject::destroyed, this, nullptr);
         update();
     }
@@ -59,10 +78,11 @@ void FrameTicker::unsubscribe(QObject *subscriber)
 
 void FrameTicker::update()
 {
+    const int interval = m_fast.isEmpty() ? kIntervalMs : kFastIntervalMs;
     if (m_subscribers.isEmpty()) {
         m_timer.stop();
-    } else if (!m_timer.isActive()) {
-        m_timer.start();
+    } else if (!m_timer.isActive() || m_timer.interval() != interval) {
+        m_timer.start(interval);
     }
 }
 

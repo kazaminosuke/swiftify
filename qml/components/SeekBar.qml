@@ -37,11 +37,13 @@ Item {
     property bool showsPreview: true
     property real restThickness: 4
     property real expandedThickness: 6
-    property real positionAnchorMs: positionMs
-    property real clockAnchor: progressClock.value
-    readonly property real runningPositionMs: root.playing && !Appearance.reduceMotion
-                                              ? Math.min(root.durationMs, root.positionAnchorMs + (progressClock.value - root.clockAnchor) * 1000)
-                                              : root.positionMs
+    /// what the line shows goes on from the last position told of, and moves
+    /// along with everything else on the shared tick: told as often, at other
+    /// times, the positions had the window drawn once more for each of them
+    readonly property bool running: playing && !Appearance.reduceMotion
+    property real positionAnchorMs: 0
+    property real clockAnchor: 0
+    property real runningPositionMs: 0
     readonly property real displayPositionMs: scrub.editing && root.scrubPosition >= 0 ? root.scrubPosition : root.runningPositionMs
     readonly property real fraction: durationMs > 0 ? Math.min(1, Math.max(0, displayPositionMs / durationMs)) : 0
     property real scrubPosition: -1
@@ -62,16 +64,32 @@ Item {
     Accessible.onDecreaseAction: Player.seekBy(-5000)
 
     onPositionMsChanged: {
-        positionAnchorMs = positionMs
-        clockAnchor = progressClock.value
+        anchor()
+        // a seek shows at once
+        if (!running || Math.abs(positionMs - runningPositionMs) > 250) {
+            advance()
+        }
     }
-    onPlayingChanged: {
+    onRunningChanged: {
+        anchor()
+        advance()
+    }
+    onDurationMsChanged: advance()
+
+    function anchor(): void {
         positionAnchorMs = positionMs
         clockAnchor = progressClock.value
     }
 
+    function advance(): void {
+        runningPositionMs = running
+            ? Math.min(durationMs, positionAnchorMs + (progressClock.value - clockAnchor) * 1000)
+            : positionMs
+    }
+
     AmbientClock {
         id: progressClock
+        onValueChanged: root.advance()
         speed: root.playing && root.visible && root.durationMs > 0 && !Appearance.reduceMotion ? 1 : 0
     }
 
@@ -108,7 +126,11 @@ Item {
         id: line
         anchors.fill: parent
         property size itemSize: Qt.size(width, height)
-        property real progress: root.shownFraction
+        readonly property bool waves: amplitude > 0
+        // a still line moves on by half a pixel at a time, rather than have
+        // the window drawn for less than shows
+        readonly property real steps: Math.max(1, width * Screen.devicePixelRatio * 2)
+        property real progress: waves ? root.shownFraction : Math.round(root.shownFraction * steps) / steps
         // flat with no shapes, and with reduced motion, as the wave would run
         property real amplitude: root.playing && !Appearance.reduceMotion && !Settings.noShapes
                                  ? (root.expanded ? 2.4 : 1.6) : 0
@@ -116,7 +138,7 @@ Item {
         // flows along at a wavelength every 1.6 s, on the shared 30 hz clock
         // that turns with the music, rather than a frame-rate animation of
         // its own that had the window drawn at the display's rate
-        property real phase: root.visible ? -(UiState.spin * 4.36) % (2 * Math.PI) : 0
+        property real phase: root.visible && waves ? -(UiState.spin * 4.36) % (2 * Math.PI) : 0
         property real thickness: root.expanded ? root.expandedThickness : root.restThickness
         property real handleWidth: root.expanded ? 4 : 0
         property real handleHeight: 18

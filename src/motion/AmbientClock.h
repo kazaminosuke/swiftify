@@ -30,13 +30,15 @@ namespace swiftify {
 /// every frame the display shows: a turn this slow looks the same at 30
 /// frames a second, and between ticks nothing in the window changes, so
 /// nothing is drawn. on a per-frame clock the whole window was drawn at the
-/// display's rate for as long as anything turned. it stops at speed 0.
+/// display's rate for as long as anything turned. `fast`, it moves on the
+/// 60 hz tick instead. it stops at speed 0.
 class AmbientClock : public QObject {
     Q_OBJECT
     QML_ELEMENT
 
     Q_PROPERTY(qreal speed READ speed WRITE setSpeed NOTIFY speedChanged FINAL)
     Q_PROPERTY(qreal value READ value NOTIFY valueChanged FINAL)
+    Q_PROPERTY(bool fast READ isFast WRITE setFast NOTIFY fastChanged FINAL)
 
 public:
     explicit AmbientClock(QObject *parent = nullptr);
@@ -51,20 +53,26 @@ public:
     void setSpeed(qreal speed);
     qreal value() const { return m_value; }
     bool isTicking() const { return m_ticking; }
+    bool isFast() const { return m_fast; }
+    void setFast(bool fast);
 
 signals:
     void speedChanged();
     void valueChanged();
+    void fastChanged();
 
 private:
+    void follow();
     /// counts the time since the last count at the current speed
     void accumulate();
     void tick();
 
     QElapsedTimer m_clock;
+    QMetaObject::Connection m_ticks;
     qreal m_speed = 0;
     qreal m_value = 0;
     bool m_ticking = false;
+    bool m_fast = false;
 };
 
 } // namespace swiftify
