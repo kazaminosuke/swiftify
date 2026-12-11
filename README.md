@@ -142,6 +142,8 @@ An existing Swiftify process handles these commands from a second invocation.
 | `--previous` | Play the previous track |
 | `--stats` | Open playback statistics |
 
+`swiftify --version` prints the version and starts nothing.
+
 For example, these Hyprland bindings open the immersive player and control playback.
 
 ```ini

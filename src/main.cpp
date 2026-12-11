@@ -91,6 +91,9 @@
 #include <QSocketNotifier>
 #include <QtQml/qqmlextensionplugin.h>
 
+#include <cstdio>
+#include <cstdlib>
+
 #ifdef Q_OS_UNIX
 #include <csignal>
 #include <sys/socket.h>
@@ -262,6 +265,13 @@ void setupAudioEnvironment()
 
 int main(int argc, char *argv[])
 {
+    // before anything of the app's is read or started
+    for (int index = 1; index < argc; ++index) {
+        if (qstrcmp(argv[index], "--version") == 0) {
+            std::puts("Swiftify " SWIFTIFY_VERSION);
+            return EXIT_SUCCESS;
+        }
+    }
 #ifdef Q_OS_MACOS
     startCompact(argv);
 #endif
