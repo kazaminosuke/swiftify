@@ -16,7 +16,7 @@ struct SwiftifyReceiver: App {
                     Image(systemName: "hifispeaker.2.fill").font(.system(size: 56))
                         .accessibilityHidden(true)
                     Text("Swiftify Receiver").font(.largeTitle.bold())
-                    ReceiverStatusView(receiver: receiver)
+                    Text(receiver.status)
                     PairingView(store: receiver.pairing, active: receiver.active,
                                 connect: receiver.connect, disconnect: receiver.stop)
                 }
@@ -36,6 +36,7 @@ struct SwiftifyReceiver: App {
 private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
     @Published var status: LocalizedStringKey = "Not connected"
     @Published var active = false
+    let pairing = PairingStore()
     private var invite: Invitation?
     private var link: NWConnection?
     private var serial: UInt64 = 0
@@ -271,6 +272,7 @@ private final class Receiver: NSObject, ObservableObject, @unchecked Sendable {
                 enter(.streaming)
                 failures = 0
                 status = "Connected"
+                if let invite { pairing.authenticated(invite) }
             }
         case 70 where data.count == 1: // F
             flush()
