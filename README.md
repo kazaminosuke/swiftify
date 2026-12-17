@@ -179,4 +179,4 @@ timing run on your computer: see [AI features](docs/ai-features.md).
 
 Swiftify was developed by [shred0s](https://github.com/shred0s) and the
 [upstream contributors](https://github.com/swiftify-org/swiftify/graphs/contributors).
-Material Audio is licensed under GPL-3.0-or-later. [License](LICENSE) · [Dependency notices](packaging/licenses/)
+Material Audio is licensed under GPL-3.0-or-later. [License](LICENSE) · [Third-party licenses](THIRD_PARTY_LICENSES.md) · [Dependency notices](packaging/licenses/)
